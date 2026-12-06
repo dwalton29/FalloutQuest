@@ -494,7 +494,7 @@ bool FindStepGroundQ713(float x, float z, float feetY, float& groundY) {
 // Q22.6: Spatially index NPC standing-height queries without changing which
 // authored Havok/LAND surface wins. Neighbouring cells cover the 0.02m bound
 // tolerance and boundary points; large triangles are independently indexed.
-bool FindGroundWide(float x, float z, float referenceY, float& groundY, size_t* triangleIndex=nullptr, bool actorQuery=false) {
+bool FindGroundWide(float x, float z, float referenceY, float& groundY, size_t* triangleIndex=nullptr, bool actorQuery=false,float layerReach=-1.f) {
     bool found = false;
     float bestDistance = std::numeric_limits<float>::max();
     float bestY = referenceY;
@@ -509,10 +509,11 @@ bool FindGroundWide(float x, float z, float referenceY, float& groundY, size_t* 
         if (!BarycentricXZ(tri, x, z, u, v, w)) return;
         const float y = tri.a.y*u + tri.b.y*v + tri.c.y*w;
         const float distance = std::fabs(y - referenceY);
-        if (distance > SAFE_SPAWN_VERTICAL_SEARCH) return;
+        if (distance > (layerReach>=0 ? layerReach : SAFE_SPAWN_VERTICAL_SEARCH)) return;
         // The former full-array scan broke ties by original triangle order.
-        if (!found || distance < bestDistance ||
-            (distance == bestDistance && index < bestIndex)) {
+        const bool better=layerReach>=0 ? y>bestY : distance<bestDistance;
+        const bool tied=layerReach>=0 ? y==bestY : distance==bestDistance;
+        if (!found || better || (tied && index < bestIndex)) {
             bestDistance = distance;
             bestY = y;
             bestIndex = index;
@@ -2737,36 +2738,31 @@ bool IsFo3PlayerCollisionReadyQ6G() {
     return gPlayerCollisionReady;
 }
 
-bool SampleFo3ActorGroundQ240(float x, float z, float referenceY,
+bool SampleFo3ActorGroundQ240(float x, float z, float referenceY, float feetY,
                               float* outGroundY) {
     if (!outGroundY || !std::isfinite(x) || !std::isfinite(z) ||
         !std::isfinite(referenceY) || !gPlayerCollisionReady) return false;
 
-    bool found = false;
-    float bestY = referenceY;
-    float bestDistance = std::numeric_limits<float>::max();
-    auto consider = [&](float y) {
-        if (!std::isfinite(y)) return;
-        const float distance = std::fabs(y - referenceY);
-        if (!found || distance < bestDistance - 0.0001f ||
-            (std::fabs(distance - bestDistance) <= 0.0001f && y > bestY)) {
-            found = true;
-            bestY = y;
-            bestDistance = distance;
+    // The caller supplies the height of the actor's current NAVM layer.
+    // Take the top walkable surface within a step of it, including LAND.
+    // This keeps a buried road or a lower storey from winning under rubble.
+    const float step=gExteriorAllBhksQ78A?EXTERIOR_MAX_STEP_UP_Q78B:MAX_STEP_UP;
+    // A continuing slope can rise above its coarse navigation triangle.
+    // Extend the upper boundary by at most one step from established footing.
+    const float rise=std::isfinite(feetY)?std::clamp(feetY-referenceY,0.f,step):0.f;
+    const float middle=referenceY+.5f*rise,reach=step+.5f*rise;
+    float support=referenceY;
+    bool found=FindGroundWide(x,z,middle,support,nullptr,true,reach);
+    float terrainOffset=0;
+    if ((gExteriorAllBhksQ78A||!gWorldTriangles.empty())&&
+        SampleFo3TerrainGroundQ77(x,z,&terrainOffset)) {
+        const float terrain=gCollisionFloorY+terrainOffset;
+        if(std::fabs(terrain-middle)<=reach&&(!found||terrain>support)){
+            found=true;support=terrain;
         }
-    };
-
-    float authoredY = referenceY;
-    if (FindGroundWide(x, z, referenceY, authoredY,nullptr,true)) consider(authoredY);
-
-    float terrainOffset = 0.0f;
-    if ((!gWorldTriangles.empty() || gExteriorAllBhksQ78A) &&
-        SampleFo3TerrainGroundQ77(x, z, &terrainOffset))
-        consider(gCollisionFloorY + terrainOffset);
-
-    if (!found) return false;
-    *outGroundY = bestY;
-    return true;
+    }
+    if(found)*outGroundY=support;
+    return found;
 }
 
 bool SampleFo3PlayerFootstepSurface(float x,float z,float playerYOffset,uint32_t* material) {

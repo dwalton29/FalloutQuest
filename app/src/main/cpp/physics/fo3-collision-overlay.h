@@ -122,7 +122,7 @@ bool SampleFo3PlayerFootstepSurface(float x,float z,float playerYOffset,uint32_t
 
 // Resident actors use NAVM for route topology but the visible root height must
 // follow the same authored Havok/LAND surfaces as player locomotion.
-bool SampleFo3ActorGroundQ240(float x, float z, float referenceY,
+bool SampleFo3ActorGroundQ240(float x, float z, float referenceY, float feetY,
                               float* outGroundY);
 
 // Q22.3: resolve a moving loose object's authored-collision bounding sphere

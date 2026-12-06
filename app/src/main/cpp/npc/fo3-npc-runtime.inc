@@ -431,7 +431,7 @@ static bool Q230CrowdStep(const Q230ActorVisual&,const std::array<float,3>&);
 #define FO3_NPC_CROWD_STEP(actor,point) Q230CrowdStep(actor,point)
 #define FO3_NPC_ROUTE_RESIDENTS gQ230NpcActors
 #define FO3_NPC_STAGGER_ROUTING
-#define FO3_NPC_WORLD_GROUND(x,z,referenceY,outY) SampleFo3ActorGroundQ240(x,z,referenceY,outY)
+#define FO3_NPC_WORLD_GROUND(x,z,referenceY,feetY,outY) SampleFo3ActorGroundQ240(x,z,referenceY,feetY,outY)
 #define FO3_NPC_FURNITURE_LOADING IsFo3LoadingVisible()
 #define FO3_NPC_XTEL_INDEX() Q230NpcXtelIndex()
 #define FO3_NPC_CHAT_AVAILABLE(actor,reference,package) Q230ChatEligible(actor,reference,package)

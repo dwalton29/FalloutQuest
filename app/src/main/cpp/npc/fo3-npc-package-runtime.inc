@@ -976,7 +976,7 @@ static void Q240GroundPathRoot(Q230ActorVisual& actor) {
 #ifdef FO3_NPC_WORLD_GROUND
   float physicalY=navScene[1];
   if(FO3_NPC_WORLD_GROUND(actor.runtime.position[0],actor.runtime.position[2],
-                          navScene[1],&physicalY)) {
+                          navScene[1],actor.runtime.position[1],&physicalY)) {
     const float oldY=actor.runtime.position[1];
     actor.runtime.position[1]=physicalY;
     if(std::fabs(physicalY-oldY)>.05f)
@@ -1005,7 +1005,7 @@ static void Q240GroundStandingRoot(Q230ActorVisual& actor,const char* reason){
   const auto scene=Q240ScenePosition(nav);
   float physicalY=scene[1];
   if(!FO3_NPC_WORLD_GROUND(actor.runtime.position[0],actor.runtime.position[2],
-                           scene[1],&physicalY) || !std::isfinite(physicalY))return;
+                           scene[1],actor.runtime.position[1],&physicalY) || !std::isfinite(physicalY))return;
   const float delta=physicalY-actor.runtime.position[1];
   if(std::fabs(delta)<.015f||std::fabs(delta)>2.f)return;
   Q6H_LOGI("NPC STANCE GROUND actor=%08X reason=%s oldY=%.3f navY=%.3f physicalY=%.3f",

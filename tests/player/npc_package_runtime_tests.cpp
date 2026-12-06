@@ -76,7 +76,7 @@ static bool TestNpcWorldGround(float,float,float referenceY,float* outY) {
 }
 #define FO3_NPC_ACCOMPANY_TARGET(reference,point) Q240ResidentAccompanyTarget(*activePackageTargets,reference,point)
 #define FO3_NPC_PACKAGE_ACTOR_TARGET(reference,point) Q240ResidentPackageTarget(*activePackageTargets,reference,point)
-#define FO3_NPC_WORLD_GROUND(x,z,referenceY,outY) TestNpcWorldGround(x,z,referenceY,outY)
+#define FO3_NPC_WORLD_GROUND(x,z,referenceY,feetY,outY) TestNpcWorldGround(x,z,referenceY,outY)
 #ifdef FO3_NPC_DOOR_HOST_TEST
 static bool Q230PathBlocked(Q230ActorVisual&,float,float,float,float,float);
 #define FO3_NPC_PATH_BLOCKED Q230PathBlocked

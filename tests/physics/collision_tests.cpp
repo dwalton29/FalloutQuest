@@ -109,7 +109,7 @@ static void emptyQueries(bool exterior) {
     // No synthetic ground or arrival rescue, even before a safe spawn resolved.
     assert(ResolveFo3PlayerMotionQ6G(0,0,2,3,1.5f,&x,&z,&y));
     assert(x==2&&z==3&&y==1.5f&&gSafeSpawnResolved==safeSpawn);
-    assert(!SampleFo3ActorGroundQ240(0,0,1.5f,&ground)&&ground==-19);
+    assert(!SampleFo3ActorGroundQ240(0,0,1.5f,1.5f,&ground)&&ground==-19);
     assert(!HasFo3InteractionOccluder(0,1,0,0,-1,0,2,0));
     assert(ResolveFo3DynamicBoxQ225(0,0,1,0,2,-3,4,.1f,.1f,.1f,
         1,0,0,0,1,0,0,0,1,.2f,&x,&y,&z,&nx,&ny,&nz,&contacts,&candidates));
@@ -118,7 +118,7 @@ static void emptyQueries(bool exterior) {
     terrainAvailable=true;
     assert(ResolveFo3PlayerMotionQ6G(0,0,2,3,1.5f,&x,&z,&y));
     assert(x==2&&z==3&&y==(exterior?terrainOffset:1.5f));
-    assert(SampleFo3ActorGroundQ240(0,0,1.5f,&ground)==exterior);
+    assert(SampleFo3ActorGroundQ240(0,0,gCollisionFloorY+terrainOffset,gCollisionFloorY+terrainOffset,&ground)==exterior);
     if(exterior)assert(ground==gCollisionFloorY+terrainOffset);
     else assert(ground==-19);
     assert(gSafeSpawnResolved==safeSpawn);
@@ -187,6 +187,19 @@ static void IndexedActorGroundParityQ226() {
     assert(!SampleFo3PlayerFootstepSurface(0,0,1,&material));
     assert(!SampleFo3PlayerFootstepSurface(0,0,.09f,&material));
     assert(!SampleFo3PlayerFootstepSurface(0,0,0,nullptr));
+    // A thin platform wins over terrain closer to the route height; a
+    // separate floor outside step reach must leave the route on its NAVM.
+    terrainAvailable=true;const float savedOffset=terrainOffset;
+    terrainOffset=1.82f;
+    float support=-1;
+    assert(SampleFo3ActorGroundQ240(0,0,1.82f,1.82f,&support)&&support==2.f);
+    terrainOffset=2.12f;
+    assert(SampleFo3ActorGroundQ240(0,0,2.f,2.f,&support)&&support==terrainOffset);
+    assert(!SampleFo3ActorGroundQ240(0,0,1.f,1.f,&support));
+    terrainOffset=2.52f;
+    assert(SampleFo3ActorGroundQ240(0,0,2.f,2.26f,&support)&&support==terrainOffset);
+    assert(SampleFo3ActorGroundQ240(0,0,2.f,2.f,&support)&&support==2.f);
+    terrainAvailable=false;terrainOffset=savedOffset;
     gPlayerCollisionReady=false;
     parity();
     float ground=0;
@@ -771,7 +784,7 @@ int main(int argc,char**argv) {
     ShutdownFo3CollisionOverlay();
     assert(!IsFo3PlayerCollisionReadyQ6G());
     assert(!ResolveFo3PlayerMotionQ6G(0,0,1,2,3,&x,&z,&y));
-    float ground=99;assert(!SampleFo3ActorGroundQ240(0,0,0,&ground)&&ground==99);
+    float ground=99;assert(!SampleFo3ActorGroundQ240(0,0,0,0,&ground)&&ground==99);
     nx=ny=nz=99;contacts=candidates=99;
     assert(!ResolveFo3DynamicBoxQ225(0,0,1,0,2,-3,4,.1f,.1f,.1f,
         1,0,0,0,1,0,0,0,1,.2f,&x,&y,&z,&nx,&ny,&nz,&contacts,&candidates));

@@ -36,7 +36,7 @@ struct SurfaceQuery:btTriangleCallback {
     }
 };
 struct Entry {
-    uint32_t ragdollActor=0;float ragdollScale=1,ragdollRadius=0,ragdollThinRadius=0;
+    uint32_t ragdollActor=0,ragdollBone=0;float ragdollScale=1,ragdollRadius=0,ragdollThinRadius=0;
     btTransform principal=btTransform::getIdentity();
     std::unique_ptr<btTriangleMesh> mesh,visualMesh;
     std::unique_ptr<btBvhTriangleMeshShape> visualShape;
@@ -50,10 +50,68 @@ struct World::Impl {
     btCollisionDispatcher dispatcher{&config};
     btDbvtBroadphase broad;
     btSequentialImpulseConstraintSolver solver;
-    btDiscreteDynamicsWorld world{&dispatcher,&broad,&solver,&config};
+    // Bullet's built-in CCD skips compound shapes. Sweep each fast capsule and
+    // submit its predicted contact to the same island solver as the joints.
+    struct Dynamics : btDiscreteDynamicsWorld {
+        using btDiscreteDynamicsWorld::btDiscreteDynamicsWorld;
+        void createPredictiveContacts(btScalar dt) override {
+            btDiscreteDynamicsWorld::createPredictiveContacts(dt);
+            for(int i=0;i<m_nonStaticRigidBodies.size();++i){
+                auto* body=m_nonStaticRigidBodies[i];
+                if(!body->isActive()||body->getUserIndex()!=2)continue;
+                const auto& entry=*static_cast<const Entry*>(body->getUserPointer());
+                const float travel=dt*(body->getLinearVelocity().length()+body->getAngularVelocity().length()*entry.ragdollRadius);
+                const float threshold=std::max(.002f,entry.ragdollThinRadius*.5f);
+                if(fqperf::capture.recording){
+                    // Retain the former speed-based request for before/after captures.
+                    auto& f=fqperf::capture.current;
+                    const unsigned request=unsigned(std::ceil(std::clamp(travel/threshold,1.f,8.f)));
+                    if(request>f.ragdollRequested){
+                        f.ragdollRequested=request;f.ragdollRequestActor=entry.ragdollActor;f.ragdollRequestBone=entry.ragdollBone;
+                        f.ragdollApplied=1;f.ragdollApplyActor=entry.ragdollActor;f.ragdollApplyBone=entry.ragdollBone;
+                    }
+                }
+                if(travel<threshold)continue;
+                const auto from=body->getWorldTransform();
+                btTransform to;body->predictIntegratedTransform(dt,to);
+                auto* compound=static_cast<btCompoundShape*>(body->getCollisionShape());
+                for(int c=0;c<compound->getNumChildShapes();++c){
+                    const auto start=from*compound->getChildTransform(c),end=to*compound->getChildTransform(c);
+                    struct Sweep : ClosestConvexResultCallback {
+                        btRigidBody* body;
+                        Sweep(btRigidBody* b,const btTransform& a,const btTransform& z):
+                            ClosestConvexResultCallback(a.getOrigin(),z.getOrigin()),body(b){}
+                        bool needsCollision(btBroadphaseProxy* proxy) const override {
+                            auto* other=static_cast<btCollisionObject*>(proxy->m_clientObject);
+                            return other!=body&&body->checkCollideWith(other)&&other->checkCollideWith(body)&&
+                                ClosestConvexResultCallback::needsCollision(proxy);
+                        }
+                    } hit(body,start,end);
+                    hit.m_collisionFilterGroup=4;hit.m_collisionFilterMask=7;
+                    convexSweepTest(static_cast<btConvexShape*>(compound->getChildShape(c)),start,end,hit);
+                    if(!hit.hasHit()||hit.m_closestHitFraction<=.001f)continue;
+                    const auto normal=hit.m_hitNormalWorld;
+                    const auto point=hit.m_hitPointWorld;
+                    const auto lever=point-from.getOrigin();
+                    const float closing=-body->getVelocityInLocalPoint(lever).dot(normal);
+                    if(closing<=0)continue;
+                    const float gap=closing*dt*hit.m_closestHitFraction;
+                    const auto pointA=point+normal*gap;
+                    auto* other=hit.m_hitCollisionObject;
+                    auto* manifold=getDispatcher()->getNewManifold(body,other);
+                    m_predictiveManifolds.push_back(manifold);
+                    btManifoldPoint contact(from.invXform(pointA),other->getWorldTransform().invXform(point),normal,gap);
+                    contact.m_positionWorldOnA=pointA;contact.m_positionWorldOnB=point;
+                    contact.m_combinedFriction=gCalculateCombinedFrictionCallback(body,other);
+                    manifold->addManifoldPoint(contact,true);
+                }
+            }
+        }
+    };
+    Dynamics world{&dispatcher,&broad,&solver,&config};
     std::unordered_map<uint64_t,Entry> statics,bodies;
     struct Grip {uint64_t id=0;btTransform anchor,offset,target;btVector3 carryVelocity{0,0,0};std::unique_ptr<btGeneric6DofSpring2Constraint> constraint;};
-    struct Ragdoll {float quietSeconds=0;std::vector<uint64_t> bodies;std::vector<std::unique_ptr<btTypedConstraint>> joints;};
+    struct Ragdoll {float quietSeconds=0;std::vector<btTransform> restPose;std::vector<uint64_t> bodies;std::vector<std::unique_ptr<btTypedConstraint>> joints;};
     std::unordered_map<uint32_t,Ragdoll> ragdolls;
     std::vector<uint32_t> activeRagdolls;
     std::vector<const btCollisionObject*> restingContacts;
@@ -66,93 +124,6 @@ struct World::Impl {
         world.setGravity({0,-9.80665f,0});
         world.getSolverInfo().m_numIterations=20;
         world.getSolverInfo().m_splitImpulse=true;
-    }
-    // Predict bounds over the look-ahead interval, including rotation. An incoming loose
-    // object or another moving corpse can reach us from outside its current AABB.
-    void TravelBounds(const btRigidBody& body,float dt,btVector3& lo,btVector3& hi) const {
-        body.getCollisionShape()->calculateTemporalAabb(body.getWorldTransform(),
-            body.getLinearVelocity(),body.getAngularVelocity(),dt,lo,hi);
-        const auto padding=world.getGravity().absolute()*(dt*dt)
-            + btVector3(gContactBreakingThreshold,gContactBreakingThreshold,gContactBreakingThreshold);
-        lo-=padding;
-        hi+=padding;
-    }
-
-    bool MayHitExternal(uint32_t actor,const Ragdoll& rag,float dt) {
-        btVector3 lo(BT_LARGE_FLOAT,BT_LARGE_FLOAT,BT_LARGE_FLOAT),hi=-lo;
-        for(auto id:rag.bodies){
-            btVector3 a,b;
-            TravelBounds(*bodies.at(id).body,dt,a,b);
-            lo.setMin(a);
-            hi.setMax(b);
-        }
-        struct Scenery : btBroadphaseAabbCallback, btTriangleCallback {
-            btVector3 lo,hi;
-            bool hit=false;
-            Scenery(btVector3 a,btVector3 b):lo(a),hi(b){}
-            void processTriangle(btVector3*,int,int) override {hit=true;}
-            bool process(const btBroadphaseProxy* proxy) override {
-                if(hit||proxy->m_collisionFilterGroup!=1)return !hit;
-                // Static() publishes identity-transformed world-space triangle meshes.
-                // One terrain chunk can span a valley: check its triangle BVH too.
-                const auto* obj=static_cast<const btCollisionObject*>(proxy->m_clientObject);
-                const auto* mesh=static_cast<const btBvhTriangleMeshShape*>(obj->getCollisionShape());
-                mesh->processAllTriangles(this,lo,hi);
-                return !hit;
-            }
-        } scenery(lo,hi);
-        broad.aabbTest(lo,hi,scenery);
-        if(scenery.hit)return true;
-        for(const auto& row:bodies){
-            if(row.second.ragdollActor==actor)continue;
-            btVector3 a,b;
-            TravelBounds(*row.second.body,dt,a,b);
-            if(TestAabbAgainstAabb2(lo,hi,a,b))return true;
-        }
-        return false;
-    }
-
-    int RagdollSubsteps(uint32_t actor,float dt) {
-        const auto& rag=ragdolls.at(actor);
-        const auto common=bodies.at(rag.bodies.front()).body->getLinearVelocity();
-        int requested=1,internal=1;
-        unsigned requestedBone=0,internalBone=0;
-        for(unsigned i=0;i<rag.bodies.size();++i){
-            const auto& limb=bodies.at(rag.bodies[i]);
-            const auto& body=*limb.body;
-            if(!body.isActive())continue;
-            const float angular=body.getAngularVelocity().length()*limb.ragdollRadius;
-            const float distance=std::max(.002f,limb.ragdollThinRadius*.5f);
-            const auto steps=[&](float speed){
-                return int(std::ceil(std::min(8.f,speed*dt/distance)));
-            };
-            const auto velocity=body.getLinearVelocity();
-            const int absoluteSteps=steps(velocity.length()+angular);
-            if(absoluteSteps>requested){requested=absoluteSteps;requestedBone=i;}
-            const int relativeSteps=steps((velocity-common).length()+angular);
-            if(relativeSteps>internal){internal=relativeSteps;internalBone=i;}
-        }
-        // Common translation cannot change joint separation or cause self contact.
-        // For fast impacts that reach the subdivision limit, keep the fine
-        // integrator for the entire approach frame. Changing the step size just
-        // before landing can disturb the contact pose of the jointed body.
-        const float lookAhead=requested==8?MaxFrameSeconds:dt;
-        int applied=requested;
-        unsigned appliedBone=requestedBone;
-        if(internal<requested&&!MayHitExternal(actor,rag,lookAhead)){
-            applied=internal;
-            appliedBone=internalBone;
-        }
-        if(fqperf::capture.recording){
-            auto& frame=fqperf::capture.current;
-            if(unsigned(requested)>frame.ragdollRequested){
-                frame.ragdollRequested=requested;frame.ragdollRequestActor=actor;frame.ragdollRequestBone=requestedBone;
-            }
-            if(unsigned(applied)>frame.ragdollApplied){
-                frame.ragdollApplied=applied;frame.ragdollApplyActor=actor;frame.ragdollApplyBone=appliedBone;
-            }
-        }
-        return applied;
     }
     void ClipMotion(Entry& entry,const btTransform& from,const btTransform& to,const btCollisionObject* carriedCompanion=nullptr){
         auto& body=*entry.body;
@@ -393,7 +364,7 @@ void World::MoveHeld(const M& previousApp,const M& currentApp,float seconds){
         impl->world.updateSingleAabb(&body);body.activate(true);
     }
 }
-void World::SleepRagdoll(uint32_t actor){auto i=impl->ragdolls.find(actor);if(i==impl->ragdolls.end())return;for(auto id:i->second.bodies){auto& b=*impl->bodies.at(id).body;b.setLinearVelocity({0,0,0});b.setAngularVelocity({0,0,0});b.forceActivationState(ISLAND_SLEEPING);}}
+void World::SleepRagdoll(uint32_t actor){auto i=impl->ragdolls.find(actor);if(i==impl->ragdolls.end())return;i->second.quietSeconds=0;i->second.restPose.clear();for(auto id:i->second.bodies){auto& b=*impl->bodies.at(id).body;b.setLinearVelocity({0,0,0});b.setAngularVelocity({0,0,0});b.forceActivationState(ISLAND_SLEEPING);}}
 bool World::RagdollSleeping(uint32_t actor)const{
  const auto i=impl->ragdolls.find(actor);if(i==impl->ragdolls.end())return false;
  for(auto id:i->second.bodies)if(impl->bodies.at(id).body->isActive())return false;
@@ -431,7 +402,7 @@ bool World::AddRagdoll(uint32_t actor,const fo3rag::Definition& asset,const std:
   const auto& d=asset.bodies[n];const uint64_t id=(uint64_t{1}<<62)|(uint64_t(actor)<<8)|n;
   if(Has(id)||d.mass<=0||!std::isfinite(d.mass)||!Finite(d.a)||!Finite(d.b)||!Finite(d.center)||!std::isfinite(d.radius)||d.radius<=0){RemoveRagdoll(actor);return false;}
   const float bodyScale=bodyScales.empty()?scale:bodyScales[n];
-  Entry e;e.ragdollActor=actor;e.ragdollScale=bodyScale;e.ragdollThinRadius=d.radius*bodyScale;e.principal.setOrigin(B(d.center)*bodyScale);
+  Entry e;e.ragdollActor=actor;e.ragdollBone=n;e.ragdollScale=bodyScale;e.ragdollThinRadius=d.radius*bodyScale;e.principal.setOrigin(B(d.center)*bodyScale);
   btVector3 inertia(d.inertia[0]*bodyScale*bodyScale,d.inertia[4]*bodyScale*bodyScale,d.inertia[8]*bodyScale*bodyScale);
   if(inertia.x()>0&&inertia.y()>0&&inertia.z()>0){btMatrix3x3 tensor(d.inertia[0],d.inertia[1],d.inertia[2],d.inertia[3],d.inertia[4],d.inertia[5],d.inertia[6],d.inertia[7],d.inertia[8]),axes;for(int r=0;r<3;++r)tensor[r]*=bodyScale*bodyScale;tensor.diagonalize(axes,1e-6f,32);if(tensor[0][0]>0&&tensor[1][1]>0&&tensor[2][2]>0){e.principal.setBasis(axes);inertia={tensor[0][0],tensor[1][1],tensor[2][2]};}}
   auto compound=std::make_unique<btCompoundShape>();
@@ -466,7 +437,10 @@ bool World::AddRagdoll(uint32_t actor,const fo3rag::Definition& asset,const std:
    sibling.setIgnoreCollisionCheck(e.body.get(),true);
    e.body->setIgnoreCollisionCheck(&sibling,true);
   }
-  impl->world.addRigidBody(e.body.get(),4,7);impl->bodies.emplace(id,std::move(e));rag.bodies.push_back(id);
+  e.body->setUserIndex(2);
+  auto& stored=impl->bodies.emplace(id,std::move(e)).first->second;
+  stored.body->setUserPointer(&stored);
+  impl->world.addRigidBody(stored.body.get(),4,7);rag.bodies.push_back(id);
  }
  for(const auto& d:asset.joints){
   auto& a=impl->bodies.at(rag.bodies[d.a]);auto& b=impl->bodies.at(rag.bodies[d.b]);
@@ -481,6 +455,10 @@ bool World::AddRagdoll(uint32_t actor,const fo3rag::Definition& asset,const std:
    h->setLinearLowerLimit({0,0,0});h->setLinearUpperLimit({0,0,0});h->setAngularLowerLimit(B(d.minimum));h->setAngularUpperLimit(B(d.maximum));
    for(int k=0;k<3;++k){h->enableMotor(3+k,torque>0);h->setTargetVelocity(3+k,0);h->setMaxMotorForce(3+k,torque);}joint=std::move(h);
   }
+  // Converge limb pivots within one tick, including impacts on stair risers.
+  joint->setOverrideNumSolverIterations(24);
+  if(d.hinge)joint->setParam(BT_CONSTRAINT_ERP,.6f);
+  else for(int axis=0;axis<3;++axis)joint->setParam(BT_CONSTRAINT_STOP_ERP,.6f,axis);
   impl->world.addConstraint(joint.get(),true);rag.joints.push_back(std::move(joint));
  }
  return true;
@@ -500,19 +478,11 @@ void World::Step(float seconds){
         auto& previous=impl->previous;previous.clear();
         for(auto& entry:impl->bodies)if(!entry.second.ragdollActor&&entry.second.body->isActive())previous.push_back({&entry.second,entry.second.body->getWorldTransform()});
         for(auto& grip:impl->grips)if(grip.constraint)grip.constraint->setFrames(grip.target,grip.anchor);
-        // Keep linked capsules in one constraint solve. Independent per-bone
-        // post-step casts can tear joints on stair edges. Bound active ragdoll
-        // surface displacement with up to eight smaller shared solver steps.
         auto& active=impl->activeRagdolls;active.clear();
         for(const auto& row:impl->ragdolls)if(!RagdollSleeping(row.first))active.push_back(row.first);
-        int substeps=1;
-        for(auto actor:active){
-            substeps=std::max(substeps,impl->RagdollSubsteps(actor,dt));
-            if(substeps==8)break;
-        }
-        for (int i=0; i<substeps; ++i) {
+        {
             FQ_PERF_SCOPE(RigidSolve);
-            impl->world.stepSimulation(dt/substeps, 0);
+            impl->world.stepSimulation(dt,0);
         }
         // Bullet's swept sphere protects linear COM motion. Sweep each authored
         // convex child as well so a fast-spinning thin plate/weapon cannot rotate
@@ -524,15 +494,37 @@ void World::Step(float seconds){
         }
         // Malleable/motor constraints can keep individual Bullet bodies awake
         // indefinitely at sub-centimetre contact jitter. Sleep the whole island
-        // after two supported, quiet seconds, using speed at the capsule surface.
-        // Gravity prevents an unsupported falling island satisfying this window.
+        // after two seconds of external support and bounded limb displacement.
         if(!active.empty()){
             auto& contacts=impl->restingContacts;contacts.clear();
-            for(int i=0;i<impl->dispatcher.getNumManifolds();++i){auto* m=impl->dispatcher.getManifoldByIndexInternal(i);for(int k=0;k<m->getNumContacts();++k)if(m->getContactPoint(k).getDistance()<.005f){contacts.push_back(m->getBody0());contacts.push_back(m->getBody1());break;}}
-            for(auto actor:active){auto& rag=impl->ragdolls.at(actor);bool quiet=true,supported=false,awake=false;
-                for(auto id:rag.bodies){const auto& e=impl->bodies.at(id);const auto& body=*e.body;awake|=body.isActive();supported|=std::find(contacts.begin(),contacts.end(),&body)!=contacts.end();quiet&=body.getLinearVelocity().length()+body.getAngularVelocity().length()*e.ragdollRadius<.1f;}
-                if(!awake){rag.quietSeconds=0;continue;}rag.quietSeconds=quiet&&supported?rag.quietSeconds+dt:0;
-                if(rag.quietSeconds>=2){SleepRagdoll(actor);rag.quietSeconds=0;}
+            for(int i=0;i<impl->dispatcher.getNumManifolds();++i){
+                const auto* manifold=impl->dispatcher.getManifoldByIndexInternal(i);
+                const auto* a=manifold->getBody0();const auto* b=manifold->getBody1();
+                if(a->getUserIndex()==2&&b->getUserIndex()==2&&
+                   static_cast<Entry*>(a->getUserPointer())->ragdollActor==static_cast<Entry*>(b->getUserPointer())->ragdollActor)continue;
+                for(int j=0;j<manifold->getNumContacts();++j){
+                    const auto& point=manifold->getContactPoint(j);
+                    if(point.getDistance()>=.005f)continue;
+                    if(point.m_normalWorldOnB.y()>.3f)contacts.push_back(a);
+                    if(point.m_normalWorldOnB.y()<-.3f)contacts.push_back(b);
+                }
+            }
+            for(auto actor:active){
+                auto& rag=impl->ragdolls.at(actor);
+                const bool reset=rag.restPose.empty();
+                if(reset)rag.restPose.resize(rag.bodies.size());
+                bool settled=!reset,supported=false;
+                for(size_t i=0;i<rag.bodies.size();++i){
+                    const auto& e=impl->bodies.at(rag.bodies[i]);const auto& pose=e.body->getWorldTransform();
+                    supported|=std::find(contacts.begin(),contacts.end(),e.body.get())!=contacts.end();
+                    if(!reset && ((pose.getOrigin()-rag.restPose[i].getOrigin()).length()+
+                       pose.getRotation().angleShortestPath(rag.restPose[i].getRotation())*e.ragdollRadius>.018f))settled=false;
+                }
+                if(!settled||!supported){
+                    for(size_t i=0;i<rag.bodies.size();++i)rag.restPose[i]=impl->bodies.at(rag.bodies[i]).body->getWorldTransform();
+                    rag.quietSeconds=0;
+                }else rag.quietSeconds+=dt;
+                if(rag.quietSeconds>=2)SleepRagdoll(actor);
             }
         }
 

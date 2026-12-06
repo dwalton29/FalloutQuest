@@ -41,25 +41,29 @@ static void VerifySubsteps(const fo3rag::Definition& rig){
   assert(f.calls[fqperf::RigidSolve]==f.calls[fqperf::RigidTick]);
   assert(f.ragdollRequested==8&&f.ragdollRequestActor==actor&&f.ragdollApplied==1);
  }
- // Preserve the approach to impact even before the floor is within one tick.
+ // Neither an imminent impact nor articulation can increase the world tick count.
  spawn(2,{0,-45,0});
  const auto approach=step(tick);
- assert(approach.ragdollApplied==8);
+ assert(approach.calls[fqperf::RigidSolve]==1);
  // The next fast fall starts within one tick of a single-sided floor.
  spawn(.5f,{0,-45,0});
  const auto impact=step(tick);
- assert(impact.ragdollApplied==8&&impact.calls[fqperf::RigidSolve]==8);
+ assert(impact.calls[fqperf::RigidSolve]==1);
  for(int i=0;i<180;++i){w.Step(tick);Verify(w,actor,rig,1);}
  // Two approaching rigs are separated at the start. Both swept bounds matter.
  spawn(20,{18,0,0});
  assert(w.AddRagdoll(201,rig,{At(.43f,20,0),At(.43f,20.4f,0)},1,{-18,0,0}));
  const auto approaching=step(tick);
- assert(approaching.ragdollApplied>=4&&approaching.calls[fqperf::RigidSolve]>=4);
- // Articulation still subdivides the solve in midair, with the driving bone recorded.
+ assert(approaching.calls[fqperf::RigidSolve]==1);
+ for(int i=0;i<4;++i)w.Step(tick);
+ std::vector<M> left,right;
+ assert(w.RagdollPose(actor,left)&&w.RagdollPose(201,right));
+ assert(left[0][12]<right[0][12]); // Incoming bodies cannot pass through each other.
+ // A fast articulated limb cannot force extra world steps.
  spawn(20,{});
  assert(w.SetRagdollMotion(actor,{{},{}},{{},{0,100,0}}));
  const auto turning=step(tick);
- assert(turning.ragdollApplied>1&&turning.ragdollApplyActor==actor&&turning.ragdollApplyBone==1);
+ assert(turning.calls[fqperf::RigidSolve]==1);
  capture.active=false;
 }
 int main(int argc,char** argv){
