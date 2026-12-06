@@ -10586,56 +10586,29 @@ void Q220SetRefTransform(uint32_t refFormId, const float transform[16]) {
     }
 }
 
-bool Q223GetRefTransform(uint32_t refFormId, float out[16]) {
-    for (const GpuObject& object : gObjects) {
-        if (!object.fragmentId && object.q220LooseObject &&
-            object.refFormId == refFormId) {
-            std::copy(
-                object.q220DynamicTransform,
-                object.q220DynamicTransform + 16,
-                out);
-            return true;
-        }
-    }
-    Q220Identity(out);
-    return false;
-}
-
-Q223DynamicBody* Q223EnsureDynamicBody(uint32_t refFormId) {
-    auto existing = gQ223DynamicBodies.find(refFormId);
-    if (existing != gQ223DynamicBodies.end())
-        return &existing->second;
-
-    Vec3 minimum{1e30f,1e30f,1e30f};
-    Vec3 maximum{-1e30f,-1e30f,-1e30f};
-    std::string modelPath;
-    bool found = false;
-
-    for (const GpuObject& object : gObjects) {
-        if (object.fragmentId || !object.q220LooseObject ||
-            object.refFormId != refFormId) {
-            continue;
-        }
-        minimum.x = std::min(minimum.x, object.minX);
-        minimum.y = std::min(minimum.y, object.minY);
-        minimum.z = std::min(minimum.z, object.minZ);
-        maximum.x = std::max(maximum.x, object.maxX);
-        maximum.y = std::max(maximum.y, object.maxY);
-        maximum.z = std::max(maximum.z, object.maxZ);
-        if (modelPath.empty()) {
-            modelPath = object.modelPath;
-        }
-        found = true;
-    }
-    if (!found || modelPath.empty()) return nullptr;
-
+struct Q223BodyGeometry {
+    Vec3 minimum{1e30f,1e30f,1e30f},maximum{-1e30f,-1e30f,-1e30f};
     const GpuObject* source=nullptr;
-    for(const auto& object:gObjects)if(!object.fragmentId&&object.refFormId==refFormId&&object.rigidBody){source=&object;break;}
-    if(!source)return nullptr;
+    const GpuObject* firstLoose=nullptr;
+    const GpuObject* model=nullptr;
+    void Include(const GpuObject& object){
+        if(!source&&object.rigidBody)source=&object;
+        if(!object.q220LooseObject)return;
+        if(!firstLoose)firstLoose=&object;
+        if(!model&&!object.modelPath.empty())model=&object;
+        minimum.x=std::min(minimum.x,object.minX);maximum.x=std::max(maximum.x,object.maxX);
+        minimum.y=std::min(minimum.y,object.minY);maximum.y=std::max(maximum.y,object.maxY);
+        minimum.z=std::min(minimum.z,object.minZ);maximum.z=std::max(maximum.z,object.maxZ);
+    }
+};
+Q223DynamicBody* Q223CreateBody(uint32_t refFormId,const Q223BodyGeometry& geometry){
+    const auto* source=geometry.source;
+    if(!source||!geometry.model)return nullptr;
+    const auto& minimum=geometry.minimum;const auto& maximum=geometry.maximum;
     Q223DynamicBody body;body.refFormId=refFormId;body.initialized=true;
-    body.authoredCenter=source->rigidCenter;body.modelPath=modelPath;
+    body.authoredCenter=source->rigidCenter;body.modelPath=geometry.model->modelPath;
     auto initial=fo3rigid::Identity();initial[12]=body.authoredCenter.x;initial[13]=body.authoredCenter.y;initial[14]=body.authoredCenter.z;
-    float transform[16];Q223GetRefTransform(refFormId,transform);
+    const auto* transform=geometry.firstLoose->q220DynamicTransform;
     float current[16];Q220MulMat4(transform,initial.data(),current);
     fo3rigid::M pose;std::copy(current,current+16,pose.begin());
     if(!fo3rigid::Live().Add(refFormId,source->rigidBody->asset,pose,source->baseRecordType=="MSTT"))return nullptr;
@@ -10645,6 +10618,14 @@ Q223DynamicBody* Q223EnsureDynamicBody(uint32_t refFormId) {
     auto inserted =
         gQ223DynamicBodies.emplace(refFormId, std::move(body));
     return &inserted.first->second;
+}
+
+Q223DynamicBody* Q223EnsureDynamicBody(uint32_t refFormId){
+    const auto existing=gQ223DynamicBodies.find(refFormId);
+    if(existing!=gQ223DynamicBodies.end())return &existing->second;
+    Q223BodyGeometry geometry;
+    for(const auto& object:gObjects)if(!object.fragmentId&&object.refFormId==refFormId)geometry.Include(object);
+    return Q223CreateBody(refFormId,geometry);
 }
 
 void Q223SampleHeldMotion(

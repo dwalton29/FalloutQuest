@@ -88,6 +88,10 @@ def port(pair,kind="world"):
         if stage==0 and kind in ('ui','notification','loading'):
             source=re.sub(r'gl_Position\s*=\s*uMvp\s*\*\s*vec4\((aPos|aPosition),\s*1(?:\.0)?\);',
                 r'vec4 fqClip=fqClipFromLeft[gl_ViewIndex]*uMvp*vec4(\1,1.0);gl_Position=vec4(fqClip.x,(fqTarget.x>0.5?fqClip.y:-fqClip.y),(fqClip.z+fqClip.w)*0.5,fqClip.w);',source)
+        # Fullscreen UI supplies an identity MVP and already occupies clip space.
+        if stage==0 and kind=='ui':
+            source=source.replace(
+                'fqClipFromLeft[gl_ViewIndex]*uMvp', '(uMvp==mat4(1.0)?uMvp:fqClipFromLeft[gl_ViewIndex]*uMvp)')
         if stage==0 and kind not in ('ui','notification','loading'):
             source = re.sub(r'\buMvp\b','fqSkyViewProjection[gl_ViewIndex]' if kind=='sky' else 'fqViewProjection[gl_ViewIndex]',source)
             if kind in ('sky','water'):

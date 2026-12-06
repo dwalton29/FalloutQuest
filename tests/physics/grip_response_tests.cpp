@@ -14,6 +14,15 @@ static Asset Box(float x,float y,float z,float mass){
 static M Pose(float x,float y,float angle=0){auto m=Identity();m[0]=m[10]=std::cos(angle);m[8]=std::sin(angle);m[2]=-m[8];m[12]=x;m[13]=y;return m;}
 static void Floor(World& w){w.Static(100,{{{-10,0,-10},{10,0,10},{10,0,-10}},{{-10,0,-10},{-10,0,10},{10,0,10}}});}
 int main(){
+    for(int hand=0;hand<2;++hand){
+        World w; V hit,normal;
+        auto headBlocked=[&]{return w.SweepCapsule({-.4f,.94f,0},{.4f,.94f,0},.06f,.12f,hit,normal,-1.f,0,false,true);};
+        assert(w.Add(1,Box(.1f,.1f,.1f,2),Pose(0,1))&&headBlocked());
+        assert(w.Grab(1,hand,Pose(0,1),{0,1,0})&&!headBlocked());
+        w.Static(9,{{{.25f,0,-1},{.25f,2,-1},{.25f,1,1}}});
+        assert(headBlocked()); w.RemoveStatic(9);
+        w.Release(hand); assert(headBlocked());
+    }
     constexpr float dt=1.f/120;
     // Identical tracking motion must not make authored heavier props feel glued
     // to the hand. Free-space following and stopped settling are measured apart.

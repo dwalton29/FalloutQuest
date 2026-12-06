@@ -18,7 +18,13 @@ struct Fo3NpcVisualItemQ230 {
     uint32_t bipedMask = 0u;
 };
 
+struct Fo3PlacedRagdollBone {
+    uint8_t bodyPart=0;
+    std::array<float,3> translation{},angles{};
+};
 struct Fo3NpcActorQ230 {
+    std::vector<Fo3PlacedRagdollBone> placedBones;
+    std::array<float,3> ragdollRotation{};
     uint32_t refFormId = 0u;
     uint32_t baseFormId = 0u;
     uint32_t referenceFlags = 0u;

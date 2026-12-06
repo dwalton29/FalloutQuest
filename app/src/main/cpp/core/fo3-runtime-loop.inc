@@ -1713,7 +1713,7 @@ private:
         if(fo3vr::Length(gVrLean)>.025f){
             const float r=.06f*characterScale;
             fo3rigid::V from{eye.x-gVrLean.x,eye.y-r,eye.z-gVrLean.z},to{eye.x,eye.y-r,eye.z},hit,normal;
-            if(fo3rigid::Live().SweepCapsule(from,to,r,2*r,hit,normal))
+            if(fo3rigid::Live().SweepCapsule(from,to,r,2*r,hit,normal,-1.f,0,false,true))
                 targetFade=std::clamp(std::hypot(eye.x-hit[0],eye.z-hit[2])/r,0.f,1.f);
         }
         gVrLeanFade+=std::clamp(targetFade-gVrLeanFade,-float(dt)*12,float(dt)*18);

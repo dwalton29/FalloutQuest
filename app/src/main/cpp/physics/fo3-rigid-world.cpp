@@ -229,15 +229,14 @@ void World::BlastBody(uint64_t id,const V& center,float radius,float impulse){
 void World::Blast(const V& center,float radius,float impulse){
     if(!Finite(center)||!std::isfinite(radius)||radius<=0||!std::isfinite(impulse)||impulse<=0)return;
     const btVector3 origin=B(center);
-    for(int i=0;i<impl->world.getNumCollisionObjects();++i)
-        BlastRigidBody(btRigidBody::upcast(impl->world.getCollisionObjectArray()[i]),origin,radius,impulse);
+    for(auto& entry:impl->bodies)BlastRigidBody(entry.second.body.get(),origin,radius,impulse);
 }
 void World::RemoveStatic(uint64_t id){auto i=impl->statics.find(id);if(i==impl->statics.end())return;btVector3 lo,hi;i->second.body->getAabb(lo,hi);impl->WakeBounds(lo,hi);impl->world.removeRigidBody(i->second.body.get());impl->statics.erase(i);}
 void World::ClearStatics(){for(auto& e:impl->statics)impl->world.removeRigidBody(e.second.body.get());impl->statics.clear();}
 void World::Static(uint64_t id,const std::vector<Triangle>& triangles){
     RemoveStatic(id);if(triangles.empty())return;
     Entry e;e.mesh.reset(new btTriangleMesh);
-    for(const auto& t:triangles)e.mesh->addTriangle(B(t.a),B(t.b),B(t.c),true);
+    for(const auto& t:triangles)e.mesh->addTriangle(B(t.a),B(t.b),B(t.c),false);
     e.shape.reset(new btBvhTriangleMeshShape(e.mesh.get(),true));e.shape->setMargin(.001f);
     btRigidBody::btRigidBodyConstructionInfo info(0,nullptr,e.shape.get());e.body.reset(new btRigidBody(info));
     e.body->setFriction(.5f);
@@ -548,13 +547,15 @@ bool World::CanExpandCapsule(const V& feet,float radius,float oldHeight,float ne
  struct Upward:btCollisionWorld::ClosestConvexResultCallback{using ClosestConvexResultCallback::ClosestConvexResultCallback;btScalar addSingleResult(btCollisionWorld::LocalConvexResult& r,bool world)override{const auto normal=world?r.m_hitNormalLocal:r.m_hitCollisionObject->getWorldTransform().getBasis()*r.m_hitNormalLocal;if(normal.y()>=-.01f)return 1;return ClosestConvexResultCallback::addSingleResult(r,world);}}hit(from.getOrigin(),to.getOrigin());hit.m_collisionFilterGroup=4;hit.m_collisionFilterMask=3;
  impl->world.convexSweepTest(&shape,from,to,hit,.001f);return !hit.hasHit();
 }
-bool World::SweepCapsule(const V& from,const V& to,float radius,float height,V& resolved,V& normal,float minimumUpNormal,float contactSeconds,bool playerPush)const{
+bool World::SweepCapsule(const V& from,const V& to,float radius,float height,V& resolved,V& normal,float minimumUpNormal,float contactSeconds,bool playerPush,bool ignoreHeld)const{
     btCapsuleShape capsule(radius,std::max(0.f,height-2*radius));capsule.setMargin(.001f);
     btTransform a=btTransform::getIdentity(),b=a;a.setOrigin(B(from)+btVector3(0,height*.5f,0));b.setOrigin(B(to)+btVector3(0,height*.5f,0));
     struct SupportHit:btCollisionWorld::ClosestConvexResultCallback{
         float minimum;bool propsOnly=false;
+        const btCollisionObject* ignored[2]{};
         bool needsCollision(btBroadphaseProxy* proxy)const override{
-            return ClosestConvexResultCallback::needsCollision(proxy)&&
+            return proxy->m_clientObject!=ignored[0]&&proxy->m_clientObject!=ignored[1]&&
+                ClosestConvexResultCallback::needsCollision(proxy)&&
                 (!propsOnly||static_cast<const btCollisionObject*>(proxy->m_clientObject)->getUserIndex()==1);
         }
         SupportHit(const btVector3& from,const btVector3& to,float threshold):ClosestConvexResultCallback(from,to),minimum(threshold){}
@@ -567,6 +568,10 @@ bool World::SweepCapsule(const V& from,const V& to,float radius,float height,V& 
         }
     }hit(a.getOrigin(),b.getOrigin(),minimumUpNormal);
     hit.propsOnly=playerPush;
+    if(ignoreHeld)for(int hand=0;hand<2;++hand){
+        auto entry=impl->bodies.find(Held(hand));
+        if(entry!=impl->bodies.end())hit.ignored[hand]=entry->second.body.get();
+    }
     hit.m_collisionFilterGroup=4;hit.m_collisionFilterMask=3;
     impl->world.convexSweepTest(&capsule,a,b,hit,.001f);
     if(!hit.hasHit()){resolved=to;normal={};return false;}

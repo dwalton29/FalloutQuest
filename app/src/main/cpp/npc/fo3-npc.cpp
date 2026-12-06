@@ -36,6 +36,8 @@ struct GroupFrame {
 using Locator = fo3esm::RecordLocation;
 
 struct RawActor {
+    std::vector<Fo3PlacedRagdollBone> placedBones;
+    std::array<float,3> ragdollRotation{};
     uint32_t refFormId = 0u;
     uint32_t baseFormId = 0u;
     uint32_t flags = 0u, enableParent = 0u;
@@ -118,6 +120,17 @@ bool ParseActorPlacement(const std::vector<uint8_t>& data,
             out.rx=fo3esm::ReadF32(p+12u); out.ry=fo3esm::ReadF32(p+16u); out.rz=fo3esm::ReadF32(p+20u);
         } else if(std::memcmp(type,"XSCL",4u)==0 && n>=4u){
             out.scale=fo3esm::ReadF32(p);
+        } else if(std::memcmp(type,"XRGD",4)==0 && n%28==0){
+            for(uint32_t off=0;off<n;off+=28){
+                Fo3PlacedRagdollBone bone;bone.bodyPart=p[off];
+                for(unsigned i=0;i<3;++i){
+                    bone.translation[i]=fo3esm::ReadF32(p+off+4+4*i);
+                    bone.angles[i]=fo3esm::ReadF32(p+off+16+4*i);
+                }
+                out.placedBones.push_back(bone);
+            }
+        } else if(std::memcmp(type,"XRGB",4)==0 && n==12){
+            for(unsigned i=0;i<3;++i)out.ragdollRotation[i]=fo3esm::ReadF32(p+4*i);
         } else if(std::memcmp(type,"XESP",4u)==0 && n>=5u){
             out.enableParent=fo3esm::ReadU32(p);
         }
@@ -591,6 +604,7 @@ bool LoadFo3CellActors(
         actor.refFormId=placed.refFormId;
         actor.baseFormId=placed.baseFormId;
         actor.referenceFlags=placed.flags;
+        actor.placedBones=placed.placedBones;actor.ragdollRotation=placed.ragdollRotation;
         actor.actorBaseFlags=npc.baseFlags;actor.creature=npc.creature;
         const auto folder=npc.skeleton.substr(0,npc.skeleton.find_last_of("\\/")+1);
         for(const auto& model:npc.creatureModels)actor.creatureModels.push_back(folder+model);

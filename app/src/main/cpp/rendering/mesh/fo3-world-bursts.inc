@@ -30,11 +30,20 @@ static void Start(const fo3script::Action& a,const fo3player::ExplosionDefinitio
           SCENE_FORWARD-(a.position[1]-gSceneCenterYQ1730)/FO3_UNITS_PER_METRE};
         // Destructible props can be outside the player's usual five-metre
         // physics window. Admit resident authored bodies before the impulse.
+        std::unordered_map<uint32_t,Q223BodyGeometry> nearby;
         for(const auto& object:gObjects){
             if(object.fragmentId||object.baseRecordType!="MSTT"||!object.rigidBody||fo3rigid::Live().Has(object.refFormId))continue;
             const auto& c=object.rigidCenter;
             if(std::hypot(c.x-center[0],c.y-center[1],c.z-center[2])<e.radius/FO3_UNITS_PER_METRE)
-                Q223EnsureDynamicBody(object.refFormId);
+                nearby.try_emplace(object.refFormId);
+        }
+        if(!nearby.empty()){
+            for(const auto& object:gObjects){
+                if(object.fragmentId)continue;
+                const auto it=nearby.find(object.refFormId);
+                if(it!=nearby.end())it->second.Include(object);
+            }
+            for(const auto& entry:nearby)Q223CreateBody(entry.first,entry.second);
         }
         if(gPlayerSession){
             const auto stage=gPlayerSession->player.ObjectDamageStage(a.reference,true);
@@ -164,10 +173,15 @@ static void Draw(const float* mvp){
     glEnable(GL_DEPTH_TEST);glDepthMask(GL_FALSE);glDisable(GL_CULL_FACE);glEnable(GL_BLEND);
     glUseProgram(shader);glUniformMatrix4fv(mvpLocation,1,GL_FALSE,mvp);
     glUniform1i(textureLocation,0);glActiveTexture(GL_TEXTURE0);
+    struct Range { GLuint texture;GLenum source,destination;GLint first;GLsizei count;float alpha; };
+    static std::array<std::vector<Vertex>,8> fades;
+    static std::vector<Vertex> packed;
+    static std::vector<Range> ranges;
+    packed.clear();ranges.clear();
     for(const auto& burst:bursts)for(const auto& batch:burst.batches){
         const auto& l=batch.layer;const auto entry=textures.find(l.texture);
         if(entry==textures.end()||!entry->second)continue;
-        std::array<std::vector<Vertex>,8> fades;
+        for(auto& bucket:fades)bucket.clear();
         for(const auto& p:batch.particles){
             const float age=float(clock-burst.start)-p.birth;
             if(age<0||age>=p.life)continue;
@@ -189,14 +203,21 @@ static void Draw(const float* mvp){
             auto corner=[&](float h,float v){vertices.push_back({x+r*(rx*h+ux*v),y+r*uy*v,z+r*(rz*h+uz*v),(h+1)*.5f,(1-v)*.5f});};
             corner(-1,-1);corner(1,-1);corner(1,1);corner(-1,-1);corner(1,1);corner(-1,1);
         }
-        glBindTexture(GL_TEXTURE_2D,entry->second);
-        glBlendFunc(Q1150BlendFactor(l.sourceBlend,true),Q1150BlendFactor(l.destBlend,false));
         for(size_t i=0;i<fades.size();++i){
             const auto& vertices=fades[i];if(vertices.empty())continue;
-            glUniform4f(tintLocation,1,1,1,float(i+1)/8);
-            glBufferData(GL_ARRAY_BUFFER,vertices.size()*sizeof(Vertex),vertices.data(),GL_STREAM_DRAW);
-            glDrawArrays(GL_TRIANGLES,0,GLsizei(vertices.size()));
+            ranges.push_back({entry->second,Q1150BlendFactor(l.sourceBlend,true),Q1150BlendFactor(l.destBlend,false),
+                              GLint(packed.size()),GLsizei(vertices.size()),float(i+1)/8});
+            packed.insert(packed.end(),vertices.begin(),vertices.end());
         }
+    }
+    if(packed.empty())return;
+    glBufferData(GL_ARRAY_BUFFER,packed.size()*sizeof(Vertex),packed.data(),GL_STREAM_DRAW);
+    fo3hudassets::UploadVertices(vao,packed.data(),packed.size());
+    for(const auto& range:ranges){
+        glBindTexture(GL_TEXTURE_2D,range.texture);
+        glBlendFunc(range.source,range.destination);
+        glUniform4f(tintLocation,1,1,1,range.alpha);
+        glDrawArrays(GL_TRIANGLES,range.first,range.count);
     }
 }
 }

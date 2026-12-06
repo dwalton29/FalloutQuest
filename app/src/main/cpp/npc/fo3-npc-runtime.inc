@@ -395,7 +395,7 @@ void Q230PrepareActors(uint32_t cell, uint32_t worldspace,
     Q230ActorVisual visual;
     if (Q230BuildNpcActor(source, visual)) {
 #ifndef FO3_ACTOR_RUNTIME_HOST_TEST
-      Q230CacheRagdoll(visual,ragdollAssets,savedActors);
+      Q230CacheRagdoll(visual,ragdollAssets,savedActors,catalog&&catalog->AuthoredCorpse(source.refFormId));
 #endif
       float nearest=INFINITY;
       for(const auto& mesh:navigation->meshes) {
