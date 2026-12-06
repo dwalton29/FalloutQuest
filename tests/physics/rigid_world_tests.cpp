@@ -8,6 +8,18 @@ using namespace fo3rigid;
 static Asset Box(float x,float y,float z){Asset a;a.hulls.resize(1);for(float px:{-x,x})for(float py:{-y,y})for(float pz:{-z,z})a.hulls[0].push_back({px,py,pz});return a;}
 static M At(float x,float y,float z){auto m=Identity();m[12]=x;m[13]=y;m[14]=z;return m;}
 int main(){
+    // Skipping a fully sleeping physics world must not suppress an explicit
+    // wake or leave a moved object's broadphase bounds stale.
+    {
+        World quiet;
+        const auto initial=At(0,2,0);
+        assert(quiet.Add(1,Box(.2f,.2f,.2f),initial,true));
+        for(int i=0;i<120;++i)quiet.Step(1.f/120.f);
+        M pose;assert(quiet.Pose(1,pose)&&pose==initial);
+        quiet.Place(1,At(1,2,0));
+        for(int i=0;i<12;++i)quiet.Step(1.f/120.f);
+        assert(quiet.Pose(1,pose)&&std::abs(pose[12]-1)<1e-4f&&pose[13]<2);
+    }
     // LAND's p00-p11 diagonal differs from a bilinear patch at its centre.
     assert(fo3land::Height(0,0,0,2,.5f,.5f)==1);
     assert(std::abs(fo3land::Height(0,0,0,2,.75f,.25f)-.5f)<1e-6f);

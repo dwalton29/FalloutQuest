@@ -23,7 +23,7 @@ public:
   std::vector<uint32_t> items,perks,quests;
   std::function<bool(fo3player::Player&,uint32_t,std::string&)> startQuest;
   fo3vrheight::Settings* vrSettings=nullptr;
-  std::function<bool()> calibrateHeight,saveVrSettings;
+  std::function<bool()> calibrateHeight,resetHeight,saveVrSettings;
   std::array<uint8_t,7> special{};
   int hour=0,minute=0,points=0,category=0;
   uint32_t form=0,hex=0;
@@ -63,7 +63,7 @@ public:
         std::snprintf(value,sizeof value,"Calibrate standing height (%.0f cm)",vrSettings->standing*100);add(value);
         add(std::string("Physical crouching: ")+(vrSettings->physicalCrouch?"On":"Off"));
         std::snprintf(value,sizeof value,"Crouch detection drop: %.0f cm",vrSettings->crouchDrop*100);add(value);
-        add("Reset VR height settings");break;
+        add("Reset to standing height");break;
       }
       case Page::Debug:
         for(const char* s:{"Set Time","Add XP / Level","Add Items","Perk Points","Chosen Perks","SPECIAL Allocations"}) {add(s);}
@@ -173,8 +173,10 @@ public:
           if(ok&&saveVrSettings&&!saveVrSettings())feedback="Calibrated; could not save VR settings";
           Refresh();
         }else if(index==4){
-          *vrSettings={};if(calibrateHeight)calibrateHeight();
-          feedback=saveVrSettings&&!saveVrSettings()?"Could not save VR settings":"VR defaults restored";Refresh();
+          const bool ok=resetHeight&&resetHeight();
+          feedback=ok?"Standing view reset":"Headset tracking unavailable";
+          if(ok&&saveVrSettings&&!saveVrSettings())feedback="Height reset; could not save VR settings";
+          Refresh();
         }else Adjust(1);
         break;
       case Page::Debug:

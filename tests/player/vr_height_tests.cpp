@@ -22,6 +22,22 @@ int main(){
     tracking.Recenter(.3f);tracking.Observe(-.3f,true,true,-1.92f,settings);
     assert(std::abs(tracking.PhysicalHeight(tracking.head)-1.62f)<1e-5f); // Recenter is not a crouch.
     tracking.Observe(-.3f,false,true,-1.92f,settings);assert(!tracking.Calibrate(settings));
+    // Reset from a seated or deeply crouched physical pose to the same virtual
+    // standing height, and keep subsequent physical lowering continuous.
+    Settings reset;Tracking seated;
+    seated.Observe(0,true,true,-.60f,reset);
+    reset.adjustment=.20f;reset.physicalCrouch=false;
+    assert(seated.ResetHeight(reset));
+    assert(reset.standing==StandardStandingHeight&&reset.adjustment==0&&reset.physicalCrouch);
+    assert(std::abs(seated.MappedHeight(0,reset)-StandardStandingHeight)<1e-5f);
+    assert(std::abs(seated.Shift(-1.55f,reset))<1e-5f);
+    assert(std::abs(seated.MappedHeight(-.25f,reset)-(StandardStandingHeight-.25f))<1e-5f);
+    Tracking noFloor;noFloor.Observe(0,true,false,0,reset);
+    assert(std::abs(noFloor.MappedHeight(0,reset)-StandardStandingHeight)<1e-5f);
+    seated.Observe(0,false,true,-.60f,reset);
+    assert(!seated.ResetHeight(reset)&&reset.standing==StandardStandingHeight);
+    seated.Observe(0,true,true,-1.70f,reset);
+    assert(seated.Calibrate(reset)&&reset.originOffset==0&&reset.standing==1.70f);
     Settings firstUse;Tracking startup;
     startup.Observe(.5f,true,true,-1.6f,firstUse);assert(!startup.AutoCalibrate(firstUse,.02f));
     for(int i=0;i<30;++i){startup.Observe(0,true,true,-1.6f,firstUse);startup.AutoCalibrate(firstUse,.02f);}
@@ -54,5 +70,12 @@ int main(){
     assert(restored.adjustment==settings.adjustment&&restored.standing==settings.standing);
     {std::ofstream f(path);f<<"FQVR 1 nan 1.6 .28 1\n";}
     assert(!restored.Load(path)&&restored.adjustment==settings.adjustment);
+    {std::ofstream f(path);f<<"FQVR 1 0.100000 1.600000 0.280000 1\n";}
+    assert(restored.Load(path)&&restored.originOffset==0);
+    seated.Observe(0,true,true,-.60f,reset);
+    assert(seated.ResetHeight(reset)&&reset.Save(path));
+    assert(restored.Load(path)&&std::abs(restored.originOffset-reset.originOffset)<1e-5f);
+    {std::ofstream f(path);f<<"FQVR 2 0 1.55 .28 1 nan\n";}
+    assert(!restored.Load(path));
     unlink(path.c_str());assert(!settings.Save("/not-a-directory/vr-settings.cfg"));
 }

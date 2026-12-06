@@ -348,6 +348,11 @@ public:
             if(!heightTracking_.Calibrate(vrSettings_))return false;
             sneak_.Calibrate(vrSettings_.standing,sneakDown_);return true;
         };
+        gFo3PauseMenu.resetHeight=[this]{
+            if(!heightTracking_.ResetHeight(vrSettings_))return false;
+            sneak_.Calibrate(vrSettings_.standing,sneakDown_);
+            supportAnchor_.ready=false;spacewarpHistory_.Reset();return true;
+        };
     }
 
 
@@ -1606,7 +1611,7 @@ private:
             playerYaw_=pose.yaw-YawFromQuaternion(headView.pose.orientation);
             const auto local=RotateYaw(ScaledLocal(headView.pose.position),playerYaw_);
             const bool sitting=seatCommit==fo3seat::State::Commit::Sit;
-            const float physicalDrop=sitting?0:std::max(0.f,sneak_.standing-heightTracking_.PhysicalHeight(headView.pose.position.y))*characterScale;
+            const float physicalDrop=sitting?0:std::max(0.f,sneak_.standing-heightTracking_.MappedHeight(headView.pose.position.y,vrSettings_))*characterScale;
             playerPosition_={pose.eye[0]-local.x,pose.eye[1]-physicalDrop-local.y,pose.eye[2]-local.z};
             if(sitting)seatTrackedY_=headView.pose.position.y;
             ResetFo3PlayerGravity();
@@ -1639,7 +1644,7 @@ private:
         }
 
         const bool sneakInput= !gPlayerSeat.Active()&&!gFo3GameplayInputSuppressed&&!IsFo3LoadingVisible()&&sessionState_==XR_SESSION_STATE_FOCUSED&&!Fo3DialogueFocus()&&!Fo3BarterFocus()&&!Fo3PipboyFocus()&&!Fo3TerminalFocus()&&!Fo3LockpickFocus()&&!Fo3ScriptMessageFocus()&&!Fo3LevelUpFocus()&&!gFo3PauseOpen;
-        const float physicalHeight=heightTracking_.PhysicalHeight(headView.pose.position.y);
+        const float physicalHeight=heightTracking_.MappedHeight(headView.pose.position.y,vrSettings_);
         sneak_.Step(physicalHeight,headTracked,sneakInput,sneakDown_,float(dt),vrSettings_.physicalCrouch,vrSettings_.crouchDrop,vrSettings_.adjustment);
         if(!headTracked||gPlayerSeat.Active()||seatCommit!=fo3seat::State::Commit::None||resetSupport)
             supportAnchor_.ready=false;
@@ -2187,7 +2192,7 @@ private:
                     // Consume stick edges and physical lowering while menus
                     // pause locomotion, so closing a menu cannot toggle sneak.
                     if(!gPlayerSeat.Active()){
-                        sneak_.Step(heightTracking_.PhysicalHeight(loadingHead.position.y),heightTracking_.headTracked,false,sneakDown_,
+                        sneak_.Step(heightTracking_.MappedHeight(loadingHead.position.y,vrSettings_),heightTracking_.headTracked,false,sneakDown_,
                             float(frameState.predictedDisplayPeriod)*1e-9f,vrSettings_.physicalCrouch,vrSettings_.crouchDrop,vrSettings_.adjustment);
                         gPlayerSneakDrop=sneak_.drop;
                         if(gPlayerSession)gPlayerSession->player.SetSneaking(sneak_.sneaking);

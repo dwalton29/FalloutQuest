@@ -2,7 +2,7 @@
 namespace fo3wreck {
 struct Blast {std::array<float,3> game;float radius,impulse;};
 static std::unordered_map<uint32_t,Blast> blasts;
-struct Piece {Vec3 center;std::vector<size_t> draws;};
+struct Piece {Vec3 center;std::vector<size_t> draws;fo3rigid::M publishedPose{};bool published=false;};
 static std::unordered_map<uint64_t,Piece> pieces;
 static uint64_t revision=UINT64_MAX;
 
@@ -20,7 +20,7 @@ static void Prepare(){
     revision=next;
     if(pieces.empty()&&blasts.empty()&&(!gFo3ReferenceState||gFo3ReferenceState->modelStages.empty()))return;
     auto& world=fo3rigid::Live();
-    for(auto& entry:pieces)entry.second.draws.clear();
+    for(auto& entry:pieces){entry.second.draws.clear();entry.second.published=false;}
     std::unordered_set<uint32_t> delivered;
     for(size_t i=0;i<gObjects.size();++i){
         const auto& object=gObjects[i];
@@ -49,9 +49,11 @@ static void Prepare(){
     }
 }
 static void Update(){
-    for(const auto& [key,piece]:pieces){
+    for(auto& [key,piece]:pieces){
         fo3rigid::M pose;
         if(!fo3rigid::Live().Pose(key,pose))continue;
+        if(piece.published&&piece.publishedPose==pose)continue;
+        piece.publishedPose=pose;piece.published=true;
         const auto& c=piece.center;
         for(unsigned row=0;row<3;++row)pose[12+row]-=pose[row]*c.x+pose[4+row]*c.y+pose[8+row]*c.z;
         for(auto draw:piece.draws)std::copy(pose.begin(),pose.end(),gObjects[draw].q220DynamicTransform);

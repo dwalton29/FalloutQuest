@@ -63,6 +63,10 @@ struct World::Impl {
     Impl() {
         // Keep Bullet's contact-expanded broadphase bounds for thin walls.
         // The scenery filter below prunes fixed/fixed pairs independently.
+        // Immutable scenery is inserted/replaced with fresh broadphase bounds;
+        // manual motion explicitly updates its AABB. Don't refresh every static
+        // or sleeping body during every fixed/subdivided solver step.
+        world.setForceUpdateAllAabbs(false);
         world.setGravity({0,-9.80665f,0});
         world.getSolverInfo().m_numIterations=20;
         world.getSolverInfo().m_splitImpulse=true;
@@ -271,7 +275,9 @@ bool World::Add(uint64_t id,const Asset& asset,const M& pose,bool pushableProp){
     if(e.children.empty())return false;
     if(!asset.surface.empty()){
         e.visualMesh.reset(new btTriangleMesh);
-        for(const auto& t:asset.surface)e.visualMesh->addTriangle(B(t.a),B(t.b),B(t.c),true);
+        // This is a query-only triangle mesh. Identical vertices do not need
+        // shared indices; avoid Bullet's linear duplicate scan for every point.
+        for(const auto& t:asset.surface)e.visualMesh->addTriangle(B(t.a),B(t.b),B(t.c),false);
         e.visualShape.reset(new btBvhTriangleMeshShape(e.visualMesh.get(),true));
     }
     e.shape=std::move(compound);
@@ -486,7 +492,9 @@ bool World::AddRagdoll(uint32_t actor,const fo3rag::Definition& asset,const std:
 }
 void World::Step(float seconds){
     if(!(seconds>0)||!std::isfinite(seconds))return;
-    if (impl->bodies.empty()) {
+    if (!impl->grips[0].constraint&&!impl->grips[1].constraint&&
+        std::none_of(impl->bodies.begin(),impl->bodies.end(),[](const auto& entry){return entry.second.body->isActive();})) {
+        // No moving bodies or active constraints: no physics work this frame.
         impl->accumulated = 0;
         return;
     }

@@ -87,7 +87,12 @@ int main(int argc,char** argv){
   m.selected=1;m.Confirm();assert(height.standing==1.57f&&savedHeight.standing==1.57f);
   m.selected=2;m.Confirm();assert(!height.physicalCrouch);
   m.selected=3;m.Adjust(1);assert(std::abs(height.crouchDrop-.29f)<1e-5f);
-  m.selected=4;m.Confirm();assert(height.adjustment==0&&height.physicalCrouch&&height.crouchDrop==.28f);
+  m.selected=4;const auto savesBeforeReset=heightSaves;
+  m.Confirm();assert(height.adjustment==.01f&&!height.physicalCrouch&&heightSaves==savesBeforeReset);
+  fo3vrheight::Tracking seated;seated.Observe(0,true,true,-.8f,height);
+  m.resetHeight=[&]{return seated.ResetHeight(height);};
+  m.Confirm();assert(height.adjustment==0&&height.physicalCrouch&&height.crouchDrop==.28f);
+  assert(height.standing==fo3vrheight::StandardStandingHeight&&std::abs(savedHeight.originOffset-.75f)<1e-5f);
   assert(p.Revision()==rev);m.Back();assert(m.page==fo3debug::Menu::Page::Settings);m.Back();assert(m.page==fo3debug::Menu::Page::Root);
   m.Go(fo3debug::Menu::Page::Debug);m.selected=6;
   assert(m.perfHudMode==0&&m.panel.choices.size()==10);
