@@ -548,15 +548,23 @@ bool Player::ApplyWeaponHit(uint32_t base,uint32_t target,float damage) {
   return ApplyAttack(0x14,base,target,damage);
 }
 bool Player::Essential(uint32_t reference) const {
+  return Essential(state_,reference);
+}
+bool Player::Essential(const State& state,uint32_t reference) const {
   const auto t=catalog_->pipboy.targets.find(reference);if(t==catalog_->pipboy.targets.end())return false;
   // Essential belongs to the actor's Traits category, not inherited Stats.
   uint32_t base=t->second.base;
   for(unsigned depth=0;depth<32;++depth){
     const auto a=catalog_->weapons.actors.find(base);
-    if(a==catalog_->weapons.actors.end()){base=ActorTemplate(reference,base);if(!base)return false;continue;}
+    if(a==catalog_->weapons.actors.end()){
+      const auto choice=state.actorTemplateChoices.find((uint64_t(reference)<<32)|base);
+      if(choice==state.actorTemplateChoices.end())return false;
+      base=choice->second;
+      continue;
+    }
     if(a->second.templates&1){base=a->second.templateId;continue;}
-    const auto scripted=state_.essentialFlags.find(base);
-    return scripted==state_.essentialFlags.end()?(a->second.flags&2)!=0:scripted->second;
+    const auto scripted=state.essentialFlags.find(base);
+    return scripted==state.essentialFlags.end()?(a->second.flags&2)!=0:scripted->second;
   }
   return false;
 }

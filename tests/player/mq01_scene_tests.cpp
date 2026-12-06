@@ -258,6 +258,9 @@ static void Original(const char* path,const std::string& meshRoot){
     }
     Check(battle.Save(save,error),error);Check(battle.Restore(save,error),error);
     assert(battle.ObjectDamageStage(bus)&&battle.ObjectDamageStage(otherBus));
+    fo3player::Player coldLoad(c);
+    Check(coldLoad.Restore(save,error),error);
+    Check(coldLoad.ActorHealth(id("mq01reddinref"))==0,"Reddin remains dead after a cold load");
     Check(battle.ApplyAttack(fo3player::PlayerRef,pistol,behemoth,100000),"Behemoth ending hit");
     assert(battle.ActorHealth(behemoth)==0&&battle.Snapshot().pipboy.quests.at(mq).stage==140);
     const auto door=c.pipboy.formNames.at("chevychasetognr01ref"),intercomBase=c.pipboy.formNames.at("gnrdoorintercom");
