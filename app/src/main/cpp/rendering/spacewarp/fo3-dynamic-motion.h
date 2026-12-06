@@ -15,6 +15,7 @@ uniform int uSkinMode;
 out vec4 currentClip,previousClip;
 out vec2 uv;
 out float vertexAlpha;
+out vec3 worldPosition;
 mat4 bone(sampler2D palette,int index){
  return mat4(texelFetch(palette,ivec2(0,index),0),texelFetch(palette,ivec2(1,index),0),
              texelFetch(palette,ivec2(2,index),0),texelFetch(palette,ivec2(3,index),0));
@@ -28,7 +29,8 @@ vec3 skin(sampler2D palette,vec3 position){
  return (m*vec4(position,1.0)).xyz;
 }
 void main(){
- currentClip=uCurrentVP*uModel*vec4(skin(uPalette,aPosition),1.0);
+ vec4 world=uModel*vec4(skin(uPalette,aPosition),1.0);worldPosition=world.xyz;
+ currentClip=uCurrentVP*world;
  previousClip=uPreviousVP*uPreviousModel*vec4(skin(uPreviousPalette,aPreviousPosition),1.0);
  gl_Position=currentClip;uv=aUv;vertexAlpha=aColor.a;
 }
@@ -38,9 +40,11 @@ precision highp float;
 in vec4 currentClip,previousClip;
 in vec2 uv;
 in float vertexAlpha;
+in vec3 worldPosition;
 uniform sampler2D uDiffuse,uSceneDepth;
 uniform vec2 uTargetSize;
 uniform vec3 uMotionScale;
+uniform vec4 uWeaponHeadClearance;
 uniform bool uAlphaTest,uVertexAlpha;
 uniform float uAlpha,uThreshold;
 layout(location=0) out vec4 velocity;
@@ -54,6 +58,7 @@ void main(){
  float depth=gl_FragCoord.z;
  float sampleDepth=depth+dFdx(depth)*offset.x+dFdy(depth)*offset.y;
  if(sampleDepth>texture(uSceneDepth,screenUv).r+2.0/16777215.0)discard;
+ if(uWeaponHeadClearance.w>0.0&&distance(worldPosition,uWeaponHeadClearance.xyz)<uWeaponHeadClearance.w)discard;
  if(uAlphaTest&&texture(uDiffuse,uv).a*uAlpha*(uVertexAlpha?vertexAlpha:1.0)<uThreshold)discard;
  velocity=vec4(0.0);
  if(previousClip.w>0.000001&&currentClip.w>0.000001)

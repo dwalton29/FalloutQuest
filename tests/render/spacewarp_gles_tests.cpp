@@ -82,6 +82,9 @@ int main(){
  };
  Drawable previous,current;previous.model[12]=-.2f;
  auto rigid=render(previous,current);assert(Close(rigid[0],.2f)&&Close(rigid[1],0)&&Close(rigid[2],0));
+ draw.headClearance={0,0,0,.14f};
+ auto clipped=render(previous,current);assert(Close(clipped[0],0));
+ draw.headClearance={};
  auto vprevious=fqskin::Identity();vprevious[13]=-.15f;
  auto converted=render(previous,current,{1,-1,.5f},vprevious);assert(Close(converted[0],.2f)&&Close(converted[1],-.15f));
  // Static-world reprojection outside the dynamic triangle, with a camera move.

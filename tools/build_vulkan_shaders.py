@@ -143,7 +143,7 @@ def no_discard_fragment(source, kind):
     """
     guards = ['if (uWaterReflectionClipEnabledQ2090 > 0.5']
     if kind == 'world':
-        guards.append('if (uNativeLodClipEnabledQ1810 > 0.5)')
+        guards.extend(['if (uNativeLodClipEnabledQ1810 > 0.5)', 'if (uWeaponHeadClearance.w > 0.0)'])
     for guard in guards:
         begin = source.index(guard)
         end = source.index('{', begin) + 1

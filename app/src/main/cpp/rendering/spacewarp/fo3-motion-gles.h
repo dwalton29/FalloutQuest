@@ -184,6 +184,7 @@ public:
                 glActiveTexture(GL_TEXTURE6);glBindTexture(GL_TEXTURE_2D,draw.paletteTexture);glActiveTexture(GL_TEXTURE7);glBindTexture(GL_TEXTURE_2D,gpu.palette);
             }else {glDisableVertexAttribArray(10);glDisableVertexAttribArray(11);}
             Matrix(dynamicProgram_,"uModel",shape->model);Matrix(dynamicProgram_,"uPreviousModel",previous->model);
+            glUniform4fv(glGetUniformLocation(dynamicProgram_,"uWeaponHeadClearance"),1,draw.headClearance.data());
             Int(dynamicProgram_,"uAlphaTest",draw.alphaTest);Int(dynamicProgram_,"uVertexAlpha",draw.vertexAlpha);Float(dynamicProgram_,"uAlpha",draw.alpha);Float(dynamicProgram_,"uThreshold",draw.threshold);
             glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,draw.diffuse);
             if(draw.cull)glEnable(GL_CULL_FACE);else glDisable(GL_CULL_FACE);glFrontFace(draw.clockwise?GL_CW:GL_CCW);

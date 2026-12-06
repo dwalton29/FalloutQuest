@@ -379,13 +379,16 @@ Matrix HolsterPose(const fo3weapon::Definition& weapon,const Model* model){
 const fo3player::Stack* Slot(const fo3player::Player& player,bool longGun){
   return fo3weapon::Holstered(player,longGun,active,holsterSlots[longGun?1:0],[](uint32_t form){auto i=models.find(form);return i!=models.end()&&i->second.ready;});
 }
-void DrawWeaponPart(GpuObject& object,const Matrix& matrix,bool alpha,fqspacewarp::Placement placement){
+void DrawWeaponPart(GpuObject& object,const Matrix& matrix,bool alpha,fqspacewarp::Placement placement,
+                    const std::array<float,4>* headClearance=nullptr){
   if(object.alphaBlend!=alpha)return;
   std::copy(matrix.begin(),matrix.end(),object.q220DynamicTransform);
   PrepareFo3InteriorObjectLights(object,nullptr);
   glDepthMask(object.zBufferWriteQ1200?GL_TRUE:GL_FALSE);glEnable(GL_DEPTH_TEST);
   if(alpha){glEnable(GL_BLEND);glBlendFunc(Q1150BlendFactor(object.alphaSourceBlend,true),Q1150BlendFactor(object.alphaDestBlend,false));}
-  DrawSceneObject(object,false,placement);
+  if(headClearance)glUniform4fv(gWeaponHeadClearanceLocation,1,headClearance->data());
+  DrawSceneObject(object,false,placement,headClearance);
+  if(headClearance)glUniform4f(gWeaponHeadClearanceLocation,0,0,0,0);
 }
 void DrawModel(Model&m,fqspacewarp::Placement placement,const Matrix&root,bool alpha,bool onlyMag=false,bool removeMag=false,float action=0,bool animated=false){
   auto transform=root;
@@ -397,6 +400,8 @@ void DrawModel(Model&m,fqspacewarp::Placement placement,const Matrix&root,bool a
     for(auto& part:m.looseAmmo)DrawWeaponPart(part,matrix,alpha,placement);
     return;
   }
+  constexpr float clearanceRadius=.055f;
+  const std::array<float,4> headSphere{gQ210Head[0],gQ210Head[1],gQ210Head[2],clearanceRadius};
   for(size_t n=0;n<m.objects.size();n++){
     const bool hiddenCarton=m.asset.cartonNode>=0&&(!animated||!m.cartonVisible);
     if((onlyMag&&!m.magazines[n])||(!onlyMag&&m.magazines[n]&&(removeMag||hiddenCarton)))continue;
@@ -404,15 +409,16 @@ void DrawModel(Model&m,fqspacewarp::Placement placement,const Matrix&root,bool a
     auto partTransform=transform;
     if(animated&&n<m.bones.size()&&m.bones[n]>=0&&size_t(m.bones[n])<m.reloadModel.delta.size())partTransform=fo3anim::Multiply(fo3anim::Multiply(root,GameRigid(m.reloadModel.delta[size_t(m.bones[n])])),offset);
     if(action>0&&m.slides[n]){auto travel=fo3anim::Identity();travel[12]=-action*m.supportAxis.x;travel[13]=-action*m.supportAxis.y;travel[14]=-action*m.supportAxis.z;partTransform=fo3anim::Multiply(transform,travel);}
+    bool clipAtHead=false;
     if(held&&placement.kind==PlacementKind::Weapon&&placement.id==active){
-      // A shared head clearance keeps near-eye receiver/stock geometry out
-      // of both views, while other weapon parts retain their authored pose.
+      // Original rifles can combine stock, receiver, sights and barrel in a single draw.
+      // Only request fragment clipping when the transformed draw bounds touch the sphere.
       const V low{o.minX,o.minY,o.minZ},high{o.maxX,o.maxY,o.maxZ};
       const V head{gQ210Head[0],gQ210Head[1],gQ210Head[2]};
-      if(fo3weapon::BoxDistance(Rotation(partTransform),Position(partTransform),head,
-                                (low+high)*.5f,(high-low)*.5f)<.055f)continue;
+      clipAtHead=fo3weapon::BoxDistance(Rotation(partTransform),Position(partTransform),head,
+                                        (low+high)*.5f,(high-low)*.5f)<clearanceRadius;
     }
-    DrawWeaponPart(o,partTransform,alpha,placement);
+    DrawWeaponPart(o,partTransform,alpha,placement,clipAtHead?&headSphere:nullptr);
   }
 }
 void DrawFlash(Model&m,uint64_t instance,bool alpha){

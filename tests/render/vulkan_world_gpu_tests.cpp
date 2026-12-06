@@ -652,12 +652,13 @@ void SolidMaterialParity() {
         Set(1,"uLocalLightPosRadius",{.2f,.1f,1,5});Set(1,"uLocalLightColorFalloff",{.1f,.2f,.3f,1});
         if(terrain){Set(1,"uUseNormal",{1});Set(1,"uTerrainSpecularEnabled",{1});}
         else {Set(1,"uNoLighting",{0});Set(1,"uSpecularEnabled",{1});Set(1,"uGlossiness",{16});}
-        for(int feature=0;feature<3;++feature)for(int guard=0;guard<(terrain?2:4);++guard) {
+        for(int feature=0;feature<3;++feature)for(int guard=0;guard<(terrain?2:5);++guard) {
             Set(1,"uLocalLightCount",{feature==2?0.f:1.f});if(!terrain)Set(1,"uNoLighting",{feature==1?1.f:0.f});
             Set(1,"uWaterReflectionClipEnabledQ2090",{guard==1?1.0f:0.0f});Set(1,"uWaterReflectionPlaneYQ2090",{.1f});
             if(!terrain) {
                 Set(1,"uNativeLodClipEnabledQ1810",{guard==2?1.0f:0.0f});Set(1,"uNativeLodClipCellCountQ1900",{1});
                 Set(1,"uNativeLodClipCellsQ1900",{-.2f,.2f,-.2f,.2f});
+                Set(1,"uWeaponHeadClearance",{0,0,0,guard==4?.055f:0.f});
                 Set(1,"uAlphaTest",{guard==3?1.0f:0.5f});Set(1,"uAlphaThreshold",{1.1f});
             }
             std::vector<uint16_t> reference;
@@ -678,6 +679,10 @@ void SolidMaterialParity() {
                     if(guard==1){Near(Pixel(pixels,0,32,44,0),0);assert(Pixel(pixels,0,32,20,0)>.1f);}
                     if(guard==2){Near(Pixel(pixels,0,32,32,0),0);assert(Pixel(pixels,0,20,32,0)>.1f);}
                     if(guard==3)Near(Pixel(pixels,0,32,32,0),0);
+                    if(guard==4)for(int view=0;view<2;++view){
+                        Near(Pixel(pixels,view,32,32,0),0);
+                        assert(Pixel(pixels,view,42,32,0)>.1f);
+                    }
                 }
             }
         }

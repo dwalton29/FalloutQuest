@@ -832,6 +832,7 @@ GLint gGlossinessLocation = -1;
 GLint gNormalStrengthLocation = -1;
 GLint gMaterialAlphaLocation = -1,gScriptDiffuseRowULocation=-1,gScriptDiffuseRowVLocation=-1;
 GLint gAlphaTestLocation = -1;
+GLint gWeaponHeadClearanceLocation = -1;
 GLint gAlphaThresholdLocation = -1;
 GLint gGlowLocationQ1020 = -1;
 GLint gNoLightingLocationQ1020 = -1;
@@ -1485,7 +1486,7 @@ GLuint CreateQ6HProgram() {
         out vec3 vTangent;
         out vec3 vBitangent;
         out vec2 vUv;
-        out vec3 vPosition;
+        out highp vec3 vPosition;
         out vec4 vColor;
         out vec4 vShadowCoord;
         uniform mat4 uLightMvp;
@@ -1580,7 +1581,7 @@ GLuint CreateQ6HProgram() {
         in vec3 vTangent;
         in vec3 vBitangent;
         in vec2 vUv;
-        in vec3 vPosition;
+        in highp vec3 vPosition;
         in highp float vFogFactorQ1532;
         in highp vec3 vSp17LightEncodedQ1540;
         in highp vec3 vSp17HalfQ1630;
@@ -1655,12 +1656,17 @@ GLuint CreateQ6HProgram() {
             visible += projected.z - bias <= texture(uShadowMap, projected.xy + vec2( halfTexel.x,  halfTexel.y)).r ? 1.0 : 0.0;
             return visible * 0.25;
         }
+        uniform highp vec4 uWeaponHeadClearance;
         uniform vec4 uScriptDiffuseRowU;
         uniform vec4 uScriptDiffuseRowV;
         void main() {
             if (uWaterReflectionClipEnabledQ2090 > 0.5 &&
                 vPosition.y < uWaterReflectionPlaneYQ2090) {
                 discard;
+            }
+            if (uWeaponHeadClearance.w > 0.0) {
+                highp vec3 fromHead = vPosition - uWeaponHeadClearance.xyz;
+                if (dot(fromHead, fromHead) < uWeaponHeadClearance.w * uWeaponHeadClearance.w) discard;
             }
             // Q19: clip authored Level4 only where the corresponding detailed
             // exterior CELL is actually resident. A slow/missing CELL therefore
@@ -3495,6 +3501,7 @@ bool InitializeScene() {
     gScriptDiffuseRowULocation=glGetUniformLocation(gProgram,"uScriptDiffuseRowU");
     gScriptDiffuseRowVLocation=glGetUniformLocation(gProgram,"uScriptDiffuseRowV");
     gAlphaTestLocation = glGetUniformLocation(gProgram, "uAlphaTest");
+    gWeaponHeadClearanceLocation = glGetUniformLocation(gProgram, "uWeaponHeadClearance");
     gAlphaThresholdLocation = glGetUniformLocation(gProgram, "uAlphaThreshold");
     gGlowLocationQ1020 = glGetUniformLocation(gProgram, "uGlow");
     gNoLightingLocationQ1020 = glGetUniformLocation(gProgram, "uNoLighting");
@@ -7778,7 +7785,8 @@ int SceneryGeometryTier(const GpuObject& object) {
     return object.geometryTier=fqdetail::Tier(d/std::max(1.f,object.geometryScale),object.geometryTier);
 }
 #endif
-void DrawSceneObject(const GpuObject& object, bool environmentPassQ2050 = false, fqspacewarp::Placement placement = {}) {
+void DrawSceneObject(const GpuObject& object, bool environmentPassQ2050 = false, fqspacewarp::Placement placement = {},
+                     const std::array<float,4>* headClearance = nullptr) {
     if(object.nonvisualResident||!object.scriptVisible)return;
     if (!gQ230DetailedObjectPrevalidated &&
         Fo3WorldReferenceHidden(object.refFormId)) return;
@@ -8027,6 +8035,7 @@ void DrawSceneObject(const GpuObject& object, bool environmentPassQ2050 = false,
                 draw.skinAttributes=object.skinAttributes;draw.paletteTexture=object.skinPalette;draw.diffuse=object.diffuse;
                 draw.count=object.vertexCount;draw.vertices=object.q236Indexed?object.q236UniqueVertices:object.vertexCount;draw.skinMode=object.skinMode;draw.indexed=object.q236Indexed;
                 draw.cull=cull;draw.clockwise=front==GL_CW;draw.decal=object.decalQ1170;draw.alphaTest=object.alphaTest;
+                if(headClearance)draw.headClearance=*headClearance;
                 draw.vertexAlpha=q2025ApplyVertexAlpha;draw.alpha=object.materialAlpha;draw.threshold=object.alphaThreshold;
                 fqmotion::eye.Record(draw,shape,object.refFormId,object.modelPath.c_str());
             }
@@ -8349,6 +8358,7 @@ bool Q1030InitializeRenderProgramOnly() {
     gScriptDiffuseRowULocation=glGetUniformLocation(gProgram,"uScriptDiffuseRowU");
     gScriptDiffuseRowVLocation=glGetUniformLocation(gProgram,"uScriptDiffuseRowV");
     gAlphaTestLocation = glGetUniformLocation(gProgram, "uAlphaTest");
+    gWeaponHeadClearanceLocation = glGetUniformLocation(gProgram, "uWeaponHeadClearance");
     gAlphaThresholdLocation = glGetUniformLocation(gProgram, "uAlphaThreshold");
 
     gAmbientColorLocationQ1000 = glGetUniformLocation(gProgram, "uAmbientColor");

@@ -57,9 +57,11 @@ void NativeMotion(bool srgb=false,bool densityEmulation=false) {
         }
         auto current=prior;current.model[12]=.1f;current.model[13]=.2f;if(skinned)current.palette={identity};if(deformed)for(unsigned i=0;i<4;++i)current.deformedPositions[i*3]+=.2f;
         f.serial=3;f.displayTime=30000000;f.viewProjection={matrix,matrix};assert(history.Begin(f));
-        fqmotion::Capture capture;capture.Begin(history);capture.Main();fqmotion::Draw d;d.identity=first;d.mesh=mode==7?999:20;d.vbo=1;d.vertices=4;d.count=6;d.indexed=true;d.cull=false;d.skinMode=skinned?(mode==6?2:1):0;d.paletteTexture=21;d.alphaTest=cutout;d.diffuse=22;assert(capture.Record(d,current));
+        fqmotion::Capture capture;capture.Begin(history);capture.Main();fqmotion::Draw d;d.identity=first;d.mesh=mode==7?999:20;d.vbo=1;d.vertices=4;d.count=6;d.indexed=true;d.cull=false;d.skinMode=skinned?(mode==6?2:1):0;d.paletteTexture=21;d.alphaTest=cutout;d.diffuse=22;
+        if(mode==0)d.headClearance={.3f,0,0,.09f};
+        assert(capture.Record(d,current));
         if(mode==0){
-            d.identity=second;
+            d.identity=second;d.headClearance={};
             other.model[12]=-.75f;
             assert(capture.Record(d,other));
         }
@@ -81,6 +83,7 @@ void NativeMotion(bool srgb=false,bool densityEmulation=false) {
         for(unsigned e=0;e<2;++e){auto& t=r.motionTargets[e];assert(t.motionIndex==motionCycles%2&&t.depthIndex==(motionCycles+1)%3);
             auto pixels=read(motionImages[e][t.motionIndex],false);auto depths=read(depthImages[e][t.depthIndex],true);
             const float camera=e?.4f:-.25f;Near(pixels[0],camera);Near(pixels[1],0);
+            if(mode==0)Near(pixels[(16*32+20)*4],camera); // Static scene visible through the weapon cutout.
             if(mode==0)Near(pixels[(16*32+4)*4],camera-.2f); // Second placement moves left.
             const size_t centre=(16*32+16)*4;Near(pixels[centre],camera+((cutout||occluded||mode==7)?0:.1f+(skinned?.1f:deformed?.2f:0)));Near(pixels[centre+1],cutout||occluded||mode==7?0:-.2f);Near(pixels[centre+2],0);Near(depths[16*32+16],occluded?.2f:.5f);
         }

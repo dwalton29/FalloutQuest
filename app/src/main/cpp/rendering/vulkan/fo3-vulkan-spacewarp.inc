@@ -3,9 +3,9 @@
 struct MotionConstants {
     std::array<fqspacewarp::Matrix,2> currentVP,previousVP;
     fqspacewarp::Matrix clipReprojection,model,previousModel;
-    std::array<float,4> scaleEye{},flags{},target{};
+    std::array<float,4> scaleEye{},flags{},target{},headClearance{};
 };
-static_assert(sizeof(MotionConstants)==496);
+static_assert(sizeof(MotionConstants)==512);
 struct MotionTarget {
     XrSwapchain motion=XR_NULL_HANDLE,depth=XR_NULL_HANDLE;
     uint32_t width=0,height=0,motionIndex=0,depthIndex=0;
@@ -198,6 +198,7 @@ bool DynamicMotion(const fqmotion::Capture& capture,const std::vector<PreparedMo
     for(const auto& item:prepared){
         const auto& d=*item.draw;const auto& m=meshes.at(d.mesh);
         c.model=item.shape->model;c.previousModel=item.previous->model;c.flags={float(d.skinMode),float(d.alphaTest),float(d.vertexAlpha),d.alpha};c.target[2]=d.threshold;
+        c.headClearance=d.headClearance;
         const auto diffuse=textures.find(d.diffuse);if(d.alphaTest&&diffuse==textures.end()){complete=false;continue;}
         images[1].imageView=diffuse==textures.end()?white.view:diffuse->second.view;
         images[1].sampler=diffuse==textures.end()?sampler:diffuse->second.repeatS?(diffuse->second.repeatT?sampler:horizontalRepeat):diffuse->second.repeatT?verticalRepeat:diffuse->second.clamp?clamped:sampler;

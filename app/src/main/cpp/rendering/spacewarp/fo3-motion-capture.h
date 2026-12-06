@@ -10,6 +10,7 @@ struct Draw {
     int count=0,vertices=0,skinMode=0;
     bool indexed=false,cull=true,clockwise=false,decal=false,alphaTest=false,vertexAlpha=false;
     float alpha=1,threshold=.5f;
+    std::array<float,4> headClearance{};
 };
 enum Reason : uint32_t { MissingHistory=1,Deformation=2,Transparency=4,Water=8,Ui=16,Resources=32,Capacity=64,Instancing=128 };
 // Set only while a live native opaque/effects composition frame is recording.

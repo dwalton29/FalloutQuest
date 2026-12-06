@@ -62,11 +62,15 @@ struct ProgramData {
     std::vector<int> units;
     struct Binding { uint32_t offset=0,components=0,count=0;int unit=-1; };
     std::unordered_map<int,Binding> bindings;bool bindingsReady=false;
+    uint32_t headClearanceRadiusOffset=UINT32_MAX;
     uint32_t lightingOffset=UINT32_MAX,localOffset=UINT32_MAX,environmentOffset=UINT32_MAX,paintOffset=UINT32_MAX,skinOffset=UINT32_MAX,roundOffset=UINT32_MAX;
     std::array<uint32_t,3> discardOffsets{{UINT32_MAX,UINT32_MAX,UINT32_MAX}};
 };
 void ConfigureDiscardGuards(ProgramData& p,const shaders::Program& shader) {
     for(size_t i=0;i<shader.fieldCount;++i){const auto& f=shader.fields[i];if(!std::strcmp(f.name,"uNoLighting"))p.lightingOffset=f.offset;if(!std::strcmp(f.name,"uLocalLightCount"))p.localOffset=f.offset;if(!std::strcmp(f.name,"uEnvironmentPassQ2050"))p.environmentOffset=f.offset;if(!std::strcmp(f.name,"uPaintCount"))p.paintOffset=f.offset;if(!std::strcmp(f.name,"uActorSkinMode"))p.skinOffset=f.offset;if(!std::strcmp(f.name,"uRoundMode"))p.roundOffset=f.offset;}
+    for(size_t i=0;i<shader.fieldCount;++i)
+        if(!std::strcmp(shader.fields[i].name,"uWeaponHeadClearance"))
+            p.headClearanceRadiusOffset=shader.fields[i].offset+3*sizeof(float);
     const char* guards[]{"uWaterReflectionClipEnabledQ2090","uNativeLodClipEnabledQ1810","uAlphaTest"};
     for(size_t i=0;i<shader.fieldCount;++i)for(size_t j=0;j<3;++j)
         if(!std::strcmp(shader.fields[i].name,guards[j]))p.discardOffsets[j]=shader.fields[i].offset;
@@ -918,6 +922,12 @@ public:
     }
     bool SolidEligible(const ProgramData& p,const std::vector<uint8_t>& bytes)const {
         if(genericShaders||p.ui||p.water||p.sky)return false;
+        if(p.headClearanceRadiusOffset!=UINT32_MAX){
+            float radius;
+            if(p.headClearanceRadiusOffset+sizeof(radius)>bytes.size())return false;
+            std::memcpy(&radius,bytes.data()+p.headClearanceRadiusOffset,sizeof(radius));
+            if(radius!=0.f)return false;
+        }
         for(auto offset:p.discardOffsets)if(offset!=UINT32_MAX) {
             if(offset+sizeof(float)>bytes.size())return false;
             float value;std::memcpy(&value,bytes.data()+offset,sizeof(value));
