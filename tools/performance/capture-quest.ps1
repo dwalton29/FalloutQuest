@@ -70,8 +70,14 @@ function Write-CaptureSummary($Csv, [string]$Path) {
                 $report.Add(("{0} on {1} frames. First example: object {2}, ref {3:X8}, mesh {4}, {5} objects, {6} bytes in use, {7} bytes for this record." -f $group.Name,$group.Count,$row.motionRejectObject,([uint32]$row.motionRejectRef),$row.motionRejectMesh,$row.motionRejectObjects,$row.motionRejectUsedBytes,$row.motionRejectRecordBytes))
             }
         }
+        foreach ($key in @('physicsDiscardedTicks','rigidBodySweepUsCalls','propSweepsSkipped','vkWorldShaderCorners','vkTerrainCorners','vkSkinnedCorners','vkOtherCorners','motionReplayCorners')) {
+            if ($key -in $rows[0].PSObject.Properties.Name) {
+                $values = @($gameplay | ForEach-Object { [double]$_.$key })
+                $report.Add(("{0} per frame | median {1} | p95 {2}" -f $key,(Get-Percentile $values 0.5),(Get-Percentile $values 0.95)))
+            }
+        }
         $measurements = @()
-        $primary = @('workUs','threadCpuUs','xrWaitUs','xrEndUs','swapchainAcquireWaitUs','vkWorldGpuUs','vkUiGpuUs','vkReuseWaitUs','vkFinishWaitUs','gpuEyesUs')
+        $primary = @('workUs','threadCpuUs','xrWaitUs','xrEndUs','swapchainAcquireWaitUs','vkWorldGpuUs','vk_sceneUs','vk_motionGeometryUs','vk_motionUs','vkUiGpuUs','vkReuseWaitUs','vkFinishWaitUs','gpuEyesUs')
         foreach ($key in $rows[0].PSObject.Properties.Name) {
             if ($key -notmatch 'Us$' -or $key -match 'MaxUs$' -or $key -in @('periodUs','cadenceUs','elapsedUs')) { continue }
             $values = @($gameplay | ForEach-Object { [double]::Parse($_.$key, [Globalization.CultureInfo]::InvariantCulture) } | Where-Object { $_ -ge 0 })

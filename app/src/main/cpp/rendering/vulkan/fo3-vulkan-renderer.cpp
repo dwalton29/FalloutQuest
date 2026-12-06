@@ -1080,7 +1080,12 @@ public:
         }
         else if(type){vkCmdBindIndexBuffer(command,m.indices.buffer,0,VK_INDEX_TYPE_UINT32);vkCmdDrawIndexed(command,count,instances,indexFirst,0,0);}
         else vkCmdDraw(command,count,instances,first,0);
-        ++draws;vertices+=uint64_t(detail.count?detail.count:count)*instances;
+        const uint64_t corners=uint64_t(detail.count?detail.count:count)*instances;
+        ++draws;vertices+=corners;
+        if(fqperf::capture.recording){
+            const size_t bucket=offscreen?3:key.skinned?2:p.terrain?1:kind==0?0:3;
+            fqperf::capture.current.submittedCorners[bucket]+=corners;
+        }
         if(key.foveated)++foveatedDraws;
         if((kind<2||p.fused)&&(key.lighting||key.noLocal))++specializedDraws;
         if(kind<2||kind==TerrainFusionKind){if(key.noDiscard)++solidDraws;else ++guardedDraws;if(p.terrain){++landDraws;if(key.fused&&key.stride==15)++fusedLandDraws;}else ++worldDraws;}

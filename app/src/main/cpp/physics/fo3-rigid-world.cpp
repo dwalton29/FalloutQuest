@@ -36,6 +36,7 @@ struct SurfaceQuery:btTriangleCallback {
     }
 };
 struct Entry {
+    float sweepRadius=0, discreteTravelLimit=.008f;
     uint32_t ragdollActor=0,ragdollBone=0;float ragdollScale=1,ragdollRadius=0,ragdollThinRadius=0;
     btTransform principal=btTransform::getIdentity();
     std::unique_ptr<btTriangleMesh> mesh,visualMesh;
@@ -235,7 +236,15 @@ bool World::Add(uint64_t id,const Asset& asset,const M& pose,bool pushableProp){
     }
     for(const auto& points:asset.hulls){if(points.size()<4)continue;
         auto hull=std::make_unique<btConvexHullShape>();hull->setMargin(.001f);
-        for(const auto& p:points)hull->addPoint(e.principal.invXform(B(p)),false);
+        btVector3 lo(B(points.front())),hi(lo);
+        for(const auto& point:points){
+            const auto p=B(point);
+            lo.setMin(p);hi.setMax(p);
+            e.sweepRadius=std::max(e.sweepRadius,float(p.length()));
+            hull->addPoint(e.principal.invXform(p),false);
+        }
+        const auto extent=hi-lo;
+        e.discreteTravelLimit=std::min(e.discreteTravelLimit,float(extent[extent.minAxis()])*.125f);
         hull->recalcLocalAabb();compound->addChildShape(btTransform::getIdentity(),hull.get());e.children.push_back(std::move(hull));
     }
     if(e.children.empty())return false;
@@ -472,6 +481,19 @@ void World::Step(float seconds){
         return;
     }
     impl->accumulated+=std::min(seconds,MaxFrameSeconds);constexpr float dt=1.f/120.f;
+    // Preserve the fractional tick across frames. Four ticks cover real time
+    // down to 30 fps and bound catch-up work after a long render frame.
+    const int overdue=int((impl->accumulated+1e-7f)/dt)-4;
+    if(overdue>0){
+        impl->accumulated-=overdue*dt;
+        if(fqperf::capture.recording)fqperf::capture.current.physicsDiscardedTicks+=overdue;
+    }
+    const auto heldEntry=[&](int hand)->const Entry* {
+        const auto& grip=impl->grips[hand];
+        return grip.constraint?&impl->bodies.at(grip.id):nullptr;
+    };
+    const auto* left=heldEntry(0);
+    const auto* right=heldEntry(1);
     while(impl->accumulated+1e-7f>=dt){
         FQ_PERF_SCOPE(RigidTick);
         impl->accumulated-=dt;
@@ -489,6 +511,18 @@ void World::Step(float seconds){
         // through a floor between ticks, including compound bodies.
         for(const auto& state:previous){
             auto& body=*state.first->body;const auto from=state.second,to=body.getWorldTransform();
+            if(state.first!=left&&state.first!=right){
+                // The quaternion difference gives a conservative upper bound
+                // on rotational point travel, also for an off-centre child.
+                const auto a=from.getRotation(),b=to.getRotation();
+                const auto diff=a.dot(b)<0?a+b:a-b;
+                const float travel=(to.getOrigin()-from.getOrigin()).length()
+                    +2.f*state.first->sweepRadius*diff.length();
+                if(travel<state.first->discreteTravelLimit){
+                    if(fqperf::capture.recording)++fqperf::capture.current.propSweepsSkipped;
+                    continue;
+                }
+            }
             FQ_PERF_SCOPE(RigidBodySweep);
             impl->ClipMotion(*state.first,from,to);
         }

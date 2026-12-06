@@ -211,6 +211,7 @@ bool DynamicMotion(const fqmotion::Capture& capture,const std::vector<PreparedMo
         if(d.indexed){if(!m.indices.buffer){complete=false;continue;}vkCmdBindIndexBuffer(command,m.indices.buffer,0,VK_INDEX_TYPE_UINT32);vkCmdDrawIndexed(command,d.count,1,0,0,0);}
         else vkCmdDraw(command,d.count,1,0,0);
         ++motionDraws;
+        if(fqperf::capture.recording)fqperf::capture.current.motionReplayCorners+=d.count;
     }
     EndPass();return complete&&prepared.size()==capture.draws.size();
 }

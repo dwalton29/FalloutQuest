@@ -37,7 +37,8 @@ static void VerifySubsteps(const fo3rag::Definition& rig){
  spawn(50,{0,-45,0});
  for(int i=0;i<2;++i){
   const auto f=step(.064f);
-  assert(f.calls[fqperf::RigidTick]==unsigned(7+i));
+  assert(f.calls[fqperf::RigidTick]==4);
+  assert(f.physicsDiscardedTicks==unsigned(3+i));
   assert(f.calls[fqperf::RigidSolve]==f.calls[fqperf::RigidTick]);
   assert(f.ragdollRequested==8&&f.ragdollRequestActor==actor&&f.ragdollApplied==1);
  }
