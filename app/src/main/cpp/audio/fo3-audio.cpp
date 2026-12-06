@@ -44,7 +44,7 @@ struct Event {
   Listener listener;
   unsigned dialogueLane=0;
   uint32_t radioTopic=0,noteToken=0;
-  bool intercom=false;
+  bool intercom=false, combat=false;
   float distance=-1,pan=0;
   uint64_t loadingGeneration=0;
   uint64_t loadingCueUs=0;
@@ -61,7 +61,7 @@ struct Runtime {
   FootstepClock footsteps;
   bool stop = false;
   uint32_t lastCell = UINT32_MAX;
-  bool lastActive = false;
+  bool lastActive = false, lastCombat = false;
   std::atomic<uint32_t> playingNote{0};
   uint32_t noteSerial=0,activeNoteToken=0,finishedNoteToken=0; // guarded by mutex
   std::array<DialogueCompletionMailbox,2> dialogueCompletion;
@@ -601,10 +601,11 @@ void Worker() {
       if(!e.active||e.id==TitleCell||e.id==DeathCell){
         clearLayers();audibleMarkers.clear();
       }
-      if (cell != e.id) {
+      {
+        const bool entering = cell != e.id;
         cell = e.id;
         const bool dead=cell==DeathCell;
-        auto relative = dead?std::string{}:cell==TitleCell?std::string("music/special/maintitle.mp3"):catalog.MusicForCell(cell);
+        auto relative = dead?std::string{}:cell==TitleCell?std::string("music/special/maintitle.mp3"):catalog.MusicForCell(cell,e.combat);
         if (relative != previousMusic) {
           previousMusic = relative;
           std::string playlist;
@@ -625,7 +626,7 @@ void Worker() {
                                   playlist.begin(), playlist.end(), '\n')));
           call(music, playlist, cell==TitleCell?2.f:1.f, true);
         }
-        if(dead){
+        if(dead && entering){
           definitions.reset();
           radio={};
           playBroadcast({},0);
@@ -753,15 +754,17 @@ void Volumes(const std::array<float,4>& values){Event e{17,0,true};e.volumes=val
 void UpdateListener(Listener listener){
   Event event{ListenerEvent,0,true};event.listener=std::move(listener);Push(std::move(event));
 }
-void Context(uint32_t cell, bool active) {
+void Context(uint32_t cell, bool active, bool combat) {
   std::lock_guard<std::mutex> lock(runtime.mutex);
   if (!runtime.worker.joinable() || runtime.stop ||
-      (runtime.lastCell == cell && runtime.lastActive == active))
+      (runtime.lastCell == cell && runtime.lastActive == active && runtime.lastCombat == combat))
     return;
-  runtime.footsteps.Reset();
+  const bool contextChanged = runtime.lastCell != cell || runtime.lastActive != active;
+  if (contextChanged) runtime.footsteps.Reset();
+  runtime.lastCombat = combat;
   runtime.lastCell = cell;
   runtime.lastActive = active;
-  runtime.events.erase(std::remove_if(runtime.events.begin(),runtime.events.end(),
+  if (contextChanged) runtime.events.erase(std::remove_if(runtime.events.begin(),runtime.events.end(),
       [](const Event& e){return e.kind==16;}),runtime.events.end());
   if (!active)
     runtime.events.erase(
@@ -772,7 +775,9 @@ void Context(uint32_t cell, bool active) {
       std::remove_if(runtime.events.begin(), runtime.events.end(),
                      [](const Event &e) { return e.kind == 0; }),
       runtime.events.end());
-  runtime.events.push_front({0, cell, active});
+  Event event{0, cell, active};
+  event.combat = combat;
+  runtime.events.push_front(std::move(event));
   runtime.cv.notify_one();
 }
 void ScriptDialogue(const std::string& request,uint32_t token,unsigned lane,bool intercom) {

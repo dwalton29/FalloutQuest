@@ -564,6 +564,9 @@ static void Q230SimulateActor(Q230ActorVisual& actor,double now) {
       actor.navigationGraph?actor.navigationGraph->triangleCount:0u,p.ActorHealth(actor.source.refFormId),restored);
   }
   const float health=p.ActorHealth(actor.source.refFormId);
+#ifndef FO3_NPC_COMBAT_HOST_TEST
+  if(health>0&&actor.ragdollStarted){s.speed=0;return;}
+#endif
   if(health<0){Q240AiLogOnce(actor.source.refFormId,actor.aiPackage,"actor statistics unresolved; AI suspended, not dead");return;}
   if(p.ActorKnockedOut(actor.source.refFormId)||(health>0&&p.ActorUnconscious(actor.source.refFormId))){
     if(s.activity!=fo3npc::Activity::Unconscious){

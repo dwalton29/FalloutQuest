@@ -51,7 +51,7 @@ struct Catalog {
   std::unordered_map<uint32_t,SoundRegion> regions;
   std::unordered_map<uint32_t,std::vector<SoundPlacement>> placements;
   std::vector<AmbientVoice> Environment(const Listener&) const;
-  std::string MusicForCell(uint32_t cell) const;
+  std::string MusicForCell(uint32_t cell, bool combat=false) const;
   uint32_t AmbientForCell(uint32_t cell) const;
   uint32_t Footstep(uint32_t material, unsigned action) const;
 };

@@ -103,7 +103,7 @@ namespace fo3worldfx {
 std::vector<fo3script::Action> bursts;
 void Start(const fo3script::Action& action,const fo3player::ExplosionDefinition&,double){bursts.push_back(action);}
 void Clear(){bursts.clear();}
-bool RefreshModels(fo3player::Player&,const std::unordered_set<uint32_t>&){return true;}
+bool RefreshModels(const std::unordered_set<uint32_t>&){return true;}
 }
 void UpdateFo3AnimatedLight(uint32_t,const std::array<float,3>&){}
 #include "scripting/fo3-world-script-runtime.inc"

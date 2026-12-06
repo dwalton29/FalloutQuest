@@ -599,7 +599,7 @@ void Actions(){
         if(seconds>=it->began+e.radiationTime)it=radiationClouds.erase(it);else ++it;
     }
     if(!pendingDamageModels.empty()&&seconds>=damageModelRefreshAt){
-        if(fo3worldfx::RefreshModels(player,pendingDamageModels))pendingDamageModels.clear();
+        if(fo3worldfx::RefreshModels(pendingDamageModels))pendingDamageModels.clear();
         if(IsFo3LoadingVisible())return;
     }
     SetFo3PlayerScale(std::clamp(player.PlayerTrackingScale(),.1f,10.f));

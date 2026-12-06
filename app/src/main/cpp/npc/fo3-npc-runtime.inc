@@ -888,8 +888,18 @@ void Q230UpdateActor(Q230ActorVisual &actor) {
   }
 }
 
+#ifndef FO3_ACTOR_RUNTIME_HOST_TEST
+static bool Q230RagdollBounds(const Q230ActorVisual&,questrender::Bounds&);
+#endif
 bool Q230LiveBounds(Q230ActorVisual& actor,std::array<float,3>& lo,std::array<float,3>& hi) {
   if(actor.runtime.offScene)return false;
+#ifndef FO3_ACTOR_RUNTIME_HOST_TEST
+  questrender::Bounds physical;
+  if(actor.ragdollStarted&&Q230RagdollBounds(actor,physical)){
+    lo={physical.minX,physical.minY,physical.minZ};hi={physical.maxX,physical.maxY,physical.maxZ};
+    return true;
+  }
+#endif
   Q230UpdateActor(actor);lo={INFINITY,INFINITY,INFINITY};hi={-INFINITY,-INFINITY,-INFINITY};
   for(const auto& rig:actor.rigs)for(size_t slot=0;slot<rig.interactionBounds.size();++slot) {
     const auto& b=rig.interactionBounds[slot];if(!std::isfinite(b.first[0]))continue;

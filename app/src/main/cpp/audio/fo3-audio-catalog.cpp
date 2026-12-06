@@ -25,10 +25,17 @@ bool SafePath(const std::string &path) {
   }
   return true;
 }
-std::string Catalog::MusicForCell(uint32_t id) const {
+std::string Catalog::MusicForCell(uint32_t id, bool combat) const {
   auto cell = cells.find(id);
   if (cell == cells.end())
     return {};
+  if (combat) {
+    const auto battle = names.find("DefaultBattle");
+    if (battle != names.end()) {
+      const auto tracks = music.find(battle->second);
+      if (tracks != music.end() && !tracks->second.empty()) return tracks->second;
+    }
+  }
   uint32_t musicId = cell->second.music;
   // Only the exterior exploration fallback is enabled in this milestone.
   // Interior music without an explicit XCMO is left silent rather than guessed.

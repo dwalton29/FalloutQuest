@@ -248,7 +248,7 @@ class Expression {
       if(a.cell!=b.cell&&(!a.world||a.world!=b.world)){value=1e9f;return true;}
       value=std::hypot(a.x-b.x,a.y-b.y,az-bz);return true;
     }
-    if(query=="getdead"||query=="isincombat"||query=="istalking"||query=="issneaking"||query=="getsitting"||query=="getfurnituremarkerid"||query=="getcurrentfurnitureref"){
+    if(query=="isessential"||query=="getdead"||query=="isincombat"||query=="istalking"||query=="issneaking"||query=="getsitting"||query=="getfurnituremarkerid"||query=="getcurrentfurnitureref"){
       const auto id=dot==std::string::npos?owner:form(t.substr(0,dot));
       if(query=="getsitting"||query=="getfurnituremarkerid"||query=="getcurrentfurnitureref"){
         uint32_t ref=0;uint8_t marker=0,state=0;if(!p.ScriptFurniture(id,ref,marker,state))return Fail("actor furniture observation unavailable");
@@ -256,6 +256,10 @@ class Expression {
       }
       if(query=="issneaking"){if(id!=fo3player::PlayerRef)return Fail("NPC sneak posture unavailable");value=p.IsSneaking();return true;}
       if(query=="istalking"){value=p.ScriptActorTalking(id);return true;}
+      if(query=="isessential"){
+        if(!p.Definitions().actorPlacements.count(id))return Fail("essential actor unavailable");
+        value=p.Essential(id);return true;
+      }
       if(query=="getdead"){bool dead=false;if(!p.ActorDeathState(id,dead))return Fail("actor death state unavailable");value=dead;return true;}
       if(id==fo3player::PlayerRef){
         value=std::any_of(p.Snapshot().actors.begin(),p.Snapshot().actors.end(),[](const auto& entry){
@@ -1015,8 +1019,8 @@ bool Player::RunScript(const fo3pipdata::ResultScript& script,uint32_t owner,uns
   }
   for(const auto& [ref,push]:pushes){
     const auto actor=state_.actors.find(ref);
-    if(actor==state_.actors.end()||!actor->second.dead){
-      error="live PushActorAway needs knockdown and get-up";return false;
+    if(actor==state_.actors.end()){
+      error="PushActorAway target unavailable";return false;
     }
     auto& pending=state_.ragdollPushes[ref];
     if(pending.size()>=64){error="too many pending ragdoll pushes";return false;}

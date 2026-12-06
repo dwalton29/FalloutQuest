@@ -1163,7 +1163,12 @@ Q1960UploadStepQ19 Q1960AdvanceShapeQ19(
 
 void Q1900CommitCellVisualsQ19(Q1900CellStateQ19& state) {
     if (!Fo3AcceptsScenePublication(state.publication)) return;
-    if(!state.replacementRefs.empty()&&state.stagedGpu.size()!=state.cpu.size()){
+    // An omitted persistent REFR can leave both arrays empty. Only retire a
+    // live model when an uploaded replacement exists for that exact REFR.
+    const bool missing=std::any_of(state.replacementRefs.begin(),state.replacementRefs.end(),[&](uint32_t ref){
+        return std::none_of(state.stagedGpu.begin(),state.stagedGpu.end(),[&](const auto& object){return object.refFormId==ref;});
+    });
+    if(missing||(!state.replacementRefs.empty()&&state.stagedGpu.size()!=state.cpu.size())){
         Q2015DiscardCellUploadQ19(state);
         state.stage=Q1900CellStageQ19::Failed;
         return;

@@ -404,6 +404,14 @@ void DrawModel(Model&m,fqspacewarp::Placement placement,const Matrix&root,bool a
     auto partTransform=transform;
     if(animated&&n<m.bones.size()&&m.bones[n]>=0&&size_t(m.bones[n])<m.reloadModel.delta.size())partTransform=fo3anim::Multiply(fo3anim::Multiply(root,GameRigid(m.reloadModel.delta[size_t(m.bones[n])])),offset);
     if(action>0&&m.slides[n]){auto travel=fo3anim::Identity();travel[12]=-action*m.supportAxis.x;travel[13]=-action*m.supportAxis.y;travel[14]=-action*m.supportAxis.z;partTransform=fo3anim::Multiply(transform,travel);}
+    if(held&&placement.kind==PlacementKind::Weapon&&placement.id==active){
+      // A shared head clearance keeps near-eye receiver/stock geometry out
+      // of both views, while other weapon parts retain their authored pose.
+      const V low{o.minX,o.minY,o.minZ},high{o.maxX,o.maxY,o.maxZ};
+      const V head{gQ210Head[0],gQ210Head[1],gQ210Head[2]};
+      if(fo3weapon::BoxDistance(Rotation(partTransform),Position(partTransform),head,
+                                (low+high)*.5f,(high-low)*.5f)<.055f)continue;
+    }
     DrawWeaponPart(o,partTransform,alpha,placement);
   }
 }

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <algorithm>
 #include <memory>
+#include <set>
 #include <unordered_map>
 namespace fo3furniture {
 struct Marker { std::array<float,3> position{}; uint16_t orientation=0; uint8_t reference=0,reference2=0; };
@@ -89,8 +90,21 @@ template<class Loader>
 inline std::shared_ptr<Scene> BuildScene(const fo3pipdata::Definitions& d,uint32_t cell,uint32_t world,Loader&& load,bool includeEat=false,const std::unordered_set<uint32_t>* cells=nullptr,bool includeChildren=false) {
   auto scene=std::make_shared<Scene>();
   std::unordered_map<unsigned,std::shared_ptr<Program>> programs,childPrograms;
+  // Persistent exterior furniture belongs to the world CELL. Admit its physical
+  // grid just as we do for persistent actors and world placements.
+  std::set<std::array<int32_t,2>> residentGrids;
+  if(cells&&world)for(const auto id:*cells){
+    const auto grid=d.cellGrids.find(id);
+    if(grid!=d.cellGrids.end())residentGrids.insert(grid->second);
+  }
+  auto resident=[&](const fo3pipdata::Placement& p){
+    if(p.world!=world||(!world&&p.cell!=cell))return false;
+    if(!cells||cells->count(p.cell))return true;
+    if(!world||!(p.flags&0x400u)||!std::isfinite(p.x)||!std::isfinite(p.y))return false;
+    return residentGrids.count({int32_t(std::floor(p.x/4096.f)),int32_t(std::floor(p.y/4096.f))})!=0;
+  };
   auto clip=[&](const char* editor,fo3anim::Clip& out){const auto name=d.formNames.find(editor);if(name==d.formNames.end())return false;const auto model=d.idleModels.find(name->second);if(model==d.idleModels.end())return false;std::vector<uint8_t> bytes;return load(model->second,bytes)&&fo3anim::DecodeClip(bytes,out);};
-  for(const auto& r:d.targets){const auto& p=r.second;if((cells&&!cells->count(p.cell))||p.world!=world||(!world&&p.cell!=cell)||(p.flags&0x820)||p.parent||std::fabs(p.rx)>1e-5f||std::fabs(p.ry)>1e-5f||std::fabs(p.scale-1)>1e-5f)continue;
+  for(const auto& r:d.targets){const auto& p=r.second;if(!resident(p)||(p.flags&0x820)||p.parent||std::fabs(p.rx)>1e-5f||std::fabs(p.ry)>1e-5f||std::fabs(p.scale-1)>1e-5f)continue;
     const auto f=d.furniture.find(p.base);if(f==d.furniture.end()||!f->second.valid||!std::isfinite(p.scale)||p.scale<=0)continue;
     std::vector<uint8_t> bytes;std::vector<Marker> markers;if(!load(f->second.model,bytes)||!DecodeMarkers(bytes,markers))continue;
     std::vector<std::pair<size_t,std::array<float,3>>> seats;
@@ -154,7 +168,7 @@ inline std::shared_ptr<Scene> BuildScene(const fo3pipdata::Definitions& d,uint32
   // by the canonical dialogue evaluator at selection time, never bypassed.
   std::unordered_map<uint32_t,std::vector<MarkerIdle>> markerClips;
   for(const auto& r:d.targets){const auto& p=r.second;
-    if((cells&&!cells->count(p.cell))||p.world!=world||(!world&&p.cell!=cell)||(p.flags&0x820)||p.parent||std::fabs(p.rx)>1e-5f||std::fabs(p.ry)>1e-5f||std::fabs(p.scale-1)>1e-5f)continue;
+    if(!resident(p)||(p.flags&0x820)||p.parent||std::fabs(p.rx)>1e-5f||std::fabs(p.ry)>1e-5f||std::fabs(p.scale-1)>1e-5f)continue;
     const auto m=d.idleMarkers.find(p.base);if(m==d.idleMarkers.end()||!m->second.valid||m->second.flags)continue; // Sequenced/do-once markers need separate semantics.
     auto cached=markerClips.find(p.base);
     if(cached==markerClips.end()){

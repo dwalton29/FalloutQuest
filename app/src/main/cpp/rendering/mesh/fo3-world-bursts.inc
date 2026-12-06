@@ -6,7 +6,14 @@ struct Particle { std::array<float,3> start{},velocity{};float birth=0,radius=0,
 struct Batch { fo3burst::Layer layer;std::vector<Particle> particles; };
 struct Burst { uint32_t cell=0,world=0;double start=0;std::vector<Batch> batches; };
 static std::vector<Burst> bursts;
-static std::unordered_map<std::string,std::vector<fo3burst::Layer>> models;
+struct BurstAsset {
+    std::vector<fo3burst::Layer> layers;
+    std::unordered_map<std::string,Fo3RgbaTexture> images;
+};
+struct PendingBurst {fo3script::Action action;std::string model;double start;};
+static std::unordered_map<std::string,std::future<BurstAsset>> preparing;
+static std::unordered_map<std::string,BurstAsset> models;
+static std::vector<PendingBurst> pending;
 static std::unordered_map<std::string,GLuint> textures;
 static GLuint vao=0,vbo=0,shader=0;
 static GLint mvpLocation=-1,tintLocation=-1,textureLocation=-1;
@@ -21,19 +28,37 @@ static void Start(const fo3script::Action& a,const fo3player::ExplosionDefinitio
         const fo3rigid::V center{(a.position[0]-gSceneCenterXQ1730)/FO3_UNITS_PER_METRE,
           FLOOR_Y+(a.position[2]-gSceneFloorZQ1730)/FO3_UNITS_PER_METRE,
           SCENE_FORWARD-(a.position[1]-gSceneCenterYQ1730)/FO3_UNITS_PER_METRE};
+        // Destructible props can be outside the player's usual five-metre
+        // physics window. Admit resident authored bodies before the impulse.
+        for(const auto& object:gObjects){
+            if(object.baseRecordType!="MSTT"||!object.rigidBody||fo3rigid::Live().Has(object.refFormId))continue;
+            const auto& c=object.rigidCenter;
+            if(std::hypot(c.x-center[0],c.y-center[1],c.z-center[2])<e.radius/FO3_UNITS_PER_METRE)
+                Q223EnsureDynamicBody(object.refFormId);
+        }
         fo3rigid::Live().Blast(center,e.radius/FO3_UNITS_PER_METRE,e.force/FO3_UNITS_PER_METRE);
     }
     if(e.model.empty())return;
-    const auto inserted=models.try_emplace(e.model);
-    if(inserted.second){
-        std::vector<uint8_t> bytes;
-        if(LoadFalloutMeshFile(e.model,bytes,nullptr))inserted.first->second=fo3burst::Decode(bytes);
+    if(!models.count(e.model)&&!preparing.count(e.model)){
+        preparing.emplace(e.model,std::async(std::launch::async,[model=e.model]{
+            BurstAsset asset;
+            std::vector<uint8_t> bytes;
+            if(LoadFalloutMeshFile(model,bytes,nullptr))asset.layers=fo3burst::Decode(bytes);
+            for(const auto& layer:asset.layers){
+                auto image=asset.images.try_emplace(layer.texture);
+                if(image.second)LoadFalloutTextureRgba(layer.texture,image.first->second);
+            }
+            return asset;
+        }));
     }
+    pending.push_back({a,e.model,now});
+}
+static void Emit(const fo3script::Action& a,const BurstAsset& asset,double now){
     Burst burst;burst.cell=a.cell;burst.world=a.world;burst.start=now;
     std::mt19937 rng(++serial^a.form^a.reference);
     std::uniform_real_distribution<float> unit(0,1);
     auto signedUnit=[&](){return 2.f*unit(rng)-1.f;};
-    for(const auto& layer:inserted.first->second){
+    for(const auto& layer:asset.layers){
         Batch batch;batch.layer=layer;batch.particles.reserve(layer.count);
         for(uint32_t i=0;i<layer.count;++i){
             Particle p;p.start=a.position;
@@ -62,6 +87,24 @@ static void Start(const fo3script::Action& a,const fo3player::ExplosionDefinitio
 }
 static void Advance(double now){
     clock=now;
+    for(auto it=preparing.begin();it!=preparing.end();){
+        if(it->second.wait_for(std::chrono::seconds(0))!=std::future_status::ready){++it;continue;}
+        models.emplace(it->first,it->second.get());
+        it=preparing.erase(it);
+    }
+    for(auto it=pending.begin();it!=pending.end();){
+        const auto asset=models.find(it->model);
+        if(asset==models.end()){++it;continue;}
+        if(SameArea(it->action.cell,it->action.world)){
+            for(auto& [name,image]:asset->second.images){
+                if(!image.rgba.empty()&&!textures.count(name))
+                    textures[name]=fo3hudassets::UploadTexture(image.width,image.height,image.rgba.data());
+            }
+            asset->second.images.clear();
+            Emit(it->action,asset->second,it->start);
+        }
+        it=pending.erase(it);
+    }
     bursts.erase(std::remove_if(bursts.begin(),bursts.end(),[&](const Burst& b){
         if(!SameArea(b.cell,b.world))return true;
         for(const auto& batch:b.batches)for(const auto& p:batch.particles)
@@ -69,8 +112,8 @@ static void Advance(double now){
         return true;
     }),bursts.end());
 }
-static bool RefreshModels(fo3player::Player& player,const std::unordered_set<uint32_t>& refs){
-    const auto state=std::make_shared<const fo3world::ReferenceStateSnapshot>(player.CaptureReferenceState());
+static bool RefreshModels(const std::unordered_set<uint32_t>& refs){
+    const auto state=CaptureFo3ReferenceState();
     bool resident=false;
     for(const auto& obj:gObjects){
         if(!refs.count(obj.refFormId))continue;
@@ -85,9 +128,9 @@ static bool RefreshModels(fo3player::Player& player,const std::unordered_set<uin
            gSceneCenterXQ1730,gSceneCenterYQ1730,gSceneFloorZQ1730))return false;
     gFo3ReferenceState=state;gFo3ScenePublication.Publish(state);return true;
 }
-static void Clear(){bursts.clear();clock=0;}
+static void Clear(){bursts.clear();pending.clear();clock=0;}
 static void Shutdown(){
-    Clear();models.clear();
+    Clear();preparing.clear();models.clear();
     if(shader)glDeleteProgram(shader);shader=0;
     for(const auto& t:textures)if(t.second)glDeleteTextures(1,&t.second);
     textures.clear();if(vbo)glDeleteBuffers(1,&vbo);if(vao)glDeleteVertexArrays(1,&vao);vbo=vao=0;
@@ -111,10 +154,8 @@ static void Draw(const float* mvp){
     glUseProgram(shader);glUniformMatrix4fv(mvpLocation,1,GL_FALSE,mvp);
     glUniform1i(textureLocation,0);glActiveTexture(GL_TEXTURE0);
     for(const auto& burst:bursts)for(const auto& batch:burst.batches){
-        const auto& l=batch.layer;const auto entry=textures.try_emplace(l.texture,0);
-        if(entry.second){Fo3RgbaTexture t;if(LoadFalloutTextureRgba(l.texture,t))
-            entry.first->second=fo3hudassets::UploadTexture(t.width,t.height,t.rgba.data());}
-        if(!entry.first->second)continue;
+        const auto& l=batch.layer;const auto entry=textures.find(l.texture);
+        if(entry==textures.end()||!entry->second)continue;
         std::array<std::vector<Vertex>,8> fades;
         for(const auto& p:batch.particles){
             const float age=float(clock-burst.start)-p.birth;
@@ -137,7 +178,7 @@ static void Draw(const float* mvp){
             auto corner=[&](float h,float v){vertices.push_back({x+r*(rx*h+ux*v),y+r*uy*v,z+r*(rz*h+uz*v),(h+1)*.5f,(1-v)*.5f});};
             corner(-1,-1);corner(1,-1);corner(1,1);corner(-1,-1);corner(1,1);corner(-1,1);
         }
-        glBindTexture(GL_TEXTURE_2D,entry.first->second);
+        glBindTexture(GL_TEXTURE_2D,entry->second);
         glBlendFunc(Q1150BlendFactor(l.sourceBlend,true),Q1150BlendFactor(l.destBlend,false));
         for(size_t i=0;i<fades.size();++i){
             const auto& vertices=fades[i];if(vertices.empty())continue;

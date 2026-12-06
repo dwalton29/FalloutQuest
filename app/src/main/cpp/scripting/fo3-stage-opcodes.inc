@@ -15,6 +15,7 @@
     case 0x1025: return {"placeatme","rnnn",1,false};
     case 0x1026: return {"playsound","rn",1,false};
     case 0x102d: return {"getdetected","r",1,true};
+    case 0x1162: return {"isessential","",0,true};
     case 0x102e: return {"getdead","",0,true};
     case 0x102f: return {"getitemcount","r",1,true};
     case 0x1032: return {"gettalkedtopc","",0,true};

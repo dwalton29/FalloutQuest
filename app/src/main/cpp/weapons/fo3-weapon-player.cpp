@@ -624,7 +624,8 @@ bool Player::ApplyAttack(uint32_t attacker,uint32_t base,uint32_t target,float d
   return true;
 }
 bool Player::AcceptRagdollPush(uint32_t reference,const CorpsePose& pose){
-  if(!state_.ragdollPushes.count(reference)||!SetCorpsePose(reference,pose))return false;
+  if(!state_.ragdollPushes.count(reference))return false;
+  if(ActorHealth(reference)==0&&!SetCorpsePose(reference,pose))return false;
   state_.ragdollPushes.erase(reference);++revision_;return true;
 }
 bool Player::SetCorpsePose(uint32_t reference,const CorpsePose& pose){

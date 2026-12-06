@@ -8,7 +8,9 @@ static void Q230TrackRagdollMotion(Q230ActorVisual& actor,double now){
 static void Q230StartRagdoll(Q230ActorVisual& actor){
  if(!gPlayerSession||!actor.stateRestored||actor.runtime.offScene||actor.rigs.empty()||!actor.ragdollDefinition)return;
  const auto id=actor.source.refFormId;auto& player=gPlayerSession->player;auto& world=fo3rigid::Live();
- if(player.ActorHealth(id)!=0||player.Essential(id)){
+ const bool living=player.ActorHealth(id)!=0;
+ const bool pending=player.Snapshot().ragdollPushes.count(id)!=0;
+ if(living&&!pending&&(!actor.ragdollStarted||world.RagdollSleeping(id))){
   if(actor.ragdollStarted){world.RemoveRagdoll(id);actor.ragdollStarted=false;actor.corpsePose.reset();actor.lastFrame=UINT64_MAX;}return;
  }
  if(world.HasRagdoll(id))return;
@@ -38,7 +40,7 @@ static void Q230StartRagdoll(Q230ActorVisual& actor){
  if(actor.corpsePose){auto rotation=scene;if(!fo3rag::Rigid(rotation))return;std::vector<fo3rigid::V> linear,angular;for(const auto& bone:actor.corpsePose->bones){linear.push_back(fo3anim::Point(scene,bone.linear,true));angular.push_back(fo3anim::Point(rotation,bone.angular,true));}world.SetRagdollMotion(id,linear,angular);if(actor.corpsePose->sleeping)world.SleepRagdoll(id);}
  if(!actor.corpsePose){fo3player::CorpsePose initial;initial.model=actor.source.skeletonModel;fo3anim::Matrix inverse;if(!fo3anim::Inverse(scene,inverse))return;const auto velocity=fo3anim::Point(inverse,actor.ragdollVelocity,true);for(size_t i=0;i<actor.ragdollBones.size();++i)initial.bones.push_back({actor.ragdollDefinition->bodies[i].bone,actor.pose.global[actor.ragdollBones[i]],velocity,{}});actor.corpsePose=std::make_shared<const fo3player::CorpsePose>(std::move(initial));}
  actor.ragdollStarted=true;actor.lastFrame=UINT64_MAX;
- player.SetCorpsePose(id,*actor.corpsePose);
+ if(!living)player.SetCorpsePose(id,*actor.corpsePose);
  Q6H_LOGI("NPC RAGDOLL START actor=%08X restored=%d bodies=%zu",id,restored,bones.size());
 }
 void Q230PrepareRagdolls(){
@@ -74,7 +76,8 @@ void Q230PrepareRagdolls(){
   }
   if(!fo3player::ValidCorpsePose(pose)||!world.SetRagdollMotion(id,linear,angular))continue;
   if(player.AcceptRagdollPush(id,pose)){
-   actor.corpsePose=player.Snapshot().actors.at(id).corpse;actor.lastFrame=UINT64_MAX;
+   actor.corpsePose=std::make_shared<const fo3player::CorpsePose>(std::move(pose));
+   actor.lastFrame=UINT64_MAX;
   }
  }
 }
@@ -95,7 +98,8 @@ void Q230CaptureRagdolls(){
   for(size_t i=0;i<bones.size();++i){auto global=fo3anim::Multiply(inverse,bones[i]);if(!fo3rag::Rigid(global)){corpse.bones.clear();break;}for(int c=0;c<3;++c)for(int r=0;r<3;++r)global[c*4+r]*=actor.ragdollScales[i]/sceneScale;corpse.bones.push_back({actor.ragdollDefinition->bodies[i].bone,global,fo3anim::Point(inverse,linear[i],true),fo3anim::Point(inverseRotation,angular[i],true)});}
   if(!fo3player::ValidCorpsePose(corpse))continue;
   actor.corpsePose=std::make_shared<const fo3player::CorpsePose>(std::move(corpse));actor.lastFrame=UINT64_MAX;
-  gPlayerSession->player.SetCorpsePose(actor.source.refFormId,*actor.corpsePose);
+  if(gPlayerSession->player.ActorHealth(actor.source.refFormId)==0)
+   gPlayerSession->player.SetCorpsePose(actor.source.refFormId,*actor.corpsePose);
  }
 }
 

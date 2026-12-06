@@ -2985,7 +2985,7 @@ bool Player::Restore(const std::string &path, std::string &error) {
           const auto ref=fo3esm::ReadU32(p+at),n=fo3esm::ReadU32(p+at+4);at+=8;
           const auto actor=next.actors.find(ref);
           if(!n||n>64||payload.size()-at<size_t(n)*16||actor==next.actors.end()||
-             !actor->second.dead||next.ragdollPushes.count(ref))return fail("Invalid saved ragdoll push");
+             next.ragdollPushes.count(ref))return fail("Invalid saved ragdoll push");
           auto& pushes=next.ragdollPushes[ref];
           for(unsigned j=0;j<n;++j,at+=16){
             RagdollPush push;push.speed=fo3esm::ReadF32(p+at+12);

@@ -27,6 +27,13 @@ static void Original(const char* path,const std::string& meshRoot){
   prior.stage=145;prior.running=true;prior.stages={0,4,10,33,120,145};
   c.initial.pipboy.selectedQuest=escape;c.initial.inCharGen=true;
   fo3player::Player player(c);player.RegisterOriginalActors();
+  {
+    fo3player::Player loot(player);
+    const auto knight=id("mq01corpsewithfatmanref");
+    Check(loot.PrepareContainer(knight),"open original fallen Knight inventory");
+    assert(loot.ScriptItemCount(knight,c.items.at(id("weapfatman")).weapon.ammo)==8);
+    assert(loot.ScriptItemCount(knight,id("weapfatman"))==1);
+  }
   const auto& vault=c.pipboy.targets.at(vaultDoor);
   player.SetScriptPlayerLocation(vault.x,vault.y,vault.z,vault.cell,vault.world);
   auto openVault=player.PrepareActivationTransaction(vaultDoor,fo3player::PlayerRef,error);
@@ -242,6 +249,7 @@ static void Original(const char* path,const std::string& meshRoot){
       "Behemoth entrance stopped at MQ01 "+std::to_string(battle.Snapshot().pipboy.quests.at(mq).stage)+
       ", MQ01LD "+std::to_string(battle.Snapshot().pipboy.quests.at(ld).stage)+
       ", explosions "+std::to_string(explosions.size())+" "+diagnostic);
+    Check(battle.ActorHealth(id("mq01reddinref"))==0,"Reddin's original GameMode push and timed kill");
     assert(explosions[0].second==0x19f52);
     for(const auto ref:{bus,otherBus}){
       assert(std::count(explosions.begin(),explosions.end(),std::make_pair(ref,0x312feu))==1);

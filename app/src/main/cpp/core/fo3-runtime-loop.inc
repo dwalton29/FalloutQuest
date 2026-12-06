@@ -438,7 +438,7 @@ public:
         while (!exitRequested_ && !app_->destroyRequested) {
             ProcessAndroidEvents();
             ProcessXrEvents();
-            fo3audio::Context(Fo3AudioCell(), sessionState_ == XR_SESSION_STATE_FOCUSED);
+            fo3audio::Context(Fo3AudioCell(), sessionState_ == XR_SESSION_STATE_FOCUSED, Fo3PlayerInCombat());
             // Keep stop/export responsive when the headset is removed or XR stops.
             // File I/O happens between measured frames.
             fqperf::Control();
@@ -1380,7 +1380,7 @@ private:
                 if(sessionState_!=XR_SESSION_STATE_FOCUSED)PumpFo3ResidentWorkflow(false);
                 SetFo3ShoulderInteractionFocused(sessionState_==XR_SESSION_STATE_FOCUSED);
                 if(sessionState_!=XR_SESSION_STATE_FOCUSED) {fo3notify::Notifications().Clear();ResetFo3Pipboy();CancelFo3Lockpick();CancelFo3Terminal();}
-                fo3audio::Context(Fo3AudioCell(),sessionState_ == XR_SESSION_STATE_FOCUSED);
+                fo3audio::Context(Fo3AudioCell(),sessionState_ == XR_SESSION_STATE_FOCUSED, Fo3PlayerInCombat());
                 FQ_LOGI("OpenXR session state -> %d", static_cast<int>(sessionState_));
 
                 if (sessionState_ == XR_SESSION_STATE_READY && !sessionRunning_) {

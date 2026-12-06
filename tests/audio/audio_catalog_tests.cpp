@@ -148,6 +148,7 @@ int main(int argc, char **argv) {
       auto findVoice=[&](uint32_t id){return std::find_if(voices.begin(),voices.end(),[&](const auto& v){return v.sound==id;});};
       auto near=findVoice(fan);
       check(c.MusicForCell(ear.cell).empty()&&near!=voices.end()&&near->loop&&near->pan>.99f,"silent score with spatial fan");
+      check(c.MusicForCell(ear.cell,true)=="music/battle/","original DefaultBattle music in same cell");
       const auto nearGain=near->gain;
       check(findVoice(c.names.at("AMBRStructureRattleSmallA01"))!=voices.end(),"saloon intermittent region");
       ear.x-=600;ear.yaw=3.14159f;voices=c.Environment(ear);

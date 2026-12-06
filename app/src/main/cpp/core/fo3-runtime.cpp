@@ -1,3 +1,4 @@
+#include <future>
 #include "rendering/mesh/fo3-actor-effect-addons.h"
 #include "player/fo3-player-presentation.h"
 #include "player/fo3-player-death.h"
@@ -3749,6 +3750,12 @@ bool LookupCatalogDoor(uint32_t reference, Fo3DoorTeleport& out) {
     return catalog.references.count(reference) != 0;
 }
 bool Fo3PlayerDead(){return gPlayerSession&&gPlayerSession->player.Health()<=0;}
+bool Fo3PlayerInCombat(){
+    return std::any_of(gQ230NpcActors.begin(),gQ230NpcActors.end(),[](const auto& actor){
+        return !actor.runtime.offScene && actor.runtime.activity==fo3npc::Activity::Combat &&
+               actor.runtime.combatTarget==fo3player::PlayerRef;
+    });
+}
 uint32_t Fo3AudioCell(){return gFo3Title.open?fo3audio::TitleCell:Fo3PlayerDead()?fo3audio::DeathCell:gCurrentCellFormId;}
 float Fo3PlayerTrackingScale(){return gPlayerSession?std::clamp(gPlayerSession->player.PlayerTrackingScale(),.1f,10.f):1.f;}
 std::shared_ptr<const fo3world::ReferenceStateSnapshot> gFo3ReferenceState;

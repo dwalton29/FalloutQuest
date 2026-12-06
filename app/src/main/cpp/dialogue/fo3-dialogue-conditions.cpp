@@ -147,6 +147,7 @@ static bool Value(const fo3pipdata::Condition& c,const Context& ctx,float& value
   case 455:value=float(state.playerTeammates.size());return true;
   case 84:return DeadCount(p,c.a,value,error);
   case 550:value=p.Definitions().goreDisabled;return true;
+  case 354:value=p.Essential(who.reference);return true;
   case 46:{bool dead=false;if(!p.ActorDeathState(pc?fo3player::PlayerRef:who.reference,dead)){error="actor death state unavailable";return false;}value=dead;return true;}
   case 47:
     value=p.ScriptItemCount(who.reference,c.a);
