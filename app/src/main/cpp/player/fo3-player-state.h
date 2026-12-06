@@ -1050,7 +1050,6 @@ private:
   bool RestockMerchant(uint32_t chest);
   bool MigrateWeaponInstances(State &state) const;
   bool ValidateAidState(const State& state) const;
-  bool Essential(const State&,uint32_t reference) const;
   float AidModifier(const State&,uint32_t actorValue) const;
   bool CanPickupPlacedItem(uint32_t reference,bool scripted) const;
   bool PickupPlacedItem(uint32_t reference,bool scripted);

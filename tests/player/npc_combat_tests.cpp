@@ -108,6 +108,7 @@ static void ScriptedRelationsAndEssential(){
   const auto revision=p.Revision();assert(!run("SetEssential baseactor 0\nSetEnemy fa baseactor")&&p.Revision()==revision&&p.Essential(100));
   auto file="/tmp/fq-scripted-ai-"+std::to_string(getpid());assert(p.Save(file,error));Player restored(c);assert(restored.Restore(file,error));unlink(file.c_str());
   assert(restored.Essential(100)&&restored.ActorHealth(100)==0&&restored.ActorKnockedOut(100)&&restored.ActorHealth(102)==0);
+  assert(restored.Snapshot().actors.at(102).dead&&!restored.ActorKnockedOut(102));
   assert(restored.Snapshot().factionRelations==p.Snapshot().factionRelations);
   restored.AdvanceActorRecovery(c.essentialDeathTime);
   assert(!restored.ActorKnockedOut(100)&&std::fabs(restored.ActorHealth(100)-100*c.essentialRecoverFraction)<.001f);

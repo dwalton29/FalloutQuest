@@ -2488,6 +2488,7 @@ bool Player::Restore(const std::string &path, std::string &error) {
           a.package=fo3esm::ReadU32(p+at+12);a.sequence=fo3esm::ReadU32(p+at+16);a.hostile=fo3esm::ReadU32(p+at+20);
           for(size_t j=0;j<3;++j)a.position[j]=fo3esm::ReadF32(p+at+24+j*4);
           a.yaw=fo3esm::ReadF32(p+at+36);a.equippedWeapon=U64(p+at+40);
+          // A later SetEssential on the base never revives an already-dead reference.
           if(version>=8){const auto life=fo3esm::ReadU32(p+at+48);if(life>(version>=43?15u:7u))return fail("Invalid actor lifecycle");a.revivedAuthoredCorpse=life&8u;if(a.revivedAuthoredCorpse&&!catalog_->AuthoredCorpse(id))return fail("Invalid authored corpse override");a.dead=life&1u;a.alert=life&2u;a.weaponLocked=life&4u;}
           if(version>=9)a.packageWaitSeconds=fo3esm::ReadF32(p+at+52);
           if(!std::isfinite(a.packageWaitSeconds)||a.packageWaitSeconds<0)return fail("Invalid actor package wait");
@@ -3125,9 +3126,6 @@ bool Player::Restore(const std::string &path, std::string &error) {
   }
   if (version < 5 && !MigrateWeaponInstances(next))
     return fail("Legacy weapon inventory exceeds instance limits");
-  // ESS1 overrides and levelled Traits are decoded after the actor records.
-  for(const auto& actor:next.actors)
-    if(actor.second.dead&&Essential(next,actor.first))return fail("Essential actor cannot be a corpse");
   next.damageModelRevision=state_.damageModelRevision+(next.objectDamage!=state_.objectDamage);
   state_ = std::move(next);
   questScriptClock_=questScriptAccumulator_=referenceScriptAccumulator_=0;questScriptLastTicks_.clear();
