@@ -490,3 +490,11 @@ add_executable(script_fragment_probe EXCLUDE_FROM_ALL ../../tools/scripting/prob
 target_compile_features(script_fragment_probe PRIVATE cxx_std_17)
 target_include_directories(script_fragment_probe PRIVATE ../../app/src/main/cpp)
 target_link_libraries(script_fragment_probe PRIVATE ZLIB::ZLIB)
+
+# Preserve the original source declarations for test discovery and benchmarks.
+# Pool only matching compile contexts after every target is fully configured.
+option(FQ_SHARE_HOST_TEST_OBJECTS "Share identical host test objects" ON)
+if(FQ_SHARE_HOST_TEST_OBJECTS)
+    include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/ShareHostTestObjects.cmake)
+    fq_share_host_test_objects(${dialogue_shared})
+endif()
