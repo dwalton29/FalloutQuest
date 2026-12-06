@@ -7997,6 +7997,15 @@ void DrawSceneObject(const GpuObject& object, bool environmentPassQ2050 = false,
         glDisable(GL_POLYGON_OFFSET_FILL);
     }
 
+    if(fqperf::capture.recording&&!environmentPassQ2050&&!gWaterReflectionPassQ2090&&
+       !object.q230NpcActor&&!object.q210PlayerBody&&!object.physicalWeapon){
+        auto& frame=fqperf::capture.current;
+        const uint64_t corners=uint64_t(object.vertexCount)*(gInstancedDrawActiveQ2016?std::max(1,gInstanceCountQ2017):1);
+        if(corners>frame.largestWorldInput){
+            frame.largestWorldInput=corners;frame.largestWorldRef=object.refFormId;frame.largestWorldMesh=object.vao;
+            std::snprintf(frame.largestWorldModel.data(),frame.largestWorldModel.size(),"%s",object.modelPath.c_str());
+        }
+    }
     if (gInstancedDrawActiveQ2016 &&
         gInstanceCountQ2017 > 0) {
         if(object.q236Indexed)glDrawElementsInstanced(GL_TRIANGLES,object.vertexCount,GL_UNSIGNED_INT,nullptr,gInstanceCountQ2017);
@@ -8032,6 +8041,9 @@ void DrawSceneObject(const GpuObject& object, bool environmentPassQ2050 = false,
                 }
                 fqmotion::Draw draw;draw.identity={object.motionIdentity,placement};draw.vbo=object.vbo;draw.indexBuffer=object.q236IndexBuffer;
                 draw.mesh=object.vao;
+#ifdef FQ_ENABLE_VULKAN
+                draw.detailTier=fqrender::detailTier;
+#endif
                 draw.skinAttributes=object.skinAttributes;draw.paletteTexture=object.skinPalette;draw.diffuse=object.diffuse;
                 draw.count=object.vertexCount;draw.vertices=object.q236Indexed?object.q236UniqueVertices:object.vertexCount;draw.skinMode=object.skinMode;draw.indexed=object.q236Indexed;
                 draw.cull=cull;draw.clockwise=front==GL_CW;draw.decal=object.decalQ1170;draw.alphaTest=object.alphaTest;

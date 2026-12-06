@@ -53,6 +53,13 @@ struct Image {VkImage image{};VkImageView view{};VkDeviceMemory memory{};uint32_
 struct PostTarget {Image image;VkFramebuffer framebuffer{},overlay{};uint32_t width=0,height=0;bool initialized=false;};
 struct UiTarget {PostTarget target;VkImageView sampled{};};
 struct MeshData {Buffer vertices,indices,skin,detail;std::array<fqdetail::Range,3> detailRanges{};fqdetail::Family family{};uint32_t count=0,stride=0;};
+fqdetail::Range MeshDetailRange(const MeshData& mesh,int tier,uint32_t count){
+    if(!mesh.detail.buffer||count!=mesh.count)return {};
+    for(int i=std::min(tier,2);i>=0;--i)
+        if(mesh.detailRanges[i].count)return mesh.detailRanges[i];
+    return {};
+}
+
 struct ProgramData {
     bool terrain=false,fused=false,sky=false,water=false;int ui=0;
     std::vector<uint8_t> bytes;
@@ -1069,9 +1076,8 @@ public:
         if(key.instanced)vkCmdBindVertexBuffers(command,1,1,&arena.buffer,&instanceOffset);
         fqdetail::Range detail{};
         if(geometryDetail && draw.detailTier>=0 && !offscreen && !key.ui && !key.sky && !key.water &&
-           !key.strip && !indexFirst && uint32_t(count)==m.count && m.detail.buffer) {
-            for(int tier=std::min(draw.detailTier,2);tier>=0;--tier)
-                if(m.detailRanges[tier].count){detail=m.detailRanges[tier];break;}
+           !key.strip && !indexFirst && !first) {
+            detail=MeshDetailRange(m,draw.detailTier,uint32_t(count));
         }
         if(detail.count){
             vkCmdBindIndexBuffer(command,m.detail.buffer,0,VK_INDEX_TYPE_UINT32);

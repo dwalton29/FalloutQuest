@@ -208,10 +208,18 @@ bool DynamicMotion(const fqmotion::Capture& capture,const std::vector<PreparedMo
         if(d.decal)vkCmdSetDepthBias(command,-1,0,-.65f);
         const VkBuffer buffers[]{m.vertices.buffer,d.skinMode?m.skin.buffer:m.vertices.buffer,positions?arena.buffer:m.vertices.buffer};const VkDeviceSize offsets[]{0,0,positions?item.previousOffset:0};
         vkCmdBindVertexBuffers(command,0,3,buffers,offsets);
-        if(d.indexed){if(!m.indices.buffer){complete=false;continue;}vkCmdBindIndexBuffer(command,m.indices.buffer,0,VK_INDEX_TYPE_UINT32);vkCmdDrawIndexed(command,d.count,1,0,0,0);}
+        const auto detail=geometryDetail?MeshDetailRange(m,d.detailTier,d.count):fqdetail::Range{};
+        if(detail.count){
+            vkCmdBindIndexBuffer(command,m.detail.buffer,0,VK_INDEX_TYPE_UINT32);
+            vkCmdDrawIndexed(command,detail.count,1,detail.first,0,0);
+        }else if(d.indexed){if(!m.indices.buffer){complete=false;continue;}vkCmdBindIndexBuffer(command,m.indices.buffer,0,VK_INDEX_TYPE_UINT32);vkCmdDrawIndexed(command,d.count,1,0,0,0);}
         else vkCmdDraw(command,d.count,1,0,0);
         ++motionDraws;
-        if(fqperf::capture.recording)fqperf::capture.current.motionReplayCorners+=d.count;
+        if(fqperf::capture.recording){
+            const uint32_t submitted=detail.count?detail.count:uint32_t(d.count);
+            fqperf::capture.current.motionReplayCorners+=submitted;
+            fqperf::capture.current.motionDetailSaved+=uint32_t(d.count)-submitted;
+        }
     }
     EndPass();return complete&&prepared.size()==capture.draws.size();
 }

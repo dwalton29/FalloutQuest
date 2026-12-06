@@ -1711,6 +1711,7 @@ private:
         if(!headTracked||gPlayerSeat.Active())gVrLean={};
         float targetFade=0;
         if(fo3vr::Length(gVrLean)>.025f){
+            FQ_PERF_SCOPE(PlayerClearance);
             const float r=.06f*characterScale;
             fo3rigid::V from{eye.x-gVrLean.x,eye.y-r,eye.z-gVrLean.z},to{eye.x,eye.y-r,eye.z},hit,normal;
             if(fo3rigid::Live().SweepCapsule(from,to,r,2*r,hit,normal,-1.f,0,false,true))
@@ -1721,7 +1722,10 @@ private:
         const auto afterMatrix=MatrixFromPose(afterApp);
         fo3rigid::M previousApp,currentApp;
         std::copy_n(beforeMatrix.m,16,previousApp.begin());std::copy_n(afterMatrix.m,16,currentApp.begin());
-        fo3rigid::Live().MoveHeld(previousApp,currentApp,float(dt));
+        {
+            FQ_PERF_SCOPE(PlayerHeldMotion);
+            fo3rigid::Live().MoveHeld(previousApp,currentApp,float(dt));
+        }
         appliedHeightLift_=TrackingLift();
         const bool walkingEnabled=!gPlayerSeat.Active()&&(std::fabs(requestedDx)+std::fabs(requestedDz)>.0001f) &&
             !IsFo3LoadingVisible() && !Fo3BarterFocus() &&

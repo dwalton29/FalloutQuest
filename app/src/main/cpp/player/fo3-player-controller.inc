@@ -3483,6 +3483,7 @@ void EnsureQ950SpatialIndex() {
     const CollisionTriangle* data = gWorldTriangles.empty() ? nullptr : gWorldTriangles.data();
     if (gQ950Ready && data == gQ950Data && gQ950TriangleCount == gWorldTriangles.size()) return;
 
+    FQ_PERF_SCOPE(CollisionIndexBuild);
     EnsureHkCoherentShapesQ900();
     EnsureHkWeldAdjacencyQ801();
 
@@ -3661,17 +3662,14 @@ Q950Candidates QueryQ950(float minX,float maxX,float minY,float maxY,float minZ,
 }
 
 bool Q950PositionBlocked(float x,float z,float feetY,float moveX,float moveZ,
-                         const Q950Candidates& candidates,
+                         const std::vector<uint32_t>& walls,
                          CapsuleHitQ910& outHit,uint32_t& outObject) {
     outHit=CapsuleHitQ910{};
     outObject=0xffffffffu;
     float strongestInto=0.0f;
     bool blocked=false;
 
-    auto testTri=[&](size_t triIndex,uint32_t objectIndex) {
-        if (triIndex>=gWorldTriangles.size()) return;
-        const CollisionTriangle& tri=gWorldTriangles[triIndex];
-        if (IsWalkableTriangleQ910(tri)) return;
+    auto testTri=[&](uint32_t triIndex) {
         CapsuleHitQ910 hit;
         if (!CapsuleContactTriangleQ910(x,z,feetY,triIndex,hit)) return;
         const float hLen=std::sqrt(hit.nx*hit.nx+hit.nz*hit.nz);
@@ -3682,20 +3680,17 @@ bool Q950PositionBlocked(float x,float z,float feetY,float moveX,float moveZ,
             blocked=true;
             strongestInto=into;
             outHit=hit;
-            outObject=objectIndex;
+            outObject=gQ950TriangleObject[triIndex];
         }
     };
 
-    for (uint32_t objectIndex:candidates.objects) {
-        const Q950CollisionObject& object=gQ950Objects[objectIndex];
-        for (size_t triIndex:object.triangles) testTri(triIndex,objectIndex);
-    }
-    for (uint32_t triIndex:candidates.legacyTriangles) testTri(triIndex,0xffffffffu);
+    for(uint32_t triIndex:walls)testTri(triIndex);
     return blocked;
 }
 
 bool SweepQ950(float startX,float startZ,float targetX,float targetZ,float feetY,
                float& outX,float& outZ,CapsuleHitQ910& outHit,uint32_t& outObject) {
+    FQ_PERF_SCOPE(PlayerSweep);
     outX=startX; outZ=startZ; outHit=CapsuleHitQ910{}; outObject=0xffffffffu;
     const float dx=targetX-startX,dz=targetZ-startZ;
     const float distance=std::sqrt(dx*dx+dz*dz);
@@ -3705,13 +3700,28 @@ bool SweepQ950(float startX,float startZ,float targetX,float targetZ,float feetY
     const Q950Candidates candidates=QueryQ950(std::min(startX,targetX)-r,std::max(startX,targetX)+r,
                                                feetY-r,feetY+PLAYER_HEIGHT+r,
                                                std::min(startZ,targetZ)-r,std::max(startZ,targetZ)+r);
+    // A placed mesh can span many grid cells. Cull its individual triangles
+    // once for the entire sweep, keeping the original order for contact ties.
+    std::vector<uint32_t> walls;
+    const float minX=std::min(startX,targetX)-r,maxX=std::max(startX,targetX)+r;
+    const float minZ=std::min(startZ,targetZ)-r,maxZ=std::max(startZ,targetZ)+r;
+    auto append=[&](uint32_t index){
+        const auto& tri=gWorldTriangles[index];
+        if(Q950AabbOverlap(minX,maxX,feetY-r,feetY+PLAYER_HEIGHT+r,minZ,maxZ,
+                           tri.minX,tri.maxX,tri.minY,tri.maxY,tri.minZ,tri.maxZ)&&!IsWalkableTriangleQ910(tri))
+            walls.push_back(index);
+    };
+    for(uint32_t object:candidates.objects)
+        for(size_t index:gQ950Objects[object].triangles)append(uint32_t(index));
+    for(uint32_t index:candidates.legacyTriangles)append(index);
+    if(walls.empty()){outX=targetX;outZ=targetZ;return true;}
     const float sampleStep=std::max(0.015f,CollisionRadiusQ712()*0.08f);
     const int samples=std::clamp(static_cast<int>(std::ceil(distance/sampleStep)),1,Q950_MAX_CAST_SAMPLES);
     float clearT=0.0f;
     for (int i=1;i<=samples;++i) {
         const float t=static_cast<float>(i)/static_cast<float>(samples);
         CapsuleHitQ910 hit; uint32_t objectIndex=0xffffffffu;
-        if (!Q950PositionBlocked(startX+dx*t,startZ+dz*t,feetY,dx,dz,candidates,hit,objectIndex)) {
+        if (!Q950PositionBlocked(startX+dx*t,startZ+dz*t,feetY,dx,dz,walls,hit,objectIndex)) {
             clearT=t;
             continue;
         }
@@ -3720,7 +3730,7 @@ bool SweepQ950(float startX,float startZ,float targetX,float targetZ,float feetY
         for (int iteration=0;iteration<Q950_CAST_BISECTIONS;++iteration) {
             const float mid=(lo+hi)*0.5f;
             CapsuleHitQ910 midHit; uint32_t midObject=0xffffffffu;
-            if (!Q950PositionBlocked(startX+dx*mid,startZ+dz*mid,feetY,dx,dz,candidates,midHit,midObject)) {
+            if (!Q950PositionBlocked(startX+dx*mid,startZ+dz*mid,feetY,dx,dz,walls,midHit,midObject)) {
                 lo=mid;
             } else {
                 hi=mid; hiHit=midHit; hiObject=midObject;
@@ -3874,6 +3884,7 @@ bool UpperBlockedQ950(float x,float z,float feetY,float moveX,float moveZ,Capsul
 }
 
 bool FindGroundQ950(float x,float z,float feetY,float& groundY) {
+    FQ_PERF_SCOPE(PlayerGround);
     const float probeRadius=CollisionRadiusQ712()*0.62f;
     const float d=probeRadius*0.70710678f;
     const std::array<Vec2,9> probes{{
@@ -3888,7 +3899,10 @@ bool FindGroundQ950(float x,float z,float feetY,float& groundY) {
     float bestDistance=std::numeric_limits<float>::max();
     float bestY=feetY;
     auto testTri=[&](size_t triIndex) {
-        if (triIndex>=gWorldTriangles.size() || !IsWalkableTriangleQ910(gWorldTriangles[triIndex])) return;
+        if(triIndex>=gWorldTriangles.size())return;
+        const auto& tri=gWorldTriangles[triIndex];
+        if(x+probeRadius<tri.minX-.008f||x-probeRadius>tri.maxX+.008f||
+           z+probeRadius<tri.minZ-.008f||z-probeRadius>tri.maxZ+.008f||!IsWalkableTriangleQ910(tri))return;
         for (const Vec2& p:probes) {
             float y=0.0f;
             if (!Q950SurfaceY(triIndex,x+p.x,z+p.y,y)) continue;
@@ -4100,6 +4114,7 @@ Q950Landing FindQ960FootprintLanding(float startX,float startZ,
 
 bool TryCoherentStepQ960(float startX,float startZ,float targetX,float targetZ,float feetY,
                          const CapsuleHitQ910& hit,uint32_t hitObject,float& outFeetY) {
+    FQ_PERF_SCOPE(PlayerStepRecovery);
     const float dx=targetX-startX,dz=targetZ-startZ;
     const float len=std::sqrt(dx*dx+dz*dz);
     if (len<1e-7f) return false;

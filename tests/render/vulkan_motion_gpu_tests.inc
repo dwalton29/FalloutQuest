@@ -58,6 +58,13 @@ void NativeMotion(bool srgb=false,bool densityEmulation=false) {
         auto current=prior;current.model[12]=.1f;current.model[13]=.2f;if(skinned)current.palette={identity};if(deformed)for(unsigned i=0;i<4;++i)current.deformedPositions[i*3]+=.2f;
         f.serial=3;f.displayTime=30000000;f.viewProjection={matrix,matrix};assert(history.Begin(f));
         fqmotion::Capture capture;capture.Begin(history);capture.Main();fqmotion::Draw d;d.identity=first;d.mesh=mode==7?999:20;d.vbo=1;d.vertices=4;d.count=6;d.indexed=true;d.cull=false;d.skinMode=skinned?(mode==6?2:1):0;d.paletteTexture=21;d.alphaTest=cutout;d.diffuse=22;
+        if(mode==5){
+            // The first three indices are deliberately outside this tier.
+            fqdetail::Levels levels;levels.family=fqdetail::Family::Actor;
+            levels.indices={0,0,0,0,1,2,0,2,3};levels.ranges[0]={3,6};
+            fqvk::Detail(20,levels);d.detailTier=1;
+            assert(fqvk::MeshDetailRange(r.meshes.at(20),d.detailTier,6).first==3);
+        }
         if(mode==0)d.headClearance={.3f,0,0,.09f};
         assert(capture.Record(d,current));
         if(mode==0){

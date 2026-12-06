@@ -976,7 +976,7 @@ void Q230RenderNpcActors(bool alphaPass) {
                     Q1150BlendFactor(object.alphaDestBlend, false));
       }
 #if defined(FQ_ENABLE_VULKAN) && !defined(FO3_ACTOR_RUNTIME_HOST_TEST)
-      fqrender::DetailScope actorDetail(fqmotion::eye.collecting?-1:actor.geometryTier);
+      fqrender::DetailScope actorDetail(actor.geometryTier);
 #endif
       DrawSceneObject(object);
     }

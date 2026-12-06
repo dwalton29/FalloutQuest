@@ -25,7 +25,7 @@ enum Metric : unsigned {
     Native0,Native1,Detail0,Detail1,NpcDraw0,NpcDraw1,PlayerDraw0,PlayerDraw1,Swapchain,Scripts,Motion,Interaction,NpcGround,NpcPortal,NpcObstruction,NpcCrowd,NpcArrivalPart,
     VrInteractionUpdate,PlayerRigUpdate,VatsUpdate,MenuUpdate,PipboyUpdate,DialogueUpdate,
     WeaponUpdate,RigidWorldUpdate,RigidSync,RigidStep,RagdollUpdate,LooseGrab,UnarmedUpdate,ScriptSounds,
-    ObjectUpload,DoorResolve,RigidTick,RigidSolve,RigidBodySweep,UploadFenceWait,Count
+    ObjectUpload,DoorResolve,RigidTick,RigidSolve,RigidBodySweep,UploadFenceWait,PlayerGround,PlayerSweep,PlayerStepRecovery,CollisionIndexBuild,CollisionSync,PlayerGravity,PlayerClearance,PlayerHeldMotion,PlayerFootstep,Count
 };
 inline constexpr const char* names[]={"xrWaitUs","xrBeginUs","inputTrackingUs","gameplayUs",
     "streamingUs","actorPrepUs","npcSimulationUs","npcPackagesUs","npcPersistenceUs",
@@ -37,7 +37,7 @@ inline constexpr const char* names[]={"xrWaitUs","xrBeginUs","inputTrackingUs","
     "npcGroundUs","npcPortalUs","npcObstructionUs","npcCrowdUs","npcArrivalPartUs",
     "vrInteractionUpdateUs","playerRigUpdateUs","vatsUpdateUs","menuUpdateUs","pipboyUpdateUs","dialogueUpdateUs",
     "weaponUpdateUs","rigidWorldUpdateUs","rigidSyncUs","rigidStepUs","ragdollUpdateUs","looseGrabUs",
-    "unarmedUpdateUs","scriptSoundsUs","objectUploadUs","doorResolveUs","rigidTickUs","rigidSolveUs","rigidBodySweepUs","vkUploadFenceWaitUs"};
+    "unarmedUpdateUs","scriptSoundsUs","objectUploadUs","doorResolveUs","rigidTickUs","rigidSolveUs","rigidBodySweepUs","vkUploadFenceWaitUs","playerGroundUs","playerSweepUs","playerStepRecoveryUs","collisionIndexBuildUs","collisionSyncUs","playerGravityUs","playerClearanceUs","playerHeldMotionUs","playerFootstepUs"};
 static_assert(sizeof(names)/sizeof(*names)==Count);
 enum GpuPass : unsigned { GpuNative, GpuDetailed, GpuNpc, GpuPlayer,
     GpuAlpha, GpuEnvironment, GpuTerrain, GpuReflection, GpuWater,
@@ -65,7 +65,9 @@ struct Frame {
     uint64_t vkActualCorners=0;std::array<uint64_t,3> geometrySaved{};
     uint32_t physicsDiscardedTicks=0,propSweepsSkipped=0;
     std::array<uint64_t,4> submittedCorners{};
-    uint64_t motionReplayCorners=0;
+    uint64_t motionReplayCorners=0,motionDetailSaved=0,largestWorldInput=0;
+    uint32_t largestWorldRef=0,largestWorldMesh=0;
+    std::array<char,160> largestWorldModel{};
     uint32_t motionReplayPasses=0,motionReplayDraws=0;
     bool spacewarp=false,focused=false;
     double vkWorldUs=0,vkUiUs=0;
@@ -140,7 +142,7 @@ struct Session {
         for(auto name:vkPassNames)std::fprintf(f,",vk_%sUs",name);
         std::fprintf(f,",vkRecordUs,vkUploadUs,vkDrawUs,vkQueueUs,vkReuseWaitUs,vkFinishWaitUs,vkXrWaitUs");
         for(auto name:names)std::fprintf(f,",%sCalls,%sMaxUs",name,name);
-        std::fprintf(f,",ragdollRequested,ragdollRequestActor,ragdollRequestBone,ragdollApplied,ragdollApplyActor,ragdollApplyBone,paletteStagedCopies,paletteStagingPages,npcGroundFullScans,npcGroundScannedTriangles,motionReplayPasses,motionReplayDraws,motionRejectReason,motionRejectObject,motionRejectRef,motionRejectMesh,motionRejectObjects,motionRejectUsedBytes,motionRejectRecordBytes,vkActualCorners,lodScenerySaved,lodTerrainSaved,lodActorsSaved,physicsDiscardedTicks,propSweepsSkipped,vkWorldShaderCorners,vkTerrainCorners,vkSkinnedCorners,vkOtherCorners,motionReplayCorners\n");
+        std::fprintf(f,",ragdollRequested,ragdollRequestActor,ragdollRequestBone,ragdollApplied,ragdollApplyActor,ragdollApplyBone,paletteStagedCopies,paletteStagingPages,npcGroundFullScans,npcGroundScannedTriangles,motionReplayPasses,motionReplayDraws,motionRejectReason,motionRejectObject,motionRejectRef,motionRejectMesh,motionRejectObjects,motionRejectUsedBytes,motionRejectRecordBytes,vkActualCorners,lodScenerySaved,lodTerrainSaved,lodActorsSaved,physicsDiscardedTicks,propSweepsSkipped,vkWorldShaderCorners,vkTerrainCorners,vkSkinnedCorners,vkOtherCorners,motionReplayCorners,motionDetailSaved,largestWorldInput,largestWorldRef,largestWorldMesh,largestWorldModel\n");
         for(size_t i=0;i<size;++i) {
             const auto& v=frames[i];
             std::fprintf(f,"%llu,%d,%d,%d,%d,%d,%u,%u,%.3f,%u,%u,%u,%u,%u,%u,%u,%u,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%.3f,%.3f,%.3f",
@@ -173,7 +175,14 @@ struct Session {
                 (unsigned long long)v.geometrySaved[1],(unsigned long long)v.geometrySaved[2]);
             std::fprintf(f,",%u,%u",v.physicsDiscardedTicks,v.propSweepsSkipped);
             for(auto corners:v.submittedCorners)std::fprintf(f,",%llu",(unsigned long long)corners);
-            std::fprintf(f,",%llu\n",(unsigned long long)v.motionReplayCorners);
+            std::fprintf(f,",%llu,%llu,%llu,%u,%u,\"", (unsigned long long)v.motionReplayCorners,
+                (unsigned long long)v.motionDetailSaved,(unsigned long long)v.largestWorldInput,v.largestWorldRef,v.largestWorldMesh);
+            for(char c:v.largestWorldModel){
+                if(!c)break;
+                if(c=='"')std::fputc('"',f);
+                std::fputc(c=='\n'||c=='\r'?' ':c,f);
+            }
+            std::fputs("\"\n",f);
         }
         const bool ok=std::ferror(f)==0;
         return std::fclose(f)==0&&ok;

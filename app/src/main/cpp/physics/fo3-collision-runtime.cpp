@@ -2766,6 +2766,7 @@ bool SampleFo3ActorGroundQ240(float x, float z, float referenceY, float feetY,
 }
 
 bool SampleFo3PlayerFootstepSurface(float x,float z,float playerYOffset,uint32_t* material) {
+    FQ_PERF_SCOPE(PlayerFootstep);
     if(!material||!gPlayerCollisionReady||!std::isfinite(x)||!std::isfinite(z)||
        !std::isfinite(playerYOffset))return false;
     const float feet=gCollisionFloorY+playerYOffset;
@@ -2928,6 +2929,7 @@ fo3pipdata::CaptureLocalMap(uint32_t cell, uint64_t generation, float headY) {
 uint64_t fo3pipdata::LocalMapGeometryRevision() { return gPipLocalMapRevision; }
 
 void SynchronizeFo3RigidWorld(float x,float z) {
+    FQ_PERF_SCOPE(CollisionSync);
     static std::unordered_set<uint32_t> published;
     auto& world=fo3rigid::Live();
     if(gRigidFullDirty||!gRigidDirtyRefs.empty()) {
@@ -2960,6 +2962,7 @@ void SetFo3PlayerScale(float scale){
  PLAYER_HEIGHT*=scale/gPlayerCollisionScale;PLAYER_RADIUS=PLAYER_BASE_RADIUS*scale;gPlayerCollisionScale=scale;
 }
 float SetFo3PlayerStanceHeight(float x,float z,float feetOffset,float height){
+ FQ_PERF_SCOPE(PlayerClearance);
  if(!std::isfinite(height))return PLAYER_HEIGHT;
  height=fo3vrheight::CapsuleHeight(height,CollisionRadiusQ712(),gPlayerCollisionScale);
  if(height>PLAYER_HEIGHT+.001f){SynchronizeFo3RigidWorld(x,z);if(!fo3rigid::Live().CanExpandCapsule({x,gCollisionFloorY+feetOffset,z},CollisionRadiusQ712(),PLAYER_HEIGHT,height))return PLAYER_HEIGHT;}
@@ -2986,6 +2989,7 @@ bool ResolveFo3PlayerMotionWithGravity(float currentX,float currentZ,float desir
     if(*outX!=currentX||*outZ!=currentZ){
         // The controller already clipped travel against fixed geometry. Dynamic
         // props own their current shape and can receive momentum from a step.
+        FQ_PERF_SCOPE(PlayerSweep);
         fo3rigid::V stop,normal;
         if(fo3rigid::Live().SweepCapsule({currentX,initialFeet,currentZ},{*outX,initialFeet,*outZ},
                 CollisionRadiusQ712(),PLAYER_HEIGHT,stop,normal,-1.f,seconds,true)){
@@ -3004,12 +3008,14 @@ bool ResolveFo3PlayerMotionWithGravity(float currentX,float currentZ,float desir
     const float slope=std::sqrt(1-minimumNormal*minimumNormal)/minimumNormal;
     const float adhesion=std::min(StepHeightQ78B(),.012f+moved*slope);
     const float stepCeiling=initialFeet+StepHeightQ78B()+PLAYER_SKIN;
+    FQ_PERF_SCOPE(PlayerGravity);
     float clearanceFeet=initialFeet;
     while(remaining>1e-6f){const float dt=std::min(remaining,1.f/120.f);remaining-=dt;
         gFallVelocity-=9.80665f*dt;
         fo3rigid::V resolved,normal;
         const float target=feet+gFallVelocity*dt;
         const bool supported=gFallGrounded;
+        const float previousFeet=feet;
         const float probeTarget=supported?std::min(target,feet-adhesion):target;
         // Search with the capsule's bottom sphere from above the step envelope.
         // A full-height raised cast overlaps low ceilings; a cast starting at
@@ -3033,6 +3039,10 @@ bool ResolveFo3PlayerMotionWithGravity(float currentX,float currentZ,float desir
         // The exact LAND surface is also a conservative recovery for an
         // initial overlap or a cell arriving under an airborne capsule.
         float terrain=0;if(SampleFo3TerrainGroundQ77(*outX,*outZ,&terrain)&&feet<gCollisionFloorY+terrain){feet=gCollisionFloorY+terrain;gFallVelocity=0;gFallGrounded=true;}
+        // The world and horizontal position are fixed throughout this loop.
+        // Once the support cast returns the same feet, later supported casts
+        // use the identical adhesion interval and zero initial velocity.
+        if(supported&&hit&&normal[1]>minimumNormal&&resolved[1]==previousFeet&&feet==previousFeet&&gFallVelocity==0)break;
     }
     *outY=feet-gCollisionFloorY;return true;
 }

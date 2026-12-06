@@ -7,7 +7,7 @@ namespace fqmotion {
 struct Draw {
     fqspacewarp::MotionIdentity identity{};
     uint32_t mesh=0,vbo=0,indexBuffer=0,skinAttributes=0,paletteTexture=0,diffuse=0;
-    int count=0,vertices=0,skinMode=0;
+    int count=0,vertices=0,skinMode=0,detailTier=-1;
     bool indexed=false,cull=true,clockwise=false,decal=false,alphaTest=false,vertexAlpha=false;
     float alpha=1,threshold=.5f;
     std::array<float,4> headClearance{};
