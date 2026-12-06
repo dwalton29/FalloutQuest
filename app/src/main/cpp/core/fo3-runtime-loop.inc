@@ -2448,6 +2448,19 @@ private:
                 centrePose.position = {(centrePose.position.x+rightPose.position.x)*0.5f,
                     (centrePose.position.y+rightPose.position.y)*0.5f,
                     (centrePose.position.z+rightPose.position.z)*0.5f};
+                // Enclose both eyes' near-plane corners, including asymmetric FOVs.
+                // A head-centred 5.5 cm sphere can end inside the left eye's near plane.
+                const auto& centre=centrePose.position;
+                const auto& right=rightPose.position;
+                const float halfIpd=std::hypot(right.x-centre.x,right.y-centre.y,right.z-centre.z);
+                float radius=0;
+                for(unsigned eye=0;eye<2;++eye){
+                    const auto& fov=views[eye].fov;
+                    const float x=std::max(std::abs(std::tan(fov.angleLeft)),std::abs(std::tan(fov.angleRight)));
+                    const float y=std::max(std::abs(std::tan(fov.angleDown)),std::abs(std::tan(fov.angleUp)));
+                    radius=std::max(radius,halfIpd+.04f*std::sqrt(1+x*x+y*y));
+                }
+                gFirstPersonEyeClearance={centre.x,centre.y,centre.z,radius};
                 // Shared mirror uses the midpoint camera and the union of eye FOVs.
                 // Keep a small angular border for distortion at the water edge.
                 XrFovf mirrorFov{std::min(views[0].fov.angleLeft,views[1].fov.angleLeft)-0.02f,

@@ -400,8 +400,7 @@ void DrawModel(Model&m,fqspacewarp::Placement placement,const Matrix&root,bool a
     for(auto& part:m.looseAmmo)DrawWeaponPart(part,matrix,alpha,placement);
     return;
   }
-  constexpr float clearanceRadius=.055f;
-  const std::array<float,4> headSphere{gQ210Head[0],gQ210Head[1],gQ210Head[2],clearanceRadius};
+  const auto& headSphere=gFirstPersonEyeClearance;
   for(size_t n=0;n<m.objects.size();n++){
     const bool hiddenCarton=m.asset.cartonNode>=0&&(!animated||!m.cartonVisible);
     if((onlyMag&&!m.magazines[n])||(!onlyMag&&m.magazines[n]&&(removeMag||hiddenCarton)))continue;
@@ -414,9 +413,9 @@ void DrawModel(Model&m,fqspacewarp::Placement placement,const Matrix&root,bool a
       // Original rifles can combine stock, receiver, sights and barrel in a single draw.
       // Only request fragment clipping when the transformed draw bounds touch the sphere.
       const V low{o.minX,o.minY,o.minZ},high{o.maxX,o.maxY,o.maxZ};
-      const V head{gQ210Head[0],gQ210Head[1],gQ210Head[2]};
+      const V head{headSphere[0],headSphere[1],headSphere[2]};
       clipAtHead=fo3weapon::BoxDistance(Rotation(partTransform),Position(partTransform),head,
-                                        (low+high)*.5f,(high-low)*.5f)<clearanceRadius;
+                                        (low+high)*.5f,(high-low)*.5f)<headSphere[3];
     }
     DrawWeaponPart(o,partTransform,alpha,placement,clipAtHead?&headSphere:nullptr);
   }
@@ -569,7 +568,12 @@ void WeaponLeftHandPose(fo3vr::V& target,fo3vr::R& rotation){
   };
   if(supportAim.weight>0){
     const auto wrist=fo3anim::Multiply(weapon,GameRigid(m.asset.weaponToLeft));
-    blend(Point(weapon,supportLocal),handRotation(wrist),supportAim.weight);
+    const auto desired=handRotation(wrist);
+    // Retarget the original wrist to the avatar's actual palm anchor, keeping
+    // any allowed slide along a melee handle in weapon space.
+    const auto slide=Direction(weapon,supportLocal-GamePoint(m.asset.support));
+    blend(Position(wrist)+slide+fo3vr::Rotate(desired,gVrArms[0].palm-gVrArms[0].wrist),
+          desired,supportAim.weight);
   }
   if(reloadHandWeight<=0)return;
   const int left=fo3anim::FindBone(m.asset.firstPerson,"Bip01 L Hand");
@@ -739,7 +743,8 @@ void WeaponUpdate(double now,bool backButton){
             const auto point=fo3weapon::ForeEndContact(Point(inverseVisible,left),GamePoint(m->asset.support),
                                                        m->supportAxis,GamePoint(m->asset.muzzle),d.TwoHandMelee());
             if(fo3vr::Length(left-Point(visible,point))<.12f){
-              supportLocal=point;rawSupportPalmLocal=Point(inverseSupport,left);
+              supportLocal=d.TwoHandMelee()?point:GamePoint(m->asset.support);
+              rawSupportPalmLocal=Point(inverseSupport,left);
               support=true;Pulse(0);Log("SUPPORT",s->id,s->formId);
             }
           }

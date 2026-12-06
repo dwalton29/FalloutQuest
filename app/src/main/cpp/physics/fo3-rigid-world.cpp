@@ -248,6 +248,9 @@ void World::Static(uint64_t id,const std::vector<Triangle>& triangles){
     // Scenery is immutable until removed or replaced. Only loose objects (2)
     // and ragdolls / capsule sweeps (4) need to collide with it.
     impl->world.addRigidBody(e.body.get(),1,2|4);
+    // addRigidBody inserts the exact mesh bounds. Static bodies never get an
+    // automatic update with forceUpdateAllAabbs disabled, so expand once here.
+    impl->world.updateSingleAabb(e.body.get());
     impl->statics.emplace(id,std::move(e));
     // Newly published/moving support must wake resting nearby bodies.
     btVector3 lo,hi;impl->statics.at(id).body->getAabb(lo,hi);impl->WakeBounds(lo,hi);

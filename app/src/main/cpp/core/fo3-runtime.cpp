@@ -8073,6 +8073,7 @@ float gStereoMvp[2][16]{};
 bool gStereoMvpReady = false;
 float gStereoReflectionMvp[16]{}, gStereoReflectionSkyMvp[16]{};
 float gStereoReflectionEye[3]{};
+std::array<float,4> gFirstPersonEyeClearance{};
 struct Q2017FrameBatches {
     uint64_t visualRevision = 0;
     uint64_t frame = ~uint64_t{0};
@@ -13207,6 +13208,8 @@ void Q210RenderPlayerBody(bool alphaPass) {
     WeaponRender(alphaPass);
     if (!gQ210PlayerBodyReady) return;
     const auto drawStarted=fqopaque::Clock::now();
+    const auto* clearance=WeaponHeld()?&gFirstPersonEyeClearance:nullptr;
+    if(clearance)glUniform4fv(gWeaponHeadClearanceLocation,1,clearance->data());
     for (const GpuObject& object : gQ210PlayerBody) {
         if (object.q215IkReferenceOnly) continue;
         if(object.pipboy && (!gPipAppearanceWorn||!gPipAnchorReady||!gPipSurface.valid))continue;
@@ -13223,10 +13226,11 @@ void Q210RenderPlayerBody(bool alphaPass) {
         }
         const auto screenQueries=fqgl::counters.queries;
         const auto screenStarted=object.pipScreen?fqopaque::Clock::now():fqopaque::Clock::time_point{};
-        DrawSceneObject(object);
+        DrawSceneObject(object,false,{},clearance);
         if(object.pipScreen){gPipScreenDrawUs+=fqopaque::Micros(screenStarted);gPipScreenQueries+=fqgl::counters.queries-screenQueries;}
     }
 
+    if(clearance)glUniform4f(gWeaponHeadClearanceLocation,0,0,0,0);
     fqactor::player.draw+=fqopaque::Micros(drawStarted);
     ++gQ210PlayerBodyFrames;
     if ((gQ210PlayerBodyFrames % 360u) == 1u) {
