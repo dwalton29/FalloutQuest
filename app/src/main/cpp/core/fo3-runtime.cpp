@@ -482,7 +482,7 @@ Q2401LoadDoorNifAnimation(const std::string& modelPath) {
 // or read archives from a grab/finger/contact update.
 struct Fo3PreparedRigidBody {fo3rigid::Asset asset;Vec3 centerGame;};
 std::shared_ptr<const Fo3PreparedRigidBody> PrepareFo3RigidBody(
-    const Fo3WorldPlacement& placement,const std::vector<Fo3StaticNifMesh>& meshes) {
+    const Fo3WorldPlacement& placement,const std::vector<Fo3StaticNifMesh>& meshes,uint32_t fragment=UINT32_MAX) {
     if(!Q220IsLooseRecordType(placement.baseRecordType)&&placement.baseRecordType!="MSTT")return {};
     auto out=std::make_shared<Fo3PreparedRigidBody>();
     using Shapes=std::shared_ptr<const std::vector<Fo3NifCollisionShapeQ6F>>;
@@ -491,7 +491,13 @@ std::shared_ptr<const Fo3PreparedRigidBody> PrepareFo3RigidBody(
     if(!source){std::vector<Fo3NifCollisionShapeQ6F> decoded;if(!LoadFo3NifCollisionShapesComplete(placement.modelPath,decoded))decoded.clear();
         auto next=std::make_shared<const std::vector<Fo3NifCollisionShapeQ6F>>(std::move(decoded));
         std::lock_guard<std::mutex> lock(mutex);source=cache.emplace(placement.modelPath,next).first->second;}
-    const auto& shapes=*source;const bool authored=!shapes.empty();
+    std::vector<Fo3NifCollisionShapeQ6F> selected;
+    if(fragment!=UINT32_MAX){
+        for(const auto& shape:*source)if(shape.bodyBlock==fragment&&shape.destructionPart)selected.push_back(shape);
+        if(selected.empty())return {};
+    }
+    const auto& shapes=fragment==UINT32_MAX?*source:selected;
+    const bool authored=!shapes.empty();
     if(placement.baseRecordType=="MSTT"&&!Fo3MovablePropBody(shapes))return {};
     Vec3 modelCenter{};
     if(authored){
@@ -634,6 +640,8 @@ struct GpuObject {
     bool q2025HighPriorityLod = false;
     bool q210PlayerBody = false;
     bool q220LooseObject = false;
+    uint64_t fragmentId=0;
+    int modelStage=-1;
     bool physicalWeapon = false;
     bool q230NpcActor = false;
     bool q2400SwingDoor = false;
@@ -2250,7 +2258,8 @@ bool BuildCpuObjects(const Fo3WorldPlacement& placement, std::vector<CpuObject>&
     const bool referenceRoot = Fo3UsesPlacedReferenceRoot(placement.baseRecordType);
     const std::string cacheKey = placement.modelPath+
         (referenceRoot ? "|reference-root" : "|authored-root")+
-        (animatedVisibility ? "|animated-visibility" : "");
+        (animatedVisibility ? "|animated-visibility" : "")+
+        (placement.modelStage>=0?"|stage"+std::to_string(placement.modelStage):"");
     Q2012CachedMeshes cachedMeshes;
     {
         std::lock_guard<std::mutex> lock(modelCacheMutex);
@@ -2260,7 +2269,7 @@ bool BuildCpuObjects(const Fo3WorldPlacement& placement, std::vector<CpuObject>&
 
     if (!cachedMeshes) {
         std::vector<Fo3StaticNifMesh> meshes;
-        if (!LoadFo3StaticNifMeshes(placement.modelPath, meshes, requireComplete, referenceRoot, animatedVisibility)&&
+        if (!LoadFo3StaticNifMeshes(placement.modelPath, meshes, requireComplete, referenceRoot, animatedVisibility,false,placement.modelStage)&&
             !(placement.baseRecordType=="LIGH"&&q2401DoorAnimation))return false;
         auto candidate = std::make_shared<const std::vector<Fo3StaticNifMesh>>(
             std::move(meshes));
@@ -2288,6 +2297,7 @@ bool BuildCpuObjects(const Fo3WorldPlacement& placement, std::vector<CpuObject>&
         outs.push_back(std::move(part));return true;
     }
     const auto rigidBody=PrepareFo3RigidBody(placement,*cachedMeshes);
+    std::unordered_map<uint32_t,std::shared_ptr<const Fo3PreparedRigidBody>> fragments;
     size_t shapeIndex = 0;
     for (const Fo3StaticNifMesh& cachedMesh : *cachedMeshes) {
         // The original idle hides the BB reload carton. Retain the prop only
@@ -2318,6 +2328,11 @@ bool BuildCpuObjects(const Fo3WorldPlacement& placement, std::vector<CpuObject>&
         CpuObject out;
         out.placement = placement;
         out.rigidBody = rigidBody;
+        if(placement.modelStage>=0&&placement.baseRecordType=="MSTT"&&cachedMesh.destructionBody!=UINT32_MAX){
+            auto entry=fragments.try_emplace(cachedMesh.destructionBody);
+            if(entry.second)entry.first->second=PrepareFo3RigidBody(placement,{},cachedMesh.destructionBody);
+            out.rigidBody=entry.first->second;
+        }
         out.q2016ShapeIndex = static_cast<uint32_t>(shapeIndex);
         out.mesh = std::move(mesh);
         out.q2401DoorAnimation=q2401DoorAnimation;
@@ -2808,7 +2823,10 @@ bool UploadCpuObject(CpuObject& cpu, float centerX, float centerY, float floorZ,
     gpu.q1970GridY = cpu.placement.hasExteriorGrid
         ? cpu.placement.gridY
         : static_cast<int32_t>(std::floor(cpu.placement.y / Q1890_EXTERIOR_CELL_SIZE));
+    gpu.modelStage=cpu.placement.modelStage;
     gpu.rigidBody=cpu.rigidBody;
+    if(cpu.placement.modelStage>=0&&cpu.rigidBody&&cpu.mesh.destructionBody!=UINT32_MAX)
+        gpu.fragmentId=(uint64_t{1}<<61)|(uint64_t(cpu.placement.refFormId)<<20)|cpu.mesh.destructionBody;
     if(cpu.rigidBody){const auto c=cpu.rigidBody->centerGame;gpu.rigidCenter={(c.x-centerX)/FO3_UNITS_PER_METRE,FLOOR_Y+(c.z-floorZ)/FO3_UNITS_PER_METRE,SCENE_FORWARD-(c.y-centerY)/FO3_UNITS_PER_METRE};}
     gpu.baseRecordType = cpu.placement.baseRecordType;
     gpu.q220LooseObject =
@@ -3751,9 +3769,15 @@ bool LookupCatalogDoor(uint32_t reference, Fo3DoorTeleport& out) {
 }
 bool Fo3PlayerDead(){return gPlayerSession&&gPlayerSession->player.Health()<=0;}
 bool Fo3PlayerInCombat(){
-    return std::any_of(gQ230NpcActors.begin(),gQ230NpcActors.end(),[](const auto& actor){
-        return !actor.runtime.offScene && actor.runtime.activity==fo3npc::Activity::Combat &&
-               actor.runtime.combatTarget==fo3player::PlayerRef;
+    if(!gPlayerSession||gFo3Title.open||Fo3PlayerDead())return false;
+    const auto& catalog=gPlayerSession->player.Definitions();
+    const float radius=catalog.nearCombatMusicRadius/FO3_UNITS_PER_METRE;
+    return std::any_of(gQ230NpcActors.begin(),gQ230NpcActors.end(),[radius](const auto& actor){
+        const auto& state=actor.runtime;
+        if(state.offScene||state.activity!=fo3npc::Activity::Combat||!state.combatTarget)return false;
+        if(state.combatTarget==fo3player::PlayerRef)return true;
+        const auto& pos=state.position;
+        return std::hypot(pos[0]-gQ210Head[0],pos[1]-gQ210Head[1],pos[2]-gQ210Head[2])<=radius;
     });
 }
 uint32_t Fo3AudioCell(){return gFo3Title.open?fo3audio::TitleCell:Fo3PlayerDead()?fo3audio::DeathCell:gCurrentCellFormId;}
@@ -10507,6 +10531,7 @@ struct Q223DynamicBody {
 };
 
 std::unordered_map<uint32_t, Q223DynamicBody> gQ223DynamicBodies;
+#include "physics/fo3-destruction-runtime.inc"
 void RetireFo3LooseBody(uint32_t reference){fo3rigid::Live().Remove(reference);gQ223DynamicBodies.erase(reference);}
 
 struct Q220GrabState {
@@ -10536,12 +10561,13 @@ void Q220ResetGrabState() {
     gQ220Grab[0] = {};
     gQ220Grab[1] = {};
     gQ223DynamicBodies.clear();
+    fo3wreck::Clear();
     fo3rigid::Live().ClearBodies();
 }
 
 void Q220SetRefTransform(uint32_t refFormId, const float transform[16]) {
     for (GpuObject& object : gObjects) {
-        if (object.q220LooseObject &&
+        if (!object.fragmentId && object.q220LooseObject &&
             object.refFormId == refFormId) {
             std::copy(transform, transform + 16,
                       object.q220DynamicTransform);
@@ -10551,7 +10577,7 @@ void Q220SetRefTransform(uint32_t refFormId, const float transform[16]) {
 
 bool Q223GetRefTransform(uint32_t refFormId, float out[16]) {
     for (const GpuObject& object : gObjects) {
-        if (object.q220LooseObject &&
+        if (!object.fragmentId && object.q220LooseObject &&
             object.refFormId == refFormId) {
             std::copy(
                 object.q220DynamicTransform,
@@ -10575,7 +10601,7 @@ Q223DynamicBody* Q223EnsureDynamicBody(uint32_t refFormId) {
     bool found = false;
 
     for (const GpuObject& object : gObjects) {
-        if (!object.q220LooseObject ||
+        if (object.fragmentId || !object.q220LooseObject ||
             object.refFormId != refFormId) {
             continue;
         }
@@ -10593,7 +10619,7 @@ Q223DynamicBody* Q223EnsureDynamicBody(uint32_t refFormId) {
     if (!found || modelPath.empty()) return nullptr;
 
     const GpuObject* source=nullptr;
-    for(const auto& object:gObjects)if(object.refFormId==refFormId&&object.rigidBody){source=&object;break;}
+    for(const auto& object:gObjects)if(!object.fragmentId&&object.refFormId==refFormId&&object.rigidBody){source=&object;break;}
     if(!source)return nullptr;
     Q223DynamicBody body;body.refFormId=refFormId;body.initialized=true;
     body.authoredCenter=source->rigidCenter;body.modelPath=modelPath;
@@ -10748,7 +10774,7 @@ void Q223AdvanceDynamicBodies() {
         nextPropScan=now+std::chrono::milliseconds(150);
         unsigned added=0;
         for(const auto& o:gObjects){
-            if(!o.q220LooseObject||o.baseRecordType!="MSTT"||world.Has(o.refFormId)||
+            if(o.fragmentId||!o.q220LooseObject||o.baseRecordType!="MSTT"||world.Has(o.refFormId)||
                Fo3WorldReferenceHidden(o.refFormId))continue;
             const auto& c=o.rigidCenter;
             if(std::hypot(c.x-gQ210Head[0],c.y-gQ210Head[1],c.z-gQ210Head[2])>5.f)continue;
@@ -10758,7 +10784,7 @@ void Q223AdvanceDynamicBodies() {
     for(auto i=gQ223DynamicBodies.begin();i!=gQ223DynamicBodies.end();){
         const auto revision=gFo3VisualPublication.Revision();
         const bool resident=i->second.residentRevision==revision||
-            std::any_of(gObjects.begin(),gObjects.end(),[&](const GpuObject& o){return o.q220LooseObject&&o.refFormId==i->first;});
+            std::any_of(gObjects.begin(),gObjects.end(),[&](const GpuObject& o){return !o.fragmentId&&o.q220LooseObject&&o.refFormId==i->first;});
         i->second.residentRevision=revision;
         if(!resident||Fo3WorldReferenceHidden(i->first)){world.Remove(i->first);i=gQ223DynamicBodies.erase(i);}else ++i;
     }
@@ -10776,6 +10802,7 @@ void Q223AdvanceDynamicBodies() {
     }
     {
         FQ_PERF_SCOPE(RagdollUpdate);
+        fo3wreck::Prepare();
         Q230PrepareRagdolls();
     }
     {
@@ -10785,6 +10812,7 @@ void Q223AdvanceDynamicBodies() {
     {
         FQ_PERF_SCOPE(RagdollUpdate);
         Q230CaptureRagdolls();
+        fo3wreck::Update();
     }
     for(auto& entry:gQ223DynamicBodies){
         auto& body=entry.second;fo3rigid::M pose;fo3rigid::V linear,angular;
@@ -10810,7 +10838,7 @@ bool Q220FindNearestLooseRef(
     };
     std::unordered_map<uint32_t, Aggregate> refs;
     for (const GpuObject& object : gObjects) {
-        if (!object.q220LooseObject ||
+        if (object.fragmentId || !object.q220LooseObject ||
             (Fo3WorldReferenceHidden(object.refFormId)) ||
             object.refFormId == 0u) continue;
         Aggregate& a = refs[object.refFormId];

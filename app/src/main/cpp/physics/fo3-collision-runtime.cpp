@@ -866,6 +866,7 @@ bool BuildFo3CollisionPlacementChunk(const Fo3WorldPlacement& placement,
     if(placement.baseRecordType=="MSTT"&&Fo3MovablePropBody(shapes))return true;
     std::unordered_set<uint64_t> uniqueSurfaceKeys;
     for (const Fo3NifCollisionShapeQ6F& shape : shapes) {
+        if(placement.modelStage>=0&&placement.baseRecordType=="MSTT"&&shape.destructionPart)continue;
         const size_t vertexCount = shape.positions.size() / 3u;
         if(requireComplete&&(shape.positions.size()%3||shape.indices.size()%3||!vertexCount||shape.indices.empty()))return false;
         if(requireComplete)for(float value:shape.positions)if(!std::isfinite(value))return false;
@@ -1215,6 +1216,7 @@ bool InitializeFo3CollisionOverlay(const std::vector<Fo3WorldPlacement>& placeme
         const std::vector<Fo3NifCollisionShapeQ6F>& shapes = cached->second;
         if(placement.baseRecordType=="MSTT"&&Fo3MovablePropBody(shapes))continue;
         for (const Fo3NifCollisionShapeQ6F& shape : shapes) {
+            if(placement.modelStage>=0&&placement.baseRecordType=="MSTT"&&shape.destructionPart)continue;
             const size_t vertexCount = shape.positions.size() / 3u;
             if (vertexCount == 0u || shape.indices.empty()) continue;
 

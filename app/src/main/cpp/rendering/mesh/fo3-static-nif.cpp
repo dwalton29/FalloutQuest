@@ -921,7 +921,7 @@ bool Q970IsShapeType(const std::string& type) {
 }
 
 bool Q970LooksLikeNode(const std::string& type) {
-    if (type == "NiNode" || type == "BSFadeNode" ||
+    if (type == "NiNode" || type == "BSFadeNode" || type == "BSDamageStage" ||
         type == "NiSwitchNode" || type == "NiLODNode") return true;
     return type.size() >= 4u && type.compare(type.size() - 4u, 4u, "Node") == 0;
 }
@@ -1054,7 +1054,7 @@ bool Q970BuildRenderableSet(const std::vector<uint8_t>& nif,
                             const NifHeader& header,
                             std::vector<uint8_t>& renderable,
                             Q970SceneStats& stats, bool includeHidden=false,bool includeEditor=false,
-                            std::vector<uint32_t>* parentBlocks=nullptr) {
+                            std::vector<uint32_t>* parentBlocks=nullptr,int modelStage=-1) {
     renderable.assign(header.numBlocks, 0u);
     stats = {};
 
@@ -1101,7 +1101,12 @@ bool Q970BuildRenderableSet(const std::vector<uint8_t>& nif,
         const std::string& type = BlockType(header, block);
         if(hideEditor&&Q970EditorMarker(nif,header,block)){++stats.hiddenNodes;continue;}
         if (nodes[block].parsed) {
-            if (!includeHidden && (nodes[block].flagsLow & 0x0001u) != 0u) {
+            if(type=="BSDamageStage"&&modelStage>=0){
+                const auto size=header.blockSizes[block];
+                if(size<3)continue;
+                const auto* range=BlockData(nif,header,block)+size-3;
+                if(modelStage<range[0]||modelStage>range[1])continue;
+            }else if (!includeHidden && (nodes[block].flagsLow & 0x0001u) != 0u) {
                 ++stats.hiddenNodes;
                 continue;
             }
@@ -1896,7 +1901,7 @@ static std::string RootAttachmentBone(const std::vector<uint8_t>& bytes,
 
 bool LoadFo3StaticNifMeshes(const std::string& modelPath,
                             std::vector<Fo3StaticNifMesh>& outMeshes,
-                            bool requireComplete, bool referenceRoot, bool includeHidden,bool includeEditor) {
+                            bool requireComplete, bool referenceRoot, bool includeHidden,bool includeEditor,int modelStage) {
     outMeshes.clear();
 
     std::vector<uint8_t> nif;
@@ -1914,7 +1919,7 @@ bool LoadFo3StaticNifMeshes(const std::string& modelPath,
     std::vector<uint8_t> q970Renderable;
     std::vector<uint32_t> q970Parents;
     const bool q970SelectionReady =
-        Q970BuildRenderableSet(nif, header, q970Renderable, q970Scene, includeHidden,includeEditor,&q970Parents);
+        Q970BuildRenderableSet(nif, header, q970Renderable, q970Scene, includeHidden,includeEditor,&q970Parents,modelStage);
     Q6H_LOGI("Q9.70 NIF SCENEGRAPH: model=%s nodes=%zu lodNodes=%zu switchNodes=%zu selectedShapes=%zu suppressedLodChildren=%zu hiddenNodes=%zu hiddenShapes=%zu unparentedShapes=%zu fallbackAll=%d forceLOD0=1",
              resolved.c_str(), q970Scene.parsedNodes, q970Scene.lodNodes,
              q970Scene.switchNodes, q970Scene.selectedShapes,
@@ -1922,6 +1927,14 @@ bool LoadFo3StaticNifMeshes(const std::string& modelPath,
              q970Scene.hiddenShapes, q970Scene.unparentedShapes,
              q970Scene.fallbackAll ? 1 : 0);
 
+    std::unordered_map<uint32_t,uint32_t> partBodies;
+    if(std::find(header.blockTypes.begin(),header.blockTypes.end(),"BSDamageStage")!=header.blockTypes.end()){
+        for(uint32_t co=0;co<header.numBlocks;++co){
+            if(BlockType(header,co)!="bhkCollisionObject"||header.blockSizes[co]<10)continue;
+            const auto* data=BlockData(nif,header,co);
+            partBodies.emplace(ReadLe32(data),ReadLe32(data+6));
+        }
+    }
     if (requireComplete && (!q970SelectionReady || q970Scene.fallbackAll)) return false;
     NifTransform rootTransform;
     std::vector<uint32_t> rootChildren;
@@ -2003,6 +2016,15 @@ bool LoadFo3StaticNifMeshes(const std::string& modelPath,
                      candidate.shaderFlags1, candidate.shaderFlags2);
         }
         candidate.shapeBlock = block;
+        if(!partBodies.empty()){
+            uint32_t body=INVALID_REF;
+            for(uint32_t node=block,depth=0;node<q970Parents.size()&&depth<q970Parents.size();++depth){
+                const auto found=partBodies.find(node);
+                if(body==INVALID_REF&&found!=partBodies.end())body=found->second;
+                if(BlockType(header,node)=="BSDamageStage"){candidate.destructionBody=body;break;}
+                node=q970Parents[node];
+            }
+        }
         candidate.modelPath = resolved;
         candidate.attachmentBone=attachmentBone;
         std::string q1100Properties;

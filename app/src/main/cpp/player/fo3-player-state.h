@@ -432,6 +432,8 @@ struct Catalog {
   float gameTimeScale = 30.0f; // Fallout 3 TimeScale GLOB, default 30 game min / real min.
   std::unordered_map<std::string,float> sneakSettings=fo3sneak::NativeSettings();
   float essentialDeathTime=10.f,essentialRecoverFraction=.3f;
+  float nearCombatMusicRadius=2500.f;
+  float destructionSourceImpulseScale=150.f;
   float npcRunMultiplier = 1.0f; // Optional original fMoveRunMult GMST; do not invent.
   float npcBaseSpeed = 0.f; // Original fMoveBaseSpeed, in game units/second.
   // Optional original GMSTs. Missing data disables the added morale/range policy.

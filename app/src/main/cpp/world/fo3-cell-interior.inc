@@ -373,6 +373,7 @@ bool LoadFo3InteriorCellPlacementsQ1700(uint32_t cellFormId,
         world.retainedSwitch = retained;
         world.editorId = base.editorId;
         world.modelPath = referenceState?referenceState->Model(p->refFormId,base.modelPath):base.modelPath;
+        world.modelStage=referenceState?referenceState->ModelStage(p->refFormId):-1;
         world.x = p->x; world.y = p->y; world.z = p->z;
         Q1700Interior::ConvertBethesdaRotation(p->rx, p->ry, p->rz,
                                                world.rx, world.ry, world.rz);

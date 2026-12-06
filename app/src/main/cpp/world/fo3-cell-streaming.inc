@@ -360,11 +360,12 @@ void Q1900ResetCellsQ19(int32_t actualGridX, int32_t actualGridY) {
     // A same-cell script publication retains the previous live meshes. A
     // destroyed reference can have several parts; invalidate its owning cell
     // once, and let the normal cell worker stage the complete replacement.
-    if(snapshot&&!snapshot->modelOverrides.empty()){
+    if(snapshot&&!snapshot->modelStages.empty()){
         for(const auto& object:gObjects){
             const auto model=snapshot->modelOverrides.find(object.refFormId);
-            if(model==snapshot->modelOverrides.end()||object.q1990NativeLod||
-               fo3script::Lower(model->second)==fo3script::Lower(object.modelPath))continue;
+            if(object.q1990NativeLod)continue;
+            if(snapshot->ModelStage(object.refFormId)==object.modelStage&&
+               (model==snapshot->modelOverrides.end()||fo3script::Lower(model->second)==fo3script::Lower(object.modelPath)))continue;
             auto& cell=Q1900EnsureCellStateQ19(object.q1970GridX,object.q1970GridY);
             if(cell.visualReady||!cell.replacementRefs.empty())cell.replacementRefs.insert(object.refFormId);
             cell.visualReady=false;

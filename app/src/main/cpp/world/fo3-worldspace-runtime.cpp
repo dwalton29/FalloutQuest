@@ -906,6 +906,7 @@ bool LoadFo3WorldspacePlacements(const Fo3WorldspaceSelection& selection,
         world.baseRecordType = base.recordType;
         world.editorId = base.editorId;
         world.modelPath = referenceState?referenceState->Model(p->refFormId,base.modelPath):base.modelPath;
+        world.modelStage=referenceState?referenceState->ModelStage(p->refFormId):-1;
         world.x = p->x;
         world.y = p->y;
         world.z = p->z;

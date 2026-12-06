@@ -33,6 +33,7 @@ struct Fo3WorldPlacement {
     bool hasExteriorGrid = false;
     bool persistentExteriorRef = false;
     bool retainedSwitch = false;
+    int modelStage=-1;
 };
 
 struct Fo3CellArrival {

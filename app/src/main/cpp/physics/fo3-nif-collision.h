@@ -57,7 +57,7 @@ struct Fo3NifCollisionShapeQ6F {
     float centerOfMass[3]{};
     float inertiaTensor[9]{};
     uint8_t motionSystem=0;
-    bool physicalProperties=false;
+    bool physicalProperties=false,destructionPart=false;
     uint32_t havokMaterial = 0u; // non-packed leaf material
     uint8_t havokLayer = 0u; // rigid body filter, for non-packed primitives
     bool compressedVertices = false;
@@ -368,7 +368,7 @@ struct TargetHierarchy {
         }
         for (uint32_t block = 0; block < h.numBlocks; ++block) {
             const auto& type = BlockType(h, block);
-            if (type.size() < 4 || type.compare(type.size()-4, 4, "Node") != 0) continue;
+            if (type!="BSDamageStage" && (type.size()<4||type.compare(type.size()-4,4,"Node")!=0))continue;
             Cursor cursor(BlockData(nif,h,block), h.blockSizes[block]);
             Mat4 local;
             if (!ParseTargetMatrix(cursor,h,local)) return false;
@@ -863,6 +863,16 @@ inline bool LoadFo3NifCollisionShapesImpl(const std::string& modelPath,
                 std::isfinite(shape.friction)&&std::isfinite(shape.restitution);
         }
 
+        bool part=false;
+        if(hasHierarchy)for(uint32_t node=target,depth=0;node<h.numBlocks&&depth<h.numBlocks;++depth){
+            if(BlockType(h,node)=="BSDamageStage"){part=true;break;}
+            node=hierarchy.parent[node];
+        }
+        for(size_t i=before;i<outShapes.size();++i){
+            auto& shape=outShapes[i];
+            shape.destructionPart=part&&shape.physicalProperties&&shape.massKg>0&&
+                ((shape.motionSystem>=1&&shape.motionSystem<=5)||shape.motionSystem==8);
+        }
         ++collisionObjects;
 
         Mat4 bodyM=Identity(); bool bodyApplied=false;

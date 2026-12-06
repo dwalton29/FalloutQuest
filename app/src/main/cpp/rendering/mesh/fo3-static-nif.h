@@ -34,6 +34,7 @@ struct Fo3StaticNifMesh {
         0.0f,0.0f,1.0f
     };
 
+    uint32_t destructionBody = UINT32_MAX;
     uint32_t shapeBlock = UINT32_MAX; // original block ID for rigid UI animation
     std::string modelPath;
     std::string shapeName; // authored appearance variant selector
@@ -122,7 +123,7 @@ bool LoadFo3StaticNifMeshes(const std::string& modelPath,
                             bool requireComplete = false,
                             bool referenceRoot = false,
                             bool includeHidden = false,
-                            bool includeEditor = false);
+                            bool includeEditor = false,int modelStage=-1);
 
 // Compatibility helper used by earlier milestones: returns the first supported
 // renderable shape from the same generalized loader.

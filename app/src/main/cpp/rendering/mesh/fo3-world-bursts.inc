@@ -31,10 +31,20 @@ static void Start(const fo3script::Action& a,const fo3player::ExplosionDefinitio
         // Destructible props can be outside the player's usual five-metre
         // physics window. Admit resident authored bodies before the impulse.
         for(const auto& object:gObjects){
-            if(object.baseRecordType!="MSTT"||!object.rigidBody||fo3rigid::Live().Has(object.refFormId))continue;
+            if(object.fragmentId||object.baseRecordType!="MSTT"||!object.rigidBody||fo3rigid::Live().Has(object.refFormId))continue;
             const auto& c=object.rigidCenter;
             if(std::hypot(c.x-center[0],c.y-center[1],c.z-center[2])<e.radius/FO3_UNITS_PER_METRE)
                 Q223EnsureDynamicBody(object.refFormId);
+        }
+        if(gPlayerSession){
+            const auto stage=gPlayerSession->player.ObjectDamageStage(a.reference,true);
+            if(stage&&stage->explosion==a.form){
+                // Fallout3.exe applies the source ref and gameplay impulse multipliers
+                // before converting the authored impulse into physics units.
+                const auto& catalog=gPlayerSession->player.Definitions();
+                const float impulse=e.force*catalog.destructionSourceImpulseScale/FO3_UNITS_PER_METRE;
+                fo3wreck::RememberBlast(a.reference,a.position,e.radius,impulse);
+            }
         }
         fo3rigid::Live().Blast(center,e.radius/FO3_UNITS_PER_METRE,e.force/FO3_UNITS_PER_METRE);
     }
@@ -118,7 +128,8 @@ static bool RefreshModels(const std::unordered_set<uint32_t>& refs){
     for(const auto& obj:gObjects){
         if(!refs.count(obj.refFormId))continue;
         const auto desired=state->modelOverrides.find(obj.refFormId);
-        if(desired!=state->modelOverrides.end()&&fo3script::Lower(desired->second)!=fo3script::Lower(obj.modelPath)){
+        if(state->ModelStage(obj.refFormId)!=obj.modelStage||
+           (desired!=state->modelOverrides.end()&&fo3script::Lower(desired->second)!=fo3script::Lower(obj.modelPath))){
             resident=true;break;
         }
     }

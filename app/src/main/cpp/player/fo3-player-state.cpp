@@ -749,6 +749,13 @@ bool LoadCatalog(const std::string &path, Catalog &out, std::string &error,const
   const auto downTime=settings.find("fEssentialDeathTime"),recover=settings.find("fEssentialHealthPercentReGain");
   if(downTime!=settings.end()&&std::isfinite(downTime->second)&&downTime->second>0)next.essentialDeathTime=downTime->second;
   if(recover!=settings.end()&&std::isfinite(recover->second)&&recover->second>0&&recover->second<=1)next.essentialRecoverFraction=recover->second;
+  const auto nonnegativeSetting=[&](const char* name,float fallback){
+    const auto found=settings.find(name);
+    return found!=settings.end()&&std::isfinite(found->second)&&found->second>=0?found->second:fallback;
+  };
+  next.nearCombatMusicRadius=nonnegativeSetting("fCombatMusicNearCombatInnerRadius",2500.f);
+  next.destructionSourceImpulseScale=nonnegativeSetting("fGameplayImpulseScale",150.f)*
+    nonnegativeSetting("fExplosionSourceRefMult",1.f)*nonnegativeSetting("fExplosionForceMultLinear",1.f);
   const auto runSetting=settings.find("fMoveRunMult");
   if(runSetting!=settings.end()&&std::isfinite(runSetting->second)&&
      runSetting->second>=1.f&&runSetting->second<=10.f)
@@ -1178,8 +1185,10 @@ fo3world::ReferenceStateSnapshot Player::CaptureReferenceStateWith(
     const std::unordered_map<uint32_t,bool>& roots,uint64_t revision) const {
   fo3world::ReferenceStateSnapshot out;out.revision=revision;out.damageModelRevision=state_.damageModelRevision;
   for(const auto& damaged:state_.objectDamage){
-    if(const auto* stage=ObjectDamageStage(damaged.first,true))
-      out.modelOverrides.emplace(damaged.first,stage->model);
+    if(const auto* stage=ObjectDamageStage(damaged.first))
+      out.modelStages.emplace(damaged.first,stage->modelStage);
+    if(const auto* model=ObjectDamageStage(damaged.first,true))
+      out.modelOverrides.emplace(damaged.first,model->model);
   }
   out.states.reserve(catalog_->enableParents.size()+roots.size());
   auto capture=[&](uint32_t id){bool disabled=false;std::string error;

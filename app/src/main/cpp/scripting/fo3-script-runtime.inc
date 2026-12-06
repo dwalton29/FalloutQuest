@@ -1597,7 +1597,8 @@ bool Player::DamageDestructible(uint32_t ref,float amount) {
   }
   state_.objectDamage[ref]=next;++revision_;
   const auto* currentModel=ObjectDamageStage(ref,true);
-  if(currentModel&&(!previousModel||previousModel->model!=currentModel->model)){
+  if((entered&&(!before||before->modelStage!=entered->modelStage))||
+     (currentModel&&(!previousModel||previousModel->model!=currentModel->model))){
     fo3script::Action action;action.kind=fo3script::ActionKind::DestructionModel;action.reference=ref;
     if(!QueueScriptAction(std::move(action)))return false;
     ++state_.damageModelRevision;
