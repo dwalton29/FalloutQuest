@@ -36,6 +36,7 @@ struct SurfaceQuery:btTriangleCallback {
     }
 };
 struct Entry {
+    bool selectiveSweep=false;
     float sweepRadius=0, discreteTravelLimit=.008f;
     uint32_t ragdollActor=0,ragdollBone=0;float ragdollScale=1,ragdollRadius=0,ragdollThinRadius=0;
     btTransform principal=btTransform::getIdentity();
@@ -220,7 +221,7 @@ void World::Static(uint64_t id,const std::vector<Triangle>& triangles){
     btVector3 lo,hi;impl->statics.at(id).body->getAabb(lo,hi);impl->WakeBounds(lo,hi);
 }
 bool World::Has(uint64_t id)const{return impl->bodies.count(id)!=0;}
-bool World::Add(uint64_t id,const Asset& asset,const M& pose,bool pushableProp){
+bool World::Add(uint64_t id,const Asset& asset,const M& pose,PropKind kind){
     if(Has(id))return true;
     if(!id||asset.hulls.empty()||!Finite(pose)||!std::isfinite(asset.material.mass)||asset.material.mass<=0)return false;
     for(const auto& hull:asset.hulls)for(const auto& p:hull)if(!Finite(p))return false;
@@ -265,7 +266,8 @@ bool World::Add(uint64_t id,const Asset& asset,const M& pose,bool pushableProp){
     btVector3 lo,hi;e.shape->getAabb(btTransform::getIdentity(),lo,hi);const auto half=(hi-lo)*.5f;
     const float thin=std::max(.002f,float(std::min({half.x(),half.y(),half.z()})));
     e.body->setCcdMotionThreshold(thin*.5f);e.body->setCcdSweptSphereRadius(thin*.8f);
-    if(pushableProp){
+    e.selectiveSweep=kind!=PropKind::Pickup;
+    if(kind==PropKind::PushableScenery){
         e.body->setUserIndex(1);
         e.body->setActivationState(ISLAND_SLEEPING);
     }
@@ -511,7 +513,7 @@ void World::Step(float seconds){
         // through a floor between ticks, including compound bodies.
         for(const auto& state:previous){
             auto& body=*state.first->body;const auto from=state.second,to=body.getWorldTransform();
-            if(state.first!=left&&state.first!=right){
+            if(state.first->selectiveSweep&&state.first!=left&&state.first!=right){
                 // The quaternion difference gives a conservative upper bound
                 // on rotational point travel, also for an off-centre child.
                 const auto a=from.getRotation(),b=to.getRotation();

@@ -25,7 +25,11 @@ public:
     void Static(uint64_t id,const std::vector<Triangle>& triangles);
     void RemoveStatic(uint64_t id);
     void ClearStatics();
-    bool Add(uint64_t id,const Asset& asset,const M& pose,bool pushableProp=false);
+    enum class PropKind { Pickup, PushableScenery, Debris };
+    bool Add(uint64_t id,const Asset& asset,const M& pose,PropKind kind=PropKind::Pickup);
+    bool Add(uint64_t id,const Asset& asset,const M& pose,bool pushableProp){
+        return Add(id,asset,pose,pushableProp?PropKind::PushableScenery:PropKind::Pickup);
+    }
     bool Has(uint64_t id)const;
     void Remove(uint64_t id);
     void ClearBodies();

@@ -31,7 +31,7 @@ static void Prepare(){
         part.center=object.rigidCenter;
         auto pose=fo3rigid::Identity();
         pose[12]=part.center.x;pose[13]=part.center.y;pose[14]=part.center.z;
-        if(!world.Add(object.fragmentId,object.rigidBody->asset,pose))continue;
+        if(!world.Add(object.fragmentId,object.rigidBody->asset,pose,fo3rigid::World::PropKind::Debris))continue;
         const auto it=blasts.find(object.refFormId);
         if(it==blasts.end())continue;
         const auto& b=it->second;
