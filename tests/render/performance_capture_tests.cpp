@@ -6,9 +6,14 @@ int main() {
     using namespace fqperf;
     static Session s;
     s.BeginFrame();s.FinishFrame();assert(s.size==0);
+    s.Start(222,true);
+    const int phases[]{0,1,0,2,0,2,0,1};
+    for(unsigned i=0;i<512;++i){
+        s.BeginFrame();assert(s.current.sceneryProbePhase==phases[(i/32)%8]);s.FinishFrame();
+    }
     s.Start(223);
     for(unsigned i=0;i<Capacity+10;++i) {
-        s.BeginFrame();s.current.us[Work]=1000+i;s.current.sceneSamples=i?2:1;s.FinishFrame();
+        s.BeginFrame();assert(s.current.sceneryProbePhase==-1);s.current.us[Work]=1000+i;s.current.sceneSamples=i?2:1;s.FinishFrame();
     }
     assert(s.size==Capacity);
     auto serial=s.frames[0].serial;

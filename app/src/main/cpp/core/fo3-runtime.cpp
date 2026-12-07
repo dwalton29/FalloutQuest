@@ -564,6 +564,7 @@ struct CpuObject {
 };
 
 struct GpuObject {
+    unsigned sceneryProbeGroup=0;
     mutable int geometryTier=-1;
     float geometryScale=1.f;
     std::shared_ptr<const fo3doorpick::Bounds> doorActivation;
@@ -2793,6 +2794,8 @@ bool UploadCpuObject(CpuObject& cpu, float centerX, float centerY, float floorZ,
     gpu.modelPath = cpu.placement.modelPath;
     const std::string q2025ModelLower =
         TextureCacheKey(cpu.placement.modelPath, "");
+    if(q2025ModelLower == R"(textures\clutter\junk\tirepile02.nif)")gpu.sceneryProbeGroup=1;
+    if(q2025ModelLower == R"(textures\clutter\sandbag\sandbag_straight01.nif)")gpu.sceneryProbeGroup=2;
     gpu.q2025LandscapeRock =
         q2025ModelLower.find("landscape\\rocks\\") != std::string::npos;
     const uint32_t q2025LodFlags =
@@ -7808,6 +7811,16 @@ void DrawSceneObject(const GpuObject& object, bool environmentPassQ2050 = false,
     if (environmentPassQ2050 && !object.environmentEnabledQ2050) return;
     if(!gInstancedDrawActiveQ2016 && Q241Hidden(object))return;
 #ifdef FQ_ENABLE_VULKAN
+    if(object.sceneryProbeGroup && fqperf::capture.recording && !gWaterReflectionPassQ2090){
+        auto& frame=fqperf::capture.current;
+        if(frame.sceneryProbePhase>=0){
+            if(!environmentPassQ2050){
+                const int instances=gInstancedDrawActiveQ2016?std::max(1,gInstanceCountQ2017):1;
+                frame.sceneryProbeInput[object.sceneryProbeGroup-1]+=uint64_t(object.vertexCount)*instances;
+            }
+            if(unsigned(frame.sceneryProbePhase)==object.sceneryProbeGroup)return;
+        }
+    }
     const int detailTier=(object.q230NpcActor||gInstancedDrawActiveQ2016)?fqrender::detailTier:SceneryGeometryTier(object);
     fqrender::DetailScope detailDraw(object.q210PlayerBody||object.physicalWeapon||object.scriptAnimated||
         object.q2400SwingDoor||object.q220LooseObject||object.alphaTest||object.alphaBlend?-1:detailTier);

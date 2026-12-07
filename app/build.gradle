@@ -22,8 +22,8 @@ android {
         applicationId 'com.falloutquest.app'
         minSdk 29
         targetSdk 35
-        versionCode 402
-        versionName '0.232.0-actor-index-reuse'
+        versionCode 403
+        versionName '0.233.0-capitol-scenery-probe'
 
         ndk {
             abiFilters 'arm64-v8a'

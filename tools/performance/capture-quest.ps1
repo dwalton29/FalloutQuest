@@ -2,6 +2,7 @@ param(
     [ValidateRange(10,100)][int]$Seconds = 30,
     [string]$OutputDirectory = ".",
     [ValidatePattern('^[a-zA-Z0-9_-]{1,48}$')][string]$Scene = "megaton",
+    [switch]$SceneryProbe,
     [switch]$AllowDebug
 )
 $ErrorActionPreference = "Stop"
@@ -76,6 +77,20 @@ function Write-CaptureSummary($Csv, [string]$Path) {
                 $report.Add(("{0} per frame | median {1} | p95 {2}" -f $key,(Get-Percentile $values 0.5),(Get-Percentile $values 0.95)))
             }
         }
+        if ($SceneryProbe) {
+            $labels = @("all scenery","tire piles omitted","straight sandbags omitted")
+            $report.Add("Scenery probe. Median whole-scene GPU milliseconds on sampled frames with both models in view.")
+            foreach ($warp in @('0','1')) {
+                foreach ($phase in 0..2) {
+                    $samples = @($gameplay | Where-Object { $_.spacewarp -eq $warp -and $_.sceneryProbePhase -eq [string]$phase -and [double]$_.tireInputCorners -gt 0 -and [double]$_.sandbagInputCorners -gt 0 -and [double]$_.vk_sceneUs -gt 0 } | ForEach-Object { [double]$_.vk_sceneUs / 1000 })
+                    if ($samples.Count) {
+                        $report.Add(("SpaceWarp {0}, {1} | {2} samples | {3:F3} ms" -f $warp,$labels[$phase],$samples.Count,(Get-Percentile $samples 0.5)))
+                    } else {
+                        $report.Add("SpaceWarp $warp, $($labels[$phase]) | no comparable samples")
+                    }
+                }
+            }
+        }
         $measurements = @()
         $primary = @('workUs','threadCpuUs','xrWaitUs','xrEndUs','swapchainAcquireWaitUs','vkWorldGpuUs','vk_sceneUs','vk_motionGeometryUs','vk_motionUs','vkUiGpuUs','vkReuseWaitUs','vkFinishWaitUs','gpuEyesUs')
         foreach ($key in $rows[0].PSObject.Properties.Name) {
@@ -122,6 +137,12 @@ try {
     }
 
     Add-DeviceSnapshot "before capture"
+    if ($SceneryProbe) {
+        if ([int]$versionCode -lt 403) { throw "The scenery probe requires v403 or newer." }
+        Write-Host "Hold the same Capitol view. Tire piles and straight sandbags will briefly disappear in alternating blocks."
+        # Only the session with this exact token can activate the probe.
+        $null = Invoke-Adb -Arguments @("shell", "setprop", "debug.falloutquest.scenery_probe", $token)
+    }
     $null = Invoke-Adb -Arguments @("shell", "setprop", "debug.falloutquest.perf_capture", $token)
     try {
         $started = $false

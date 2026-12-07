@@ -72,6 +72,8 @@ struct Frame {
     std::array<BulletTick,4> bulletTicks{};
     uint32_t physicsDiscardedTicks=0,propSweepsSkipped=0;
     std::array<uint64_t,4> submittedCorners{};
+    int sceneryProbePhase=-1; // 0 = unchanged, 1 = omit tire piles, 2 = omit straight sandbags
+    std::array<uint64_t,2> sceneryProbeInput{};
     uint64_t exactActorCorners=0,exactMotionCorners=0;
     uint64_t motionReplayCorners=0,motionDetailSaved=0,largestWorldInput=0;
     uint32_t largestWorldRef=0,largestWorldMesh=0;
@@ -104,10 +106,14 @@ struct Session {
     char graphics[384]{};
     size_t size=0;
     uint64_t id=0,serial=0;
-    bool active=false,recording=false;
+    bool active=false,recording=false,sceneryProbe=false;
     Clock::time_point started{};
-    void Start(uint64_t token) {configuration[0]=graphics[0]=0;size=0;id=token;active=true;recording=false;started=Clock::now();}
-    void BeginFrame() {++serial;recording=active&&size<Capacity;if(recording){current={};current.serial=serial;}}
+    void Start(uint64_t token,bool probe=false) {sceneryProbe=probe;configuration[0]=graphics[0]=0;size=0;id=token;active=true;recording=false;started=Clock::now();}
+    void BeginFrame() {++serial;recording=active&&size<Capacity;if(recording){
+        current={};current.serial=serial;
+        constexpr int phases[]{0,1,0,2,0,2,0,1};
+        if(sceneryProbe)current.sceneryProbePhase=phases[(size/32)%8];
+    }}
     void FinishFrame() {if(recording){current.elapsedUs=Us(started);frames[size++]=current;}recording=false;}
     Frame* Find(uint64_t token,uint64_t frame) {
         if(!active||token!=id)return nullptr;
@@ -154,7 +160,7 @@ struct Session {
         for(unsigned i=0;i<current.bulletTicks.size();++i)
             for(const auto* name:{"StepMs","AwakeBodies","AwakeDebris","AwakeLimbs","ContactManifolds","ContactPoints","RagdollJoints","SupportedDebris","QuietDebris","ActiveRigs","SupportedRigs","QuietRigs"})
                 std::fprintf(f,",bulletTick%u%s",i+1,name);
-        std::fprintf(f,",exactActorCorners,exactMotionCorners\n");
+        std::fprintf(f,",exactActorCorners,exactMotionCorners,sceneryProbePhase,tireInputCorners,sandbagInputCorners\n");
         for(size_t i=0;i<size;++i) {
             const auto& v=frames[i];
             std::fprintf(f,"%llu,%d,%d,%d,%d,%d,%u,%u,%.3f,%u,%u,%u,%u,%u,%u,%u,%u,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%.3f,%.3f,%.3f",
@@ -199,7 +205,8 @@ struct Session {
                 std::fprintf(f,",%.4f,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u",tick.stepUs/1000,tick.awakeBodies,tick.awakeDebris,
                     tick.awakeLimbs,tick.contactManifolds,tick.contactPoints,tick.ragdollJoints,
                     tick.supportedDebris,tick.quietDebris,tick.activeRigs,tick.supportedRigs,tick.quietRigs);
-            std::fprintf(f,",%llu,%llu\n",(unsigned long long)v.exactActorCorners,(unsigned long long)v.exactMotionCorners);
+            std::fprintf(f,",%llu,%llu,%d,%llu,%llu\n",(unsigned long long)v.exactActorCorners,(unsigned long long)v.exactMotionCorners,
+                v.sceneryProbePhase,(unsigned long long)v.sceneryProbeInput[0],(unsigned long long)v.sceneryProbeInput[1]);
         }
         const bool ok=std::ferror(f)==0;
         return std::fclose(f)==0&&ok;

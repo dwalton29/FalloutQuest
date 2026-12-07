@@ -5,6 +5,7 @@
 #include <android/log.h>
 #include <cerrno>
 #include <cstdlib>
+#include <cstring>
 
 namespace fqperf {
 inline fqgpu::TimestampTimer gpu;
@@ -69,7 +70,9 @@ inline void Control() {
     if(capture.active && (!token || token!=lastToken || capture.size==Capacity || Us(capture.started)>120e6))
         Complete(capture.size==Capacity?"capacity":Us(capture.started)>120e6?"timeout":token?"replaced":"requested");
     if(token && token!=lastToken) {
-        capture.Start(token);
+        char probe[PROP_VALUE_MAX]{};
+        __system_property_get("debug.falloutquest.scenery_probe",probe);
+        capture.Start(token,std::strcmp(probe,value)==0);
         gpu.Shutdown();gpu.Initialize();
         gpu.sample=[](uint64_t frame,unsigned eye,unsigned pass,double us){capture.GpuStage(frame,eye,pass,us);};
         __android_log_print(ANDROID_LOG_INFO,"FQPerf","CAPTURE_START id=%llu maxFrames=%zu gpuSupported=%d gpuBackend=timestamp-pairs timestampBits=%u sampleStride=8 compositorStats=unavailable",
