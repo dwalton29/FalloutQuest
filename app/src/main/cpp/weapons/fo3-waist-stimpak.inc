@@ -85,7 +85,8 @@ void UpdateWaistStimpak(fo3player::Player& player,bool modal){
   }
   stim.visible=true;
   const int side=stim.hand;
-  R rotation=pouch.body;
+  // Rest the syringe across the belt. In hand its needle follows controller forward.
+  R rotation=fo3vr::Multiply(pouch.body,fo3vr::Axis({0,1,0},-fo3vr::Pi*.5f));
   V anchor=belt;
   if(side>=0){
     anchor=VrPoint(gWeaponPalm[side]);

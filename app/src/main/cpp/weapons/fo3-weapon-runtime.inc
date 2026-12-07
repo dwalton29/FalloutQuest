@@ -420,6 +420,14 @@ Matrix HolsterPose(const fo3weapon::Definition& weapon,const Model* model){
   const auto& zone=onBack?back:hip;
   const auto display=onBack?fo3weapon::BackDisplay(zone):fo3weapon::HipDisplay(zone);
   auto rotation=fo3vr::Axis({0,0,1},onBack?fo3vr::Pi*.5f:-fo3vr::Pi*.5f);
+  if(weapon.animation==9 && model){
+    // The launcher can be authored along a different axis from a rifle.
+    // Stand its muzzle up and preserve the existing roll where possible.
+    const V forward=model->supportAxis;
+    const R correction=fo3vr::FrameRotation(fo3vr::Rotate(rotation,forward),
+        {0,0,1},{0,1,0},{0,0,1});
+    rotation=fo3vr::Multiply(correction,rotation);
+  }
   if(weapon.TwoHandMelee()&&model){
     const auto strikingEnd=model->strikePoints.front()-model->centre;
     rotation=fo3weapon::TwoHand(fo3vr::Axis({0,1,0},0),{},{0,-1,0},strikingEnd);
