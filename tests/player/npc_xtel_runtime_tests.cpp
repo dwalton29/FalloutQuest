@@ -11,7 +11,7 @@ static std::shared_ptr<const fo3xtel::Index> activeTestXtels;
 #include "npc_package_runtime_tests.cpp"
 #undef main
 
-static void ActorCrossCellHandoff() {
+static void ActorCrossCellHandoff(bool escort=false) {
   // The world-index fixture intentionally sets the destination door's
   // initially disabled flag. For the positive traversal case, clear only
   // that source-record flag; test the disabled case separately below.
@@ -27,11 +27,15 @@ static void ActorCrossCellHandoff() {
   fo3xtel::Index index;std::string error;
   assert(index.Build(path,error));std::remove(path.c_str());
   activeTestXtels=std::make_shared<const fo3xtel::Index>(std::move(index));
-  auto actor=Actor(6);
+  auto actor=Actor(escort?2:6);
   auto catalog=gPlayerSession->player.Definitions();
   auto& p=catalog.pipboy.packages[50];
   p.schedule.valid=true;p.schedule.hour=13;p.schedule.duration=1;
   p.location={0,777,0,true};
+  if(escort){
+    p.target={0,fo3player::PlayerRef,0,true};
+    p.escortDistance=300;p.escortDistanceValid=true;
+  }
   catalog.pipboy.targets[777].cell=0x300;
   catalog.pipboy.targets[777].world=0x700;
   catalog.pipboy.targets[777].x=1500;
@@ -60,9 +64,19 @@ static void ActorCrossCellHandoff() {
   assert(!actor.runtime.offScene&&actor.aiPackage!=50);
   // Clock transition makes the same source-record door eligible.
   packageHour=13;
+  if(escort){
+    gQ210Head=actor.runtime.position;
+    Q240UpdateNpcPackage(actor,.1);
+    assert(actor.aiPackage==50&&actor.aiSequence==1);
+    const auto here=actor.runtime.position;
+    gQ210Head=Q240ScenePosition({500,1500,20});
+    Q240UpdateNpcPackage(actor,.2);
+    assert(actor.runtime.position==here&&!actor.runtime.offScene&&actor.runtime.speed==0);
+  }
   bool handedOff=false;
   for(int i=0;i<600&&!handedOff;++i){
-    Q240UpdateNpcPackage(actor,double(i)*.1);
+    if(escort)gQ210Head=actor.runtime.position;
+    Q240UpdateNpcPackage(actor,1+double(i)*.1);
     handedOff=actor.runtime.offScene;
   }
   if(!handedOff)std::cerr<<"No handoff: selected="<<std::hex<<actor.aiPackage
@@ -285,11 +299,35 @@ static bool Q224ReferenceRemoteDoor(const Q230ActorVisual& actor,uint32_t target
 #endif
 }
 
+static void OriginalVaultEscortRoute(const char* esm){
+  const auto& defs=gPlayerSession->player.Definitions().pipboy;
+  const auto& ids=defs.formNames;
+  const auto& package=defs.packages.at(ids.at("mq05dadtorivetcitystage10escort"));
+  assert(package.type==2&&package.target.value==fo3player::PlayerRef&&package.escortDistance==750);
+  const auto& start=defs.targets.at(ids.at("mq04dadpodshellref"));
+  const auto& destination=defs.targets.at(package.location.value);
+  gCurrentCellFormId=start.cell;gExteriorWorldspaceQ1890=start.world;
+  std::vector<Fo3NpcNavMeshQ240> meshes;
+  assert(LoadFo3NpcNavigationQ240(start.cell,start.world,meshes,esm));
+  auto graph=std::make_shared<Q240NavigationGraph>();
+  for(auto& mesh:meshes){
+    graph->triangleOffsets.push_back(graph->triangleCount);graph->triangleCount+=mesh.triangles.size();
+    graph->byForm[mesh.formId]=graph->meshes.size();
+    graph->meshes.push_back(std::make_shared<Fo3NpcNavMeshQ240>(std::move(mesh)));
+  }
+  Q230ActorVisual actor;actor.navigationGraph=graph;actor.source.refFormId=ids.at("mqdadref");
+  actor.runtime.position=Q240ScenePosition({start.x,start.y,start.z});
+  uint32_t door=0,next=0;std::array<float,3> approach{};
+  assert(Q240NpcRemoteDoor(actor,destination.cell,door,approach,&next));
+  assert(next!=start.cell&&activeTestXtels->Find(door)->sourceCell==start.cell);
+}
+
 static void OriginalDoorRanking(const char* esm) {
   fo3player::Catalog catalog;std::string error;assert(fo3player::LoadCatalog(esm,catalog,error));
   fo3xtel::Index index;assert(index.Build(esm,error));
   activeTestXtels=std::make_shared<const fo3xtel::Index>(std::move(index));
   gPlayerSession=std::make_unique<Session>(std::move(catalog));
+  OriginalVaultEscortRoute(esm);
   std::vector<Fo3NpcActorQ230> actors;assert(LoadFo3CellActors(0xa96,actors,esm));
   std::vector<Fo3NpcNavMeshQ240> meshes;assert(LoadFo3NpcNavigationQ240(0xa96,0xa74,meshes,esm));
   auto graph=std::make_shared<Q240NavigationGraph>();
@@ -400,4 +438,4 @@ static void OriginalRivetDoorReuse(const char* esm) {
   std::cout<<"Original Rivet City NAVM triangles="<<graph->triangleCount<<" identical choices="<<matched<<" reachable="<<successful
     <<" oldHostMs="<<oldMs<<" newHostMs="<<newMs<<" builds="<<gQ280DoorGraphBuilds-builds<<" goalScans="<<gQ280DoorGoalScans-scans<<" floods="<<gQ280DoorFloods-floods<<" cellRouteBuilds="<<gQ280CellRouteBuilds-cellBuilds<<"\n";
 }
-int main(int argc,char** argv){ActorCrossCellHandoff();RankedDoorsAndPersistentExterior();DirectedDoorCacheAndPolicyReuse();ReverseCellDistances();if(argc>1){OriginalDoorRanking(argv[1]);OriginalRivetDoorReuse(argv[1]);}}
+int main(int argc,char** argv){ActorCrossCellHandoff();ActorCrossCellHandoff(true);RankedDoorsAndPersistentExterior();DirectedDoorCacheAndPolicyReuse();ReverseCellDistances();if(argc>1){OriginalDoorRanking(argv[1]);OriginalRivetDoorReuse(argv[1]);}}

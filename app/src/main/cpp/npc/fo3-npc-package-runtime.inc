@@ -651,7 +651,7 @@ static const fo3pipdata::PackageDefinition* Q240SelectPackage(
     // Only location-directed, locally executable package families may cross
     // XTEL in this checkpoint. Target/follower and script procedures require
     // a separate unloaded-scheduler implementation.
-    const bool locationProcedure=package.type==3||package.type==4||
+    const bool locationProcedure=package.type==2||package.type==3||package.type==4||
       package.type==5||package.type==6||package.type==8||
       package.type==12||package.type==14;
     if(locationProcedure&&package.location.valid&&package.location.type==0){
@@ -1324,7 +1324,7 @@ static void Q240AdvanceNpcXtel(Q230ActorVisual& actor,float dt,double now){
   Q240AdvancePath(actor,dt,now);
 #endif
 }
-// Script-free player Escort: approach the escorted player, then travel to the
+// Player Escort: approach the escorted player, then travel to the
 // authored destination while respecting PKE2 distance. Sequence is a persistent
 // procedure phase: 0 approach, 1 lead, 2 arrived. Other target families reject.
 static void Q240AdvancePlayerEscort(Q230ActorVisual& actor,const fo3pipdata::PackageDefinition& package,
@@ -1348,6 +1348,10 @@ static void Q240AdvancePlayerEscort(Q230ActorVisual& actor,const fo3pipdata::Pac
   }
   if(actor.aiSequence==1&&separation>package.escortDistance&&Q240PlanarDistance(player,destination)>=Q240PlanarDistance(current,destination)) {
     actor.runtime.speed=0;actor.runtime.animation=fo3npc::Animation::Idle;return;
+  }
+  if(actor.aiSequence==1&&actor.runtime.xtelDoor){
+    Q240AdvanceNpcXtel(actor,dt,now);
+    return;
   }
   const auto target=actor.aiSequence==0?player:destination;
   if(actor.aiSequence==0&&Q240PlanarDistance(actor.runtime.pathDestinationGame,target)>16.f&&now>=actor.aiRepathAt){actor.aiPathGame.clear();actor.aiPathSurfaces.clear();actor.aiPathIndex=0;actor.runtime.navigationDoor=0;}
@@ -1685,7 +1689,8 @@ static void Q240AdvanceNpcPackage(Q230ActorVisual& actor,double now) {
   if(state.xtelDoor){
     state.activity=fo3npc::Activity::Package;state.package=packageId;
     state.packageKnown=true;
-    Q240AdvanceNpcXtel(actor,dt,now);
+    if(package->type==2)Q240AdvancePlayerEscort(actor,*package,anchor,dt,now);
+    else Q240AdvanceNpcXtel(actor,dt,now);
     return;
   }
   if(package->type==13) {

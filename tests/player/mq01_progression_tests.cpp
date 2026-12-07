@@ -99,6 +99,62 @@ static void CheckQuestPackageDistances(fo3player::Player& player){
   assert(!fo3dialogue::Conditions({wait},ctx,error)&&error.empty());
 }
 
+static void RivetCityReunion(fo3player::Player& player){
+  const auto& data=player.Definitions().pipboy;
+  const auto& ids=data.formNames;
+  const auto dad=ids.at("mqdadref"),li=ids.at("doctorliref");
+  const auto& lab=data.targets.at(ids.at("sciencelabmarker"));
+  auto arrive=[&](uint32_t ref,float x){
+    auto actor=player.Snapshot().actors.at(ref);
+    actor.cell=lab.cell;actor.world=lab.world;actor.position={x,lab.y,lab.z};
+    assert(player.UpdateActor(ref,actor));
+  };
+  arrive(li,lab.x);
+  player.SetScriptPlayerLocation(lab.x,lab.y,lab.z,lab.cell,lab.world);
+  std::string error;
+  auto tick=[&](uint32_t actor){
+    auto plan=player.PrepareReferenceEventTransaction(actor,"GameMode",0,error);
+    if(!plan)std::cerr<<"Lab GameMode: "<<error<<std::endl;
+    assert(plan&&player.CommitScriptTransaction(*plan));
+  };
+  tick(li);
+  const auto& warp=data.targets.at(ids.at("mq05dadwarpmarker"));
+  assert(player.Snapshot().actors.at(dad).cell==warp.cell);
+  assert(player.Snapshot().actors.at(dad).position[0]==warp.x);
+  arrive(dad,lab.x+80);
+  tick(dad);
+  const auto package=ids.at("mq05dadtalktodrlistage10");const auto& def=data.packages.at(package);
+  fo3dialogue::Context ctx;ctx.player=&player;ctx.talking=true;
+  assert(fo3dialogue::ReferenceContext(player,dad,ctx.speaker)&&fo3dialogue::ReferenceContext(player,li,ctx.target));
+  assert(fo3dialogue::Conditions(def.conditions,ctx,error));
+  assert(player.QueueScriptSpeech(dad,def.dialogueTopic,li,true,false,package));
+  fo3script::Action action;
+  while(player.PollScriptAction(action)&&action.package!=package){}
+  assert(action.kind==fo3script::ActionKind::Conversation&&action.package==package);
+  fo3dialogue::Session session;assert(session.StartTopic(action.form,ctx,player,true));
+  const auto progress=fo3dialogue::VariableKey(data,"MQ05.DadLiConv");
+  unsigned lines=0;
+  while(session.phase==fo3dialogue::Phase::Speaking){
+    if(session.actor!=ctx.speaker.reference)std::swap(ctx.speaker,ctx.target);
+    assert(++lines<=17&&player.Snapshot().pipboy.dialogueVariables.at(progress)==lines);
+    const auto info=session.info;
+    do {session.AudioDone(session.audioToken,true,ctx,player);}
+    while(session.phase==fo3dialogue::Phase::Speaking&&session.info==info);
+  }
+  assert(lines==17);
+  for(const char* topic:{"mq05travelppcoming","mq05travelppnotcoming"}){
+    fo3player::Player choice(player);
+    Conversation travel(choice,dad);
+    choice.SetScriptPlayerLocation(lab.x,lab.y,lab.z,lab.cell,lab.world);
+    assert(fo3dialogue::ReferenceContext(choice,dad,travel.context.speaker));
+    assert(fo3dialogue::ReferenceContext(choice,fo3player::PlayerRef,travel.context.target));
+    travel.Start();
+    travel.Choose(ids.at(topic));
+    assert(choice.Snapshot().pipboy.quests.at(ids.at("mq05")).stage==20);
+  }
+  std::cout<<"Original science lab reunion completed 17 dialogue entries and both travel choices reached stage 20"<<std::endl;
+}
+
 static void TranquilityExit(fo3player::Player& run,const std::string& master,const std::string& meshRoot,bool invasion){
   const auto& data=run.Definitions().pipboy;std::string error;
   const auto exit=data.formNames.at("mq04exitdooractref"),pod=data.formNames.at("mq04playerpod");
@@ -174,6 +230,7 @@ static void TranquilityExit(fo3player::Player& run,const std::string& master,con
     const auto flag=end.Snapshot().pipboy.dialogueVariables.find(escortKey);
     assert((flag!=end.Snapshot().pipboy.dialogueVariables.end()&&flag->second==1)==escort);
     assert(end.Snapshot().experience==run.Snapshot().experience+600&&end.Snapshot().achievements.count(7));
+    if(!escort)RivetCityReunion(end);
   }
   std::cout<<"James's two departure choices completed Tranquility Lane and opened The Waters of Life"<<std::endl;
 
