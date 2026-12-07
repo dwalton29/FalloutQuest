@@ -161,6 +161,7 @@ std::unordered_map<uint32_t,int> gQ2400InteriorDoors;
 std::unordered_set<uint32_t> gFo3RetainedSwitches;
 std::array<fo3shoulder::Gesture,2> gShoulderGesture;
 namespace weaponruntime {bool held=false,support=false,magazine=false,charging=false;}
+fo3transfer::Menu gTransfer;
 #include "world/fo3-resident-interaction-runtime.inc"
 void Check(bool ok, const char *why) {
   if (!ok)
@@ -400,14 +401,14 @@ int main() {
       fo3player::Player player(fixture);Check(player.PrepareContainer(40),"transfer fixture");
       Check(player.Add(101,3,1)&&player.Add(101,1,.5f),"seed distinct weapon instances");
       fo3transfer::Menu menu;menu.reference=40;menu.Refresh(player);
-      menu.Input(player,0,0,false,false,true);
-      Check(menu.rows.size()==2&&menu.rows[0].count==3,"stack identical copies and separate condition");
-      const auto ids=menu.rows[0].ids;
+      menu.Input(player,0,0,false,false,false,0,1,0);
+      Check(menu.Active().rows.size()==2&&menu.Active().rows[0].count==3,"stack identical copies and separate condition");
+      const auto ids=menu.Active().rows[0].ids;
       Check(!player.TransferContainerItems(40,true,ids,4)&&player.ItemCount(101)==4,"stale quantity rolls back");
-      menu.Input(player,1,0,true,false,false);
-      menu.Input(player,2,0,false,false,false);
-      menu.Input(player,3,-1,false,false,false);
-      Check(menu.Input(player,4,0,true,false,false)&&player.ItemCount(101)==2,"deposit selected quantity");
+      menu.Input(player,1,0,true,false,false,0,0,0);
+      menu.Input(player,2,0,false,false,false,0,0,0);
+      menu.Input(player,3,-1,false,false,false,0,0,0);
+      Check(menu.Input(player,4,0,true,false,false,0,0,0)&&player.ItemCount(101)==2,"deposit selected quantity");
       std::string error;
       Check(player.Save("/tmp/fq-transfer.fqps",error),"save partial transfer");
       fo3player::Player loaded(fixture);
@@ -415,6 +416,9 @@ int main() {
             loaded.TransferContainerItems(40,false,{ids[0],ids[1]},2),"saved container retains transferred instances");
       Check(player.TransferContainerItems(40,false,{ids[0],ids[1]},2)&&player.ItemCount(101)==4,"withdraw the same instances");
       Check(player.Snapshot().inventory.back().id==ids[1],"weapon identity preserved");
+      menu.Input(player,4.5,0,false,false,false,0,0,0);
+      Check(menu.Input(player,5,0,false,false,true,0,0,0) && !menu.reference &&
+            player.ContainerContents(40)->empty(),"X takes remaining container items and closes");
     }
     fo3loot::Cursor cursor;
     cursor.Target(40, 10);

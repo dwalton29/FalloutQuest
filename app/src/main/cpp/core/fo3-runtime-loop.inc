@@ -2290,8 +2290,8 @@ private:
                 if(Fo3GameplayBlocked()||IsFo3LoadingVisible()||Fo3PipboyFocus()||Fo3DialogueFocus()||Fo3ScriptMessageFocus()||
                    Fo3LevelUpFocus()||Fo3LockpickFocus()||Fo3TerminalFocus()||!gPlayerSession)gTransfer.reference=0;
                 if(gTransfer.reference&&(gTransferCell_!=gCurrentCellFormId||gPlayerSession->player.PlayerControlDisabled(0)||
-                    std::hypot(gQ210Head[0]-gTransfer.panel.anchor[0],gQ210Head[1]-gTransfer.panel.anchor[1],
-                               gQ210Head[2]-gTransfer.panel.anchor[2])>fo3npc::DialoguePolicy::LeaveRange))gTransfer.reference=0;
+                    std::hypot(gQ210Head[0]-gTransfer.anchor[0],gQ210Head[1]-gTransfer.anchor[1],
+                               gQ210Head[2]-gTransfer.anchor[2])>fo3npc::DialoguePolicy::LeaveRange))gTransfer.reference=0;
                 bool dialogueControls=vatsOwned;
                 const bool movieControls=Fo3MovieFocus();
                 fqperf::Scope menuUpdate(fqperf::MenuUpdate);
@@ -2407,14 +2407,14 @@ private:
                     UpdateFo3InteriorDoorsQ2400();
                     if(!gTransfer.reference)UpdateDoorAimQ1700(gameplaySeconds);
                     if(!dialogueControls&&!Fo3PipboyFocus()&&!Fo3BarterFocus()&&!Fo3LevelUpFocus()&&
-                       !IsFo3LoadingVisible()&&sessionState_==XR_SESSION_STATE_FOCUSED&&transferX&&
+                       !IsFo3LoadingVisible()&&sessionState_==XR_SESSION_STATE_FOCUSED&&!gTransfer.reference&&transferX&&
                        q210LeftValid&&GetFo3LootPanel().reference&&gPlayerSession&&!gPlayerSession->player.PlayerControlDisabled(0)){
-                        const auto panelRevision=gTransfer.panel.revision;gTransfer={};gTransfer.panel.revision=panelRevision;gTransfer.reference=GetFo3LootPanel().reference;
-                        gTransferCell_=gCurrentCellFormId;gTransfer.panel.anchor=GetFo3LootPanel().anchor;
-                        gTransfer.name=GetFo3LootPanel().title;gTransfer.panel.visible=true;
+                        const auto panelRevision=gTransfer.displayRevision;gTransfer={};gTransfer.displayRevision=panelRevision;gTransfer.reference=GetFo3LootPanel().reference;
+                        gTransferCell_=gCurrentCellFormId;gTransfer.anchor=GetFo3LootPanel().anchor;
+                        gTransfer.name=GetFo3LootPanel().title;gTransfer.leftDown=fingerTriggerValue_[0]>.5f;gTransfer.rightDown=fingerTriggerValue_[1]>.5f;
                         gTransfer.Refresh(gPlayerSession->player);
                     }else if(gTransfer.reference&&sessionState_==XR_SESSION_STATE_FOCUSED){
-                        if(gTransfer.Input(gPlayerSession->player,gameplaySeconds,lootScrollY_,transferA,transferB,transferX))
+                        if(gTransfer.Input(gPlayerSession->player,gameplaySeconds,lootScrollY_,transferA,transferB,transferX,turnX_,fingerTriggerValue_[0],fingerTriggerValue_[1]))
                             FlushFo3PlayerState();
                     }
                     if(transferWasOpen||gTransfer.reference){
@@ -3044,7 +3044,7 @@ private:
             if(showHud&&gTransfer.reference&&!IsFo3LoadingVisible()){
                 Mat4 offset{};offset.m[0]=offset.m[5]=offset.m[10]=offset.m[15]=1;offset.m[14]=-1.1f;
                 const auto mvp=Multiply(headMvp,offset);
-                fo3dialogueui::Render(mvp.m,gTransfer.panel,fo3barterui::State());
+                if(gPlayerSession)fo3menuui::Container(mvp.m,gPlayerSession->player,gTransfer);
             }
             if(showHud&&gRepair.panel.visible&&!gScriptMessagePanel.visible&&!IsFo3LoadingVisible()){
                 Mat4 offset{};offset.m[0]=offset.m[5]=offset.m[10]=offset.m[15]=1.f;

@@ -234,6 +234,30 @@ int main(int argc, char **argv) {
     panel.selected = 0;
     panel.revision = 1;
     const float identity[]{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    fo3player::Catalog containerCatalog;
+    auto& water=containerCatalog.items[123];
+    water.formId=123; water.name="Purified Water"; water.playable=true;
+    water.weight=1; water.value=20;
+    fo3player::Player looter(std::move(containerCatalog));
+    assert(looter.Add(123,2));
+    auto& container=fo3menuui::ContainerDocument();
+    container.layout.width=1280; container.layout.height=1024;
+    fo3menuui::Measure(container.layout);
+    assert(container.layout.Load("menus\\container_menu.xml",[&](const std::string& path,std::string& out){
+      std::vector<uint8_t> bytes;
+      if(!original->Read(path,bytes)) return false;
+      out.assign(bytes.begin(),bytes.end()); return true;
+    }));
+    container.attempted=container.ready=true;
+    fo3transfer::Menu transfer;
+    transfer.name="Locker"; transfer.depositing=true;
+    transfer.Refresh(looter);
+    fo3menuui::Container(identity,looter,transfer);
+    assert(!container.surface.vertices.empty());
+    assert(container.layout.S("CM_ContainerTitle","string")=="Locker");
+    auto playerList=container.layout.Find("CM_Items_InventoryList");
+    assert(container.layout.S(container.layout.Find("ListItemText",playerList),"string")=="Purified Water (2)");
+    assert(container.layout.Find("CM_ItemData")>=0 && !container.layout.N("CM_ArrowIcon","visible"));
     fo3menuui::Conversation(identity, panel, p);
     assert(conversation.selection == 0 &&
            !conversation.surface.vertices.empty());

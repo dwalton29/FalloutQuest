@@ -284,7 +284,7 @@ for forbidden in ('Poll','Cancel','CloseFo3','EndContainer','Reset','emplace','p
 for focus in ('Fo3DialogueFocus()','Fo3BarterFocus()','Fo3PipboyFocus()',
               'Fo3ScriptMessageFocus()','Fo3LockpickFocus()','Fo3LockpickInputBlocked()',
               'GetFo3LootPanel().reference','weaponruntime::held','weaponruntime::magazine',
-              'weaponruntime::charging','gShoulderGesture.reference'):
+              'weaponruntime::charging','gShoulderGesture[0].reference','gShoulderGesture[1].reference'):
     assert focus in probe
 for hazard in ('catalog.actorPlacements','catalog.actorInventories','player.Snapshot().actors',
                'gQ230NpcActors','gQ220Grab','player.IsCollected','gQ223DynamicBodies',

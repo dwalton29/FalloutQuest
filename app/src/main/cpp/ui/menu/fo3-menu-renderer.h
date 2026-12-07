@@ -518,6 +518,7 @@ inline std::vector<int> List(fo3menu::Layout &l, const std::string &name,
                                 : fo3menu::Value(rows[i].value));
     l.Set(row, "height", 0.);
     auto text = l.Find("ListItemText", row);
+    if (type == "CM_list_template") l.Set(text, "string", rows[i].text);
     float h =
         text >= 0 ? l.N(text, "height") + l.N(row, "_VerticalSpacing") : 0;
     if (h <= 0)

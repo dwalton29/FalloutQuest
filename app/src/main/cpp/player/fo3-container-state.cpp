@@ -257,6 +257,24 @@ bool Player::TransferContainerItems(uint32_t id,bool depositing,const std::vecto
   containerInteraction_=candidate.containerInteraction_;containerKarmaCommitted_=candidate.containerKarmaCommitted_;
   ++revision_;++scriptEffectRevision_;return true;
 }
+bool Player::TakeAllContainerItems(uint32_t reference) {
+  const auto* contents = ContainerContents(reference);
+  if (!contents || !CanLootContainer(reference)) return false;
+  Player candidate(*this, ScriptCandidateTag{});
+  bool moved = false;
+  for (const auto& stack : *contents) {
+    if (!CanTakeContainerStack(reference, stack.id)) continue;
+    if (!candidate.TakeContainerStack(reference, stack.id)) return false;
+    moved = true;
+  }
+  if (!moved) return false;
+  SwapScriptPayload(candidate);
+  containerInteraction_ = candidate.containerInteraction_;
+  containerKarmaCommitted_ = candidate.containerKarmaCommitted_;
+  ++revision_;
+  ++scriptEffectRevision_;
+  return true;
+}
 bool Player::TakeContainerStack(uint32_t id, uint64_t stack) {
   if (!CanTakeContainerStack(id, stack))
     return false;

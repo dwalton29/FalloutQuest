@@ -11,7 +11,7 @@ static fo3scene::ResidentInteractionActivity CaptureFo3SceneRefreshActivity() no
     activity.dialogueResult=activity.dialogue&&Fo3DialogueResultOwnsAdmission();
     activity.pipboy=Fo3PipboyFocus();activity.message=Fo3ScriptMessageFocus();
     activity.lockpick=Fo3LockpickFocus()||Fo3TerminalFocus();activity.lockpickLatch=Fo3LockpickInputBlocked();
-    activity.loot=GetFo3LootPanel().reference!=0;
+    activity.loot=GetFo3LootPanel().reference!=0||gTransfer.reference!=0;
     activity.weaponHandling=weaponruntime::magazine||weaponruntime::charging;
     activity.shoulderTransfer=gShoulderGesture[0].reference!=0||gShoulderGesture[1].reference!=0;
     return activity;

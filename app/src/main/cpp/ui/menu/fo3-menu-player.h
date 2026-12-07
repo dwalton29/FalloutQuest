@@ -1,5 +1,6 @@
 #pragma once
 #include "fo3-barter-controls.h"
+#include "world/interaction/fo3-transfer-menu.h"
 #include "fo3-menu-appearance-layout.h"
 #include "fo3-menu-appearance-renderer.h"
 #include "fo3-menu-renderer.h"
@@ -754,6 +755,70 @@ inline void Conversation(const float *mvp, const fo3dialogue::Panel &panel,
   }
   World(doc.surface, doc.layout, mvp);
 }
+inline void Quantity(const float* mvp, const fo3player::Player& p, int maximum, int amount) {
+    auto &q = QuantityDocument();
+    if (q.Ensure("menus\\quantity_menu.xml", 1280, 1024)) {
+      const auto key = (uint64_t(maximum) << 32) | uint32_t(amount);
+      if (q.revision != key) {
+        q.Begin(p);
+        q.layout.Set("QM_AmountMeter", "user0", double(maximum));
+        q.layout.Set("QM_AmountMeter", "user2", double(amount));
+        q.Build();
+        q.revision = key;
+      }
+      World(q.surface, q.layout, mvp);
+    }
+}
+
+inline Document& ContainerDocument() { static Document doc; return doc; }
+
+inline void Container(const float* mvp, const fo3player::Player& p, const fo3transfer::Menu& menu) {
+  auto& doc = ContainerDocument();
+  if (!doc.Ensure("menus\\container_menu.xml",1280,1024)) return;
+  const int active = menu.depositing ? 0 : 1;
+  const auto& focused = menu.panes[active];
+  const auto* selected = focused.cursor.selected < focused.rows.size()
+      ? &focused.rows[focused.cursor.selected] : nullptr;
+  if (doc.revision != menu.displayRevision) {
+    doc.Begin(p);
+    auto& l = doc.layout;
+    const char* categories[]{"sInventoryItems","sInventoryWeapons","sInventoryApparel",
+                             "sInventoryAid","sInventoryMisc","sInventoryAmmoTab"};
+    l.Set(l.Root(), "_IsContainerListSelected", double(active));
+    l.Set("CM_Items_TitleButton","filename","general_button_lt.dds");
+    l.Set("CM_Container_TitleButton","filename","general_button_rt.dds");
+    for (int side=0; side<2; ++side) {
+      const auto& pane=menu.panes[side];
+      l.Set(side?"CM_ContainerTitle":"CM_ItemsTitle","string",
+            side && pane.filter<0 ? menu.name : Label(p,categories[pane.filter+1]));
+      std::vector<Row> rows;
+      for (const auto& row : pane.rows) {
+        auto text = p.Definitions().items.at(row.stack.formId).name;
+        if (row.count>1) text+=" ("+Number(row.count)+")";
+        if (row.crime) text+=" [steal]";
+        rows.push_back({text,"",row.stack.equipped,false});
+      }
+      auto ids=List(l,side?"CM_Container_InventoryList":"CM_Items_InventoryList",
+                    "CM_list_template",rows,side==active?pane.cursor.selected:SIZE_MAX);
+      for (size_t i=0; i<ids.size(); ++i) {
+        l.Set(l.Find("CM_list_template_ItemMarker",ids[i]),"visible",double(rows[i].equipped));
+        if (!pane.rows[i].allowed) l.Set(l.Find("ListItemText",ids[i]),"alpha",80.);
+      }
+    }
+    l.Set("CM_Items_CapsLabel","string",Number(p.ItemCount(0xf)));
+    ItemCards(l,l.Find("CM_ItemData"),p,selected?&selected->stack:nullptr);
+    const auto icon=selected?p.Definitions().items.at(selected->stack.formId).icon:std::string{};
+    l.Set("CM_ItemIcon","filename",icon);
+    l.Set("CM_ItemIcon","visible",double(!icon.empty()));
+    l.Set("CM_ArrowIcon","filename",menu.depositing?"Interface\\Shared\\Arrow\\right.dds":"Interface\\Shared\\Arrow\\left.dds");
+    l.Set("CM_ArrowIcon","visible",double(selected && selected->allowed));
+    doc.Build();
+    doc.revision=menu.displayRevision;
+  }
+  World(doc.surface,doc.layout,mvp);
+  if (menu.quantity && selected) Quantity(mvp,p,selected->count,menu.quantity);
+  else Notice(mvp,menu.status,p,true);
+}
 inline void Barter(const float *mvp, const fo3player::Player &p,
                    const fo3player::BarterSession &session, bool buying,
                    size_t selected, uint64_t revision,
@@ -866,21 +931,9 @@ inline void Barter(const float *mvp, const fo3player::Player &p,
     doc.revision = key;
   }
   World(doc.surface, doc.layout, mvp);
-  if (controls.Editing()) {
-    auto &q = QuantityDocument();
-    if (q.Ensure("menus\\quantity_menu.xml", 1280, 1024)) {
-      const auto key = uint64_t(controls.quantityStack) ^
-                       (uint64_t(controls.quantity) << 32);
-      if (q.revision != key) {
-        q.Begin(p);
-        q.layout.Set("QM_AmountMeter", "user0", double(controls.maximum));
-        q.layout.Set("QM_AmountMeter", "user2", double(controls.quantity));
-        q.Build();
-        q.revision = key;
-      }
-      World(q.surface, q.layout, mvp);
-    }
-  } else
+  if (controls.Editing())
+    Quantity(mvp,p,controls.maximum,controls.quantity);
+  else
     Notice(mvp, status, p, true);
 }
 inline void Shutdown() {
@@ -889,7 +942,7 @@ inline void Shutdown() {
     d.surface.Shutdown();
     d = {};
   }
-  for (auto *d : {&DialogueDocument(), &BarterDocument(), &MessageDocument(),
+  for (auto *d : {&DialogueDocument(), &BarterDocument(), &ContainerDocument(), &MessageDocument(),
                   &QuantityDocument(), &NameDocument(), &AppearanceDocument()}) {
     d->surface.Shutdown();
     *d = {};
