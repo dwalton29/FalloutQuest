@@ -72,6 +72,7 @@ struct Frame {
     std::array<BulletTick,4> bulletTicks{};
     uint32_t physicsDiscardedTicks=0,propSweepsSkipped=0;
     std::array<uint64_t,4> submittedCorners{};
+    uint64_t exactActorCorners=0,exactMotionCorners=0;
     uint64_t motionReplayCorners=0,motionDetailSaved=0,largestWorldInput=0;
     uint32_t largestWorldRef=0,largestWorldMesh=0;
     std::array<char,160> largestWorldModel{};
@@ -153,7 +154,7 @@ struct Session {
         for(unsigned i=0;i<current.bulletTicks.size();++i)
             for(const auto* name:{"StepMs","AwakeBodies","AwakeDebris","AwakeLimbs","ContactManifolds","ContactPoints","RagdollJoints","SupportedDebris","QuietDebris","ActiveRigs","SupportedRigs","QuietRigs"})
                 std::fprintf(f,",bulletTick%u%s",i+1,name);
-        std::fputc('\n',f);
+        std::fprintf(f,",exactActorCorners,exactMotionCorners\n");
         for(size_t i=0;i<size;++i) {
             const auto& v=frames[i];
             std::fprintf(f,"%llu,%d,%d,%d,%d,%d,%u,%u,%.3f,%u,%u,%u,%u,%u,%u,%u,%u,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%.3f,%.3f,%.3f",
@@ -198,7 +199,7 @@ struct Session {
                 std::fprintf(f,",%.4f,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u",tick.stepUs/1000,tick.awakeBodies,tick.awakeDebris,
                     tick.awakeLimbs,tick.contactManifolds,tick.contactPoints,tick.ragdollJoints,
                     tick.supportedDebris,tick.quietDebris,tick.activeRigs,tick.supportedRigs,tick.quietRigs);
-            std::fputc('\n',f);
+            std::fprintf(f,",%llu,%llu\n",(unsigned long long)v.exactActorCorners,(unsigned long long)v.exactMotionCorners);
         }
         const bool ok=std::ferror(f)==0;
         return std::fclose(f)==0&&ok;

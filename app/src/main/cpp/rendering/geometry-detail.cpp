@@ -1,8 +1,31 @@
 #include "geometry-detail.h"
 #include "../../../../../third_party/meshoptimizer/meshoptimizer.h"
 #include <limits>
+#include <cstring>
 
 namespace fqdetail {
+void AppendExactActorIndices(Levels& levels,const std::vector<float>& stream,
+                             const std::vector<uint32_t>& corners){
+    constexpr size_t stride=18;
+    if(corners.empty()||corners.size()>UINT32_MAX-levels.indices.size()||
+       stream.size()/stride!=corners.size()||stream.size()%stride)return;
+    const size_t maximum=*std::max_element(corners.begin(),corners.end());
+    if(maximum>corners.size()*4ull)return;
+    std::vector<uint32_t> first(maximum+1,UINT32_MAX);
+    const size_t start=levels.indices.size();
+    size_t reused=0;
+    for(uint32_t i=0;i<corners.size();++i){
+        auto& source=first[corners[i]];
+        if(source==UINT32_MAX)source=i;
+        const bool match=source!=i&&std::memcmp(stream.data()+stride*i,
+            stream.data()+stride*source,stride*sizeof(float))==0;
+        levels.indices.push_back(match?source:i);
+        reused+=match;
+    }
+    if(reused<corners.size()/8||!reused){levels.indices.resize(start);return;}
+    levels.family=Family::Actor;
+    levels.exact={uint32_t(start),uint32_t(corners.size())};
+}
 Levels Build(Family family,const float* vertices,size_t count,size_t stride,
              const std::vector<uint32_t>& sourceCorners,bool expanded,
              const std::vector<uint16_t>* bones,const std::vector<float>* weights) {

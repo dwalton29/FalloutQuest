@@ -208,7 +208,11 @@ bool DynamicMotion(const fqmotion::Capture& capture,const std::vector<PreparedMo
         if(d.decal)vkCmdSetDepthBias(command,-1,0,-.65f);
         const VkBuffer buffers[]{m.vertices.buffer,d.skinMode?m.skin.buffer:m.vertices.buffer,positions?arena.buffer:m.vertices.buffer};const VkDeviceSize offsets[]{0,0,positions?item.previousOffset:0};
         vkCmdBindVertexBuffers(command,0,3,buffers,offsets);
-        const auto detail=geometryDetail?MeshDetailRange(m,d.detailTier,d.count):fqdetail::Range{};
+        auto detail=geometryDetail?MeshDetailRange(m,d.detailTier,d.count):fqdetail::Range{};
+        if(!detail.count&&d.skinMode&&!d.indexed&&uint32_t(d.count)==m.count){
+            detail=m.exactActor;
+            if(fqperf::capture.recording)fqperf::capture.current.exactMotionCorners+=detail.count;
+        }
         if(detail.count){
             vkCmdBindIndexBuffer(command,m.detail.buffer,0,VK_INDEX_TYPE_UINT32);
             vkCmdDrawIndexed(command,detail.count,1,detail.first,0,0);

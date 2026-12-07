@@ -52,7 +52,7 @@ struct Buffer {VkBuffer buffer{};VkDeviceMemory memory{};void* mapped{};VkDevice
 struct Image {VkImage image{};VkImageView view{};VkDeviceMemory memory{};uint32_t levels=1,width=0,height=0;bool palette=false,clamp=false,repeatT=false,repeatS=false;};
 struct PostTarget {Image image;VkFramebuffer framebuffer{},overlay{};uint32_t width=0,height=0;bool initialized=false;};
 struct UiTarget {PostTarget target;VkImageView sampled{};};
-struct MeshData {Buffer vertices,indices,skin,detail;std::array<fqdetail::Range,3> detailRanges{};fqdetail::Family family{};uint32_t count=0,stride=0;};
+struct MeshData {Buffer vertices,indices,skin,detail;std::array<fqdetail::Range,3> detailRanges{};fqdetail::Range exactActor{};fqdetail::Family family{};uint32_t count=0,stride=0;};
 fqdetail::Range MeshDetailRange(const MeshData& mesh,int tier,uint32_t count){
     if(!mesh.detail.buffer||count!=mesh.count)return {};
     for(int i=std::min(tier,2);i>=0;--i)
@@ -1079,6 +1079,10 @@ public:
            !key.strip && !indexFirst && !first) {
             detail=MeshDetailRange(m,draw.detailTier,uint32_t(count));
         }
+        if(!detail.count&&key.skinned&&!type&&!first&&!key.strip&&uint32_t(count)==m.count){
+            detail=m.exactActor;
+            if(fqperf::capture.recording)fqperf::capture.current.exactActorCorners+=uint64_t(detail.count)*instances;
+        }
         if(detail.count){
             vkCmdBindIndexBuffer(command,m.detail.buffer,0,VK_INDEX_TYPE_UINT32);
             vkCmdDrawIndexed(command,detail.count,instances,detail.first,0,0);
@@ -1836,7 +1840,7 @@ bool InitializeWorldProbe(XrInstance instance,XrSystemId system,uint32_t w,uint3
         hooks.uniform=[](uint32_t id,int location,int kind,int size,const void* bytes){renderer->Uniform(id,location,kind,size,bytes);};
         hooks.mesh=[](uint32_t vao,const float* vertices,size_t n,size_t stride,const uint32_t* indices,size_t indexCount){
             try {if(!vao||!vertices||!n)return;auto& r=*renderer;r.DrainDraws();
-                auto& m=r.meshes[vao];r.Retire(m.vertices);r.Retire(m.indices);r.Retire(m.detail);m.detailRanges={};
+                auto& m=r.meshes[vao];r.Retire(m.vertices);r.Retire(m.indices);r.Retire(m.detail);m.detailRanges={};m.exactActor={};
                 m.stride=uint32_t(stride);m.count=uint32_t(indexCount?indexCount:n);
                 m.vertices=r.UploadBuffer(vertices,n*stride*4,VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
                 if(indexCount)m.indices=r.UploadBuffer(indices,indexCount*4,VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
@@ -1854,7 +1858,7 @@ bool InitializeWorldProbe(XrInstance instance,XrSystemId system,uint32_t w,uint3
                 VKLOG("FQVK GEOMETRY fallback vao=%u error=%s",vao,e.what());
                 return;
             }
-            r.Retire(mesh.detail);mesh.detail=buffer;mesh.detailRanges=levels.ranges;mesh.family=levels.family;
+            r.Retire(mesh.detail);mesh.detail=buffer;mesh.detailRanges=levels.ranges;mesh.exactActor=levels.exact;mesh.family=levels.family;
         };
         hooks.texture=[](uint32_t id,int w,int h,const uint8_t* rgba,unsigned flags){try{if(w<=0||h<=0||!rgba)return;auto& r=*renderer;r.DrainDraws();auto image=r.UploadTexture(w,h,rgba,false,flags&2,flags&1);r.Retire(r.textures[id]);r.textures[id]=image;}catch(const std::exception& e){Failure(e);}};
         hooks.dynamicMesh=[](uint32_t vao,const float* data,size_t floats){try{

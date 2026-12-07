@@ -65,6 +65,18 @@ void NativeMotion(bool srgb=false,bool densityEmulation=false) {
             fqvk::Detail(20,levels);d.detailTier=1;
             assert(fqvk::MeshDetailRange(r.meshes.at(20),d.detailTier,6).first==3);
         }
+        if(mode==6){
+            std::vector<float> expanded,weights;
+            for(auto vertex:indices){
+                expanded.insert(expanded.end(),quad.begin()+18*vertex,quad.begin()+18*(vertex+1));
+                weights.insert(weights.end(),skin.begin()+8*vertex,skin.begin()+8*(vertex+1));
+            }
+            fqvk::Mesh(20,expanded.data(),6,18,nullptr,0);
+            fqvk::Skin(20,21,weights.data(),weights.size(),identity.data(),1);
+            fqdetail::Levels levels;levels.family=fqdetail::Family::Actor;
+            levels.indices={0,1,2,0,2,5};levels.exact={0,6};fqvk::Detail(20,levels);
+            d.vertices=6;d.indexed=false;
+        }
         if(mode==0)d.headClearance={.3f,0,0,.09f};
         assert(capture.Record(d,current));
         if(mode==0){

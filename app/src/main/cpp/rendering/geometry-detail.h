@@ -11,9 +11,14 @@ enum class Family : unsigned { Scenery, Terrain, Actor };
 struct Range { uint32_t first=0, count=0; };
 struct Levels {
     std::array<Range,3> ranges{};
+    Range exact{};
     std::vector<uint32_t> indices;
     Family family=Family::Scenery;
 };
+
+// Reuse full-detail actor corners only when both the NIF source vertex
+// (skin/morph identity) and all submitted vertex attributes match.
+void AppendExactActorIndices(Levels&,const std::vector<float>&,const std::vector<uint32_t>&);
 
 // Distance to the nearest point, including the case where the viewer is inside.
 inline float Distance(const float* eye, float x0,float x1,float y0,float y1,float z0,float z1) {

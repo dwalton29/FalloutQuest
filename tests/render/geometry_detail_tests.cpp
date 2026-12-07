@@ -32,6 +32,18 @@ int main(){
     std::set<unsigned> retained;
     for(size_t i=skin.ranges[2].first;i<skin.indices.size();++i)retained.insert(corners.at(skin.indices[i]));
     for(unsigned y=0;y<side;++y){assert(retained.count(y*side+8));assert(retained.count(y*side+9));}
+    fqdetail::Levels exact;
+    expanded[3*18+12]=.25f; // The same source vertex can carry a per-corner UV seam.
+    fqdetail::AppendExactActorIndices(exact,expanded,corners);
+    assert(exact.exact.count==corners.size() && exact.indices[3]==3);
+    size_t reused=0;
+    for(size_t i=0;i<corners.size();++i){
+        const unsigned vertex=exact.indices[i];
+        assert(corners[i]==corners[vertex]);
+        assert(std::equal(expanded.begin()+18*i,expanded.begin()+18*(i+1),expanded.begin()+18*vertex));
+        reused+=vertex!=i;
+    }
+    assert(reused>corners.size()/2);
     auto broken=corners;broken[1]=UINT32_MAX;
     assert(fqdetail::Build(Family::Terrain,grid.data(),side*side,15,broken,false).indices.empty());
     assert(fqdetail::Tier(.3f,-1)==0 && fqdetail::Tier(11.5f,1)==1 && fqdetail::Tier(11.5f,0)==0);
