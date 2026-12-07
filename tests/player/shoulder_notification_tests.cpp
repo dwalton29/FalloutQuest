@@ -11,15 +11,15 @@ int main() {
     const Point palm{.34f,1.48f,.24f};
     assert(z.Contains(palm,false)); // natural hand-over-right-shoulder reach
     assert(z.Contains({.39f,1.58f,.28f},false)); // high/outward/rear remains forgiving
-    assert(!z.Contains({.2f,1.4f,-.1f},true)); // face/chest side is rejected
+    assert(!z.Contains({.2f,1.4f,-.13f},true)); // face/chest side is rejected
     assert(!z.Contains({NAN,1.4f,.09f},false));
-    assert(z.Contains({.54f,1.4f,.17f},false)); // enlarged horizontal access
-    assert(z.Contains({.2f,1.8f,.17f},false)); // enlarged vertical access
-    assert(!z.Contains({.64f,1.4f,.17f},false));
-    assert(z.Contains({.64f,1.4f,.17f},true)); // exit hysteresis shell
+    assert(z.Contains({.45f,1.4f,.17f},false)); // enlarged horizontal access
+    assert(z.Contains({.2f,1.76f,.17f},false)); // enlarged vertical access
+    assert(!z.Contains({.50f,1.4f,.17f},false));
+    assert(z.Contains({.50f,1.4f,.17f},true)); // exit hysteresis shell
     z.right={0,0,-1};z.rear={1,0,0};z.shoulder={1,1.4f,2};
     assert(z.Contains({1.24f,1.48f,1.86f},false)); // translated, 90-degree torso
-    assert(!z.Contains({.95f,1.4f,2},true));
+    assert(!z.Contains({.87f,1.4f,2},true));
     z.ready=false;assert(!z.Contains({1.09f,1.4f,2},false));
     // Restore the original torso frame before testing the gesture state machine.
     z={};z.ready=true;z.shoulder={.2f,1.4f,0};
@@ -29,7 +29,10 @@ int main() {
     assert(gesture.Update(1,10,true,true,0.0f,z,palm,1.01));
     gesture.Reset();
     assert(!gesture.Update(0,10,true,true,1.0f,z,palm,2.0));
-    assert(!gesture.armed);
+    assert(gesture.armed); // Left and right hands can both stow.
+    assert(gesture.Update(0,10,false,true,0.0f,z,palm,2.1));
+    assert(!gesture.Update(0,10,true,true,1.0f,z,palm,3.0));
+    assert(!gesture.Update(0,10,false,true,0.0f,z,palm,3.4)); // Tracking grace expired.
 
     using namespace fo3notify;
     assert(ItemText("10mm Pistol",1)=="10mm Pistol added");
