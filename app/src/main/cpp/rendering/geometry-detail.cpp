@@ -28,7 +28,7 @@ void AppendExactActorIndices(Levels& levels,const std::vector<float>& stream,
 }
 Levels Build(Family family,const float* vertices,size_t count,size_t stride,
              const std::vector<uint32_t>& sourceCorners,bool expanded,
-             const std::vector<uint16_t>* bones,const std::vector<float>* weights) {
+             const std::vector<uint16_t>* bones,const std::vector<float>* weights,bool distantActor) {
     Levels levels;
     levels.family=family;
     const size_t corners=sourceCorners.size();
@@ -44,7 +44,13 @@ Levels Build(Family family,const float* vertices,size_t count,size_t stride,
         compact.resize(unique*stride);
         for(size_t i=0;i<corners;++i){
             const unsigned v=sourceCorners[i];
-            if(first[v]!=UINT32_MAX)continue;
+            if(first[v]!=UINT32_MAX){
+                // A facial morph follows its source vertex, but corner UVs
+                // and colours can differ. Keep such a mesh at full detail.
+                if(distantActor && std::memcmp(vertices+i*stride+12,
+                    vertices+first[v]*stride+12,6*sizeof(float))) return levels;
+                continue;
+            }
             first[v]=static_cast<uint32_t>(i);
             std::copy_n(vertices+i*stride,stride,compact.data()+v*stride);
         }
@@ -61,7 +67,7 @@ Levels Build(Family family,const float* vertices,size_t count,size_t stride,
             const unsigned a=sourceCorners[i+k],b=sourceCorners[i+(k+1)%3];
             for(int s=0;s<4;++s){
                 const float wa=(*weights)[4*a+s],wb=(*weights)[4*b+s];
-                if((wa!=0||wb!=0)&&((*bones)[4*a+s]!=(*bones)[4*b+s]||std::abs(wa-wb)>.015f)){
+                if((wa!=0||wb!=0)&&((*bones)[4*a+s]!=(*bones)[4*b+s]||std::abs(wa-wb)>(distantActor?.06f:.015f))){
                     locked[a]=locked[b]=1;break;
                 }
             }
@@ -82,11 +88,14 @@ Levels Build(Family family,const float* vertices,size_t count,size_t stride,
     const float ratios[]{.90f,.55f,.25f},errors[]{.001f,.018f,.09f};
     std::vector<uint32_t> simplified(corners);
     size_t previous=corners;
-    for(unsigned tier=0;tier<3;++tier){
-        const size_t wanted=std::max<size_t>(3,3*size_t((corners/3)*ratios[tier]));
+    for(unsigned tier=distantActor?1u:0u;tier<3;++tier){
+        // Original vertices keep their authored skin, morph, UV and tint.
+        const float ratio=distantActor?(tier==1?.45f:.22f):ratios[tier];
+        const float error=distantActor?(tier==1?.012f:.035f):errors[tier];
+        const size_t wanted=std::max<size_t>(3,3*size_t((corners/3)*ratio));
         const size_t size=meshopt_simplifyWithAttributes(simplified.data(),sourceCorners.data(),corners,
             vertices,unique,stride*sizeof(float),vertices+3,stride*sizeof(float),attributes.data(),stride-3,
-            locked.empty()?nullptr:locked.data(),wanted,errors[tier],
+            locked.empty()?nullptr:locked.data(),wanted,error,
             ((family==Family::Scenery)?0:meshopt_SimplifyLockBorder)|meshopt_SimplifyErrorAbsolute,nullptr);
         if(size<3||size+previous/32>=previous)continue;
         levels.ranges[tier]={uint32_t(levels.indices.size()),uint32_t(size)};

@@ -8,12 +8,14 @@
 
 namespace fqdetail {
 enum class Family : unsigned { Scenery, Terrain, Actor };
+enum class ActorPart : unsigned { Body, Head, Cutout, Other, None };
 struct Range { uint32_t first=0, count=0; };
 struct Levels {
     std::array<Range,3> ranges{};
     Range exact{};
     std::vector<uint32_t> indices;
     Family family=Family::Scenery;
+    ActorPart actorPart=ActorPart::None;
 };
 
 // Reuse full-detail actor corners only when both the NIF source vertex
@@ -38,9 +40,18 @@ inline int Tier(float distance,int previous) {
     return 0;
 }
 
+// Use the nearest actor bound for both eyes. Hysteresis avoids repeated mesh
+// switches when the player stands near a distance threshold.
+inline int DistantActorTier(float distance,int previous) {
+    if (!std::isfinite(distance) || distance<0) return -1;
+    if (distance >= (previous==2 ? 27.f : 30.f)) return 2;
+    if (distance >= (previous>=1 ? 11.f : 12.f)) return 1;
+    return -1;
+}
+
 // sourceCorners maps each expanded NIF triangle corner to its original NIF vertex.
 // The generated indices always address the existing GPU position and skin streams.
 Levels Build(Family family,const float* vertices,size_t count,size_t stride,
              const std::vector<uint32_t>& sourceCorners,bool expanded,
-             const std::vector<uint16_t>* bones=nullptr,const std::vector<float>* weights=nullptr);
+             const std::vector<uint16_t>* bones=nullptr,const std::vector<float>* weights=nullptr,bool distantActor=false);
 }

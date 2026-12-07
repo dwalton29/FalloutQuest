@@ -225,6 +225,8 @@ bool DynamicMotion(const fqmotion::Capture& capture,const std::vector<PreparedMo
             const uint32_t submitted=detail.count?detail.count:uint32_t(d.count);
             fqperf::capture.current.motionReplayCorners+=submitted;
             fqperf::capture.current.motionDetailSaved+=uint32_t(d.count)-submitted;
+            if(m.actorPart!=fqdetail::ActorPart::None)
+                fqperf::capture.current.actorMotionSaved+=uint32_t(d.count)-submitted;
         }
     }
     EndPass();return complete&&prepared.size()==capture.draws.size();

@@ -1163,6 +1163,21 @@ uint64_t Q2017SharedMeshKey(const GpuObject& gpu) {
     return hash == 0u ? 1u : hash;
 }
 
+#ifdef FQ_ENABLE_VULKAN
+bool DistantActorsEnabled() {
+#ifdef __ANDROID__
+    static const bool enabled=[] {
+        char value[PROP_VALUE_MAX]{};
+        __system_property_get("debug.falloutquest.distant_actor",value);
+        return std::strcmp(value,"0")!=0;
+    }();
+    return enabled;
+#else
+    return true;
+#endif
+}
+#endif
+
 bool StaticDecalBatchesEnabled() {
 #if defined(FQ_ENABLE_VULKAN) && defined(__ANDROID__)
     static const bool enabled=[] {
@@ -7854,7 +7869,8 @@ void DrawSceneObject(const GpuObject& object, bool environmentPassQ2050 = false,
     }
     const int detailTier=(object.q230NpcActor||gInstancedDrawActiveQ2016)?fqrender::detailTier:SceneryGeometryTier(object);
     fqrender::DetailScope detailDraw(object.q210PlayerBody||object.physicalWeapon||object.scriptAnimated||
-        object.q2400SwingDoor||object.q220LooseObject||object.alphaTest||object.alphaBlend?-1:detailTier);
+        object.q2400SwingDoor||object.q220LooseObject||object.alphaBlend||
+        (object.alphaTest && !(object.q230NpcActor && DistantActorsEnabled()))?-1:detailTier);
 #endif
     if (gFo3Environment.interior) {
         float positions[FO3_SHADER_LIGHTS*4]{}, colours[FO3_SHADER_LIGHTS*4]{};
@@ -13873,8 +13889,12 @@ void QActorPrepareStereoFrame() {
             fqperf::capture.current.combat+=actor.runtime.activity==fo3npc::Activity::Combat;
         }
 #ifdef FQ_ENABLE_VULKAN
-        actor.geometryTier=(!actor.renderBoundsReady||Fo3DialogueFocus()||Fo3VatsFocus())?-1:
-            fqdetail::Tier(fqdetail::Distance(gQ210Head,bounds.minX,bounds.maxX,bounds.minY,bounds.maxY,bounds.minZ,bounds.maxZ),actor.geometryTier);
+        const float actorDistance=actor.renderBoundsReady && !Fo3DialogueFocus() && !Fo3VatsFocus()
+            ? fqdetail::Distance(gQ210Head,bounds.minX,bounds.maxX,bounds.minY,bounds.maxY,bounds.minZ,bounds.maxZ) : -1.f;
+        actor.geometryTier=DistantActorsEnabled()
+            ? fqdetail::DistantActorTier(actorDistance,actor.geometryTier)
+            : fqdetail::Tier(actorDistance,actor.geometryTier);
+        if(fqperf::capture.recording)fqperf::capture.current.distantActorEnabled=DistantActorsEnabled();
 #endif
         if(actor.renderVisible) Q230UpdateActor(actor);
     }

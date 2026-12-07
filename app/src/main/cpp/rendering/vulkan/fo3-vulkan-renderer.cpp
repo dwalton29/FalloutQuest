@@ -81,7 +81,7 @@ bool PackNifVertices(const float* source,size_t count,std::vector<CompactNifVert
     }
     return true;
 }
-struct MeshData {bool compact=false;Buffer vertices,indices,skin,detail;std::array<fqdetail::Range,3> detailRanges{};fqdetail::Range exactActor{};fqdetail::Family family{};uint32_t count=0,stride=0;};
+struct MeshData {fqdetail::ActorPart actorPart=fqdetail::ActorPart::None;bool compact=false;Buffer vertices,indices,skin,detail;std::array<fqdetail::Range,3> detailRanges{};fqdetail::Range exactActor{};fqdetail::Family family{};uint32_t count=0,stride=0;};
 fqdetail::Range MeshDetailRange(const MeshData& mesh,int tier,uint32_t count){
     if(!mesh.detail.buffer||count!=mesh.count)return {};
     for(int i=std::min(tier,2);i>=0;--i)
@@ -1237,6 +1237,13 @@ public:
         if(fqperf::capture.recording){
             const size_t bucket=offscreen?3:key.skinned?2:p.terrain?1:kind==0?0:3;
             fqperf::capture.current.submittedCorners[bucket]+=corners;
+            if(!offscreen && kind==0 && m.actorPart!=fqdetail::ActorPart::None){
+                auto& frame=fqperf::capture.current;
+                const size_t part=size_t(m.actorPart);
+                frame.actorPartCorners[part]+=corners;
+                frame.actorDistanceCorners[std::clamp(draw.detailTier,0,2)]+=corners;
+                frame.actorPartSaved[part]+=uint64_t(count)*instances-corners;
+            }
             if(opaqueNif){
                 fqperf::capture.current.opaqueNifCorners+=corners;
                 if(m.compact)fqperf::capture.current.compactNifCorners+=corners;
@@ -1986,7 +1993,7 @@ bool InitializeWorldProbe(XrInstance instance,XrSystemId system,uint32_t w,uint3
         hooks.uniform=[](uint32_t id,int location,int kind,int size,const void* bytes){renderer->Uniform(id,location,kind,size,bytes);};
         hooks.mesh=[](uint32_t vao,const float* vertices,size_t n,size_t stride,const uint32_t* indices,size_t indexCount,bool opaqueNif){
             try {if(!vao||!vertices||!n)return;auto& r=*renderer;r.DrainDraws();
-                auto& m=r.meshes[vao];r.Retire(m.vertices);r.Retire(m.indices);r.Retire(m.detail);m.detailRanges={};m.exactActor={};
+                auto& m=r.meshes[vao];r.Retire(m.vertices);r.Retire(m.indices);r.Retire(m.detail);m.detailRanges={};m.exactActor={};m.actorPart=fqdetail::ActorPart::None;
                 m.stride=uint32_t(stride);m.count=uint32_t(indexCount?indexCount:n);
                 std::vector<CompactNifVertex> packed;
                 m.compact=r.compactNifs && opaqueNif && stride==18 && PackNifVertices(vertices,n,packed);
@@ -1997,9 +2004,11 @@ bool InitializeWorldProbe(XrInstance instance,XrSystemId system,uint32_t w,uint3
         if(renderer->geometryDetail)hooks.detail=[](uint32_t vao,const fqdetail::Levels& levels){
             auto& r=*renderer;
             auto found=r.meshes.find(vao);
-            if(found==r.meshes.end()||levels.indices.empty())return;
+            if(found==r.meshes.end())return;
             r.DrainDraws();
             auto& mesh=found->second;
+            mesh.actorPart=levels.actorPart;
+            if(levels.indices.empty())return;
             Buffer buffer{};
             try {
                 buffer=r.UploadBuffer(levels.indices.data(),levels.indices.size()*sizeof(uint32_t),VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
