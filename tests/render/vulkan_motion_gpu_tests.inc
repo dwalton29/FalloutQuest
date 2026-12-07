@@ -1,11 +1,12 @@
 // Exercises the actual native producer, shader modules, resource staging and
 // borrowed runtime targets. Only OpenXR image acquisition/release is simulated.
-void NativeMotion(bool srgb=false,bool densityEmulation=false,bool sceneVelocity=false) {
+void NativeMotion(bool srgb=false,bool densityEmulation=false,bool sceneVelocity=false,bool sharedHdr=true) {
     emulateDensity=densityEmulation;const auto descriptions=densityDescriptions;
     offerSrgb=srgb;
     fqrender::nativeOnly=true;fqgl::Reset();
     assert(fqvk::InitializeWorldProbe(reinterpret_cast<XrInstance>(uintptr_t(1)),1,64,64));
     auto& r=*fqvk::renderer;
+    r.sharedHdr=sharedHdr;
     r.velocityRequested=sceneVelocity;
     if(densityEmulation){
         const auto pixels=fqvk::DensityPixels(64,64);assert(pixels.size()==64*64*4&&pixels[0]==63&&pixels[(32*64+32)*2]==255);
@@ -289,6 +290,7 @@ void NativeMotion(bool srgb=false,bool densityEmulation=false,bool sceneVelocity
         if(showUi){fqgl::state.texture2d[0].Change(68);fqgl::state.depthWrite.Change(true);Submit(65,66,GL_TRIANGLES,0,6,GL_UNSIGNED_INT,0,1);r.DrainDraws();assert(!r.densityActive);assert(!r.sidecarPass);if(split)assert(r.worldDepthReady);
         {fqgl::state.depthWrite.Change(frame>=4);Submit(1,69,GL_TRIANGLES,0,6,GL_UNSIGNED_INT,0,1);r.DrainDraws();assert(r.sidecarPass==split);Submit(65,66,GL_TRIANGLES,0,6,GL_UNSIGNED_INT,0,1);r.DrainDraws();assert(r.sidecarPass==split);}}
         fqvk::PostSettings settings;settings.interior=1;settings.brightScale=0;fqvk::PostProcess(settings);
+        assert(r.hdrCopied==(sharedHdr&&split&&showUi));
         assert(r.compactFrame==(split&&srgb));if(r.compactFrame)assert(r.compactFinal.image.image);
         if(showUi){fqgl::state.depth.Change(false);fqgl::state.texture2d[0].Change(68);Submit(65,66,GL_TRIANGLES,0,6,GL_UNSIGNED_INT,0,1);}
         std::array<fqspacewarp::Coverage,2> coverage{};if(split)fqvk::QueueSpacewarp(capture,coverage);

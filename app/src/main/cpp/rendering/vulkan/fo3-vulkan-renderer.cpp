@@ -137,7 +137,8 @@ void ConfigureDiscardGuards(ProgramData& p,const shaders::Program& shader) {
 struct PipelineKey {
     uint32_t ui=0;bool compact=false,strip=false,offscreen=false,swapchain=false,noDiscard=false,modal=false;
     uint32_t paintCount=0,lighting=0;bool noLocal=false,noEnvironment=false,foveated=false;
-    bool inlineActor=false,split=false,offset=false,water=false,sky=false,skinned=false,instanced=false,terrain=false,fused=false,depth=true,write=true,blend=false,cull=false,clockwise=false;
+    uint32_t split=0; // 1 = separate world colour, 2 = shared world colour
+    bool inlineActor=false,offset=false,water=false,sky=false,skinned=false,instanced=false,terrain=false,fused=false,depth=true,write=true,blend=false,cull=false,clockwise=false;
     uint32_t cullFace=GL_BACK,equation=GL_FUNC_ADD,equationA=GL_FUNC_ADD,stride=0,depthFunc=GL_LEQUAL,src=GL_ONE,dst=GL_ZERO,srcA=GL_ONE,dstA=GL_ZERO;
     std::array<uint32_t,33> Words()const {return {{uint32_t(ui),uint32_t(strip),uint32_t(offscreen),uint32_t(swapchain),uint32_t(noDiscard),uint32_t(modal),uint32_t(paintCount),uint32_t(lighting),uint32_t(noLocal),uint32_t(noEnvironment),uint32_t(foveated),uint32_t(split),uint32_t(offset),uint32_t(water),uint32_t(sky),uint32_t(skinned),uint32_t(instanced),uint32_t(terrain),uint32_t(fused),uint32_t(depth),uint32_t(write),uint32_t(blend),uint32_t(cull),uint32_t(clockwise),uint32_t(cullFace),uint32_t(equation),uint32_t(equationA),(stride|(uint32_t(inlineActor)<<30)|(uint32_t(compact)<<31)),uint32_t(depthFunc),uint32_t(src),uint32_t(dst),uint32_t(srcA),uint32_t(dstA)}};}
     static PipelineKey FromWords(const std::array<uint32_t,33>& words){PipelineKey key;key.ui=words[0];key.strip=words[1];key.offscreen=words[2];key.swapchain=words[3];key.noDiscard=words[4];key.modal=words[5];key.paintCount=words[6];key.lighting=words[7];key.noLocal=words[8];key.noEnvironment=words[9];key.foveated=words[10];key.split=words[11];key.offset=words[12];key.water=words[13];key.sky=words[14];key.skinned=words[15];key.instanced=words[16];key.terrain=words[17];key.fused=words[18];key.depth=words[19];key.write=words[20];key.blend=words[21];key.cull=words[22];key.clockwise=words[23];key.cullFace=words[24];key.equation=words[25];key.equationA=words[26];key.inlineActor=(words[27]&(1u<<30))!=0;key.stride=words[27]&0x3fffffff;key.compact=(words[27]>>31)!=0;key.depthFunc=words[28];key.src=words[29];key.dst=words[30];key.srcA=words[31];key.dstA=words[32];return key;}
@@ -854,6 +855,7 @@ public:
         legacyPresentation=std::atoi(visualProp)==1;
         __system_property_get("debug.falloutquest.vulkan_timing",visualProp);configuredPassTiming=passTiming=std::atoi(visualProp)==1;
         __system_property_get("debug.falloutquest.vulkan_sync",visualProp);synchronous=std::atoi(visualProp)==1;
+        __system_property_get("debug.falloutquest.shared_hdr",visualProp);sharedHdr=std::strcmp(visualProp,"0")!=0;
         __system_property_get("debug.falloutquest.scene_velocity",visualProp);velocityRequested=std::strcmp(visualProp,"0")!=0;
         __system_property_get("debug.falloutquest.geometry_lod",visualProp);geometryDetail=std::strcmp(visualProp,"0")!=0;
         __system_property_get("debug.falloutquest.vulkan_generic_shaders",visualProp);genericShaders=std::atoi(visualProp)==1;
@@ -984,7 +986,7 @@ public:
         const VkDynamicState dynamicStates[]{VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR,VK_DYNAMIC_STATE_DEPTH_BIAS};
         VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
         dynamic.dynamicStateCount=key.offset?3:2;dynamic.pDynamicStates=dynamicStates;
-        VkGraphicsPipelineCreateInfo ci{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};ci.stageCount=2;ci.pStages=stages.data();ci.pVertexInputState=&vi;ci.pInputAssemblyState=&ia;ci.pViewportState=&vp;ci.pRasterizationState=&rs;ci.pMultisampleState=&ms;ci.pDepthStencilState=&ds;ci.pColorBlendState=&bs;ci.layout=layouts[kind];ci.renderPass=key.foveated?(key.split?densitySplit.clear:densityMain.clear):key.split?splitPass:key.modal?(key.swapchain?modalXrPass:modalPass):key.swapchain?xrOverlayPass:key.offscreen?uiPass:pass;ci.pDynamicState=&dynamic;
+        VkGraphicsPipelineCreateInfo ci{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};ci.stageCount=2;ci.pStages=stages.data();ci.pVertexInputState=&vi;ci.pInputAssemblyState=&ia;ci.pViewportState=&vp;ci.pRasterizationState=&rs;ci.pMultisampleState=&ms;ci.pDepthStencilState=&ds;ci.pColorBlendState=&bs;ci.layout=layouts[kind];ci.renderPass=key.foveated?(key.split?densitySplit.clear:densityMain.clear):key.split==2?sharedPass:key.split?splitPass:key.modal?(key.swapchain?modalXrPass:modalPass):key.swapchain?xrOverlayPass:key.offscreen?uiPass:pass;ci.pDynamicState=&dynamic;
         const auto compileStarted=NowUs();
         VkPipeline pipeline{};Check(vkCreateGraphicsPipelines(device,pipelineCache,1,&ci,nullptr,&pipeline),"world pipeline");pipelines.emplace(key,pipeline);pipelineCacheDirty=true;
         VKLOG("FQVK PIPELINE compileUs=%llu warmup=%d kind=%d split=%d foveated=%d paintCount=%u cachedPipelines=%zu",
@@ -1123,7 +1125,7 @@ public:
         if(p.ui&&(densityActive||(splitFrame&&!worldDepthReady)))FullRateScene();
         else if(!p.ui&&splitFrame&&!sidecarPass&&!offscreen&&!postDone)ResumeSidecar();
         PipelineKey key;key.modal=modalActive;key.offscreen=offscreen;key.swapchain=directOutput||(compactFrame&&postDone);key.strip=mode==GL_TRIANGLE_STRIP;key.ui=uint32_t(p.ui);key.water=p.water;key.sky=p.sky;key.terrain=p.terrain;key.fused=fused;key.stride=m.stride;key.compact=m.compact;key.instanced=instances>1;key.skinned=skinned;
-        key.split=sidecarPass&&!offscreen&&!postDone;key.foveated=densityActive&&!offscreen&&!postDone;
+        key.split=sidecarPass&&!offscreen&&!postDone?(sharedHdr&&!hdrCopied?2u:1u):0u;key.foveated=densityActive&&!offscreen&&!postDone;
         if(!genericShaders&&(kind<2||p.fused)){
             if(p.lightingOffset!=UINT32_MAX){float value;std::memcpy(&value,material.uniforms.data()+p.lightingOffset,4);key.lighting=value>.5f?1:value<.5f?2:0;}
             if(p.environmentOffset!=UINT32_MAX){float value;std::memcpy(&value,material.uniforms.data()+p.environmentOffset,4);key.noEnvironment=value<=.5f;}
@@ -1318,7 +1320,7 @@ public:
         vkCmdPipelineBarrier(command,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT|
             VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
             0,0,nullptr,0,nullptr,4,after.data());
-        VkRenderPassBeginInfo ri{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};ri.renderPass=densityActive?(sidecarPass?densitySplit.load:densityMain.load):sidecarPass?splitResumePass:resumePass;ri.framebuffer=densityActive?(sidecarPass?densitySplit.framebuffer:densityMain.framebuffer):sidecarPass?splitFramebuffer:framebuffer;ri.renderArea={{0,0},{width,height}};
+        VkRenderPassBeginInfo ri{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};SelectWorldPass(ri,sidecarPass,true);ri.renderArea={{0,0},{width,height}};
         BeginPass(SceneResume,ri);
         snapshotReady=snapshotInitialized=true;
     }
@@ -1602,6 +1604,8 @@ public:
     void Begin(const float* left,const float* right,const float* le,const float* re,bool loading=false,const float* horizon=nullptr,bool split=false) {
         splitFrame=split&&splitPass&&compositionChain&&!loading&&!(visualDiagnostics&2u);
         fqmotion::separatedComposition=splitFrame;compositionPresented=false;
+        hdrCopied=false;
+        if(fqperf::capture.recording)fqperf::capture.current.sharedHdrActive=sharedHdr&&splitFrame;
         worldDepthReady=lateWorldDepthWrite=false;sidecarPass=splitFrame;compactFrame=splitFrame&&xrSrgb;
         densityActive=foveationRequested&&densityMain.clear&&(!splitFrame||densitySplit.clear)&&!loading;
         offscreen=false;targetWidth=width;targetHeight=height;StartCommands(left,right,le,re,loading);
@@ -1614,8 +1618,8 @@ public:
         clears[0].color={{gameplay&&!loading&&horizon?horizon[0]:0.0f,
                           gameplay&&!loading&&horizon?horizon[1]:0.0f,
                           gameplay&&!loading&&horizon?horizon[2]:0.0f,1.0f}};
-        clears[1].depthStencil={1,0};clears[2].color=clears[0].color;
-        VkRenderPassBeginInfo ri{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};ri.renderPass=densityActive?(splitFrame?densitySplit.clear:densityMain.clear):splitFrame?splitPass:pass;ri.framebuffer=densityActive?(splitFrame?densitySplit.framebuffer:densityMain.framebuffer):splitFrame?splitFramebuffer:framebuffer;ri.renderArea={{0,0},{width,height}};ri.clearValueCount=splitFrame?(actorVelocity.image?4:3):2;ri.pClearValues=clears.data();
+        clears[1].depthStencil={1,0};if(!sharedHdr)clears[2].color=clears[0].color;
+        VkRenderPassBeginInfo ri{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};SelectWorldPass(ri,splitFrame,false);ri.renderArea={{0,0},{width,height}};ri.clearValueCount=2+uint32_t(splitFrame&&!sharedHdr)+uint32_t(splitFrame&&actorVelocity.image);ri.pClearValues=clears.data();
         BeginPass(Scene,ri);begun=true;
     }
     #include "fo3-vulkan-foveation.inc"
@@ -2089,13 +2093,18 @@ bool PresentGameplay(const XrView* views,XrCompositionLayerProjectionView* outpu
 bool InitializeSpacewarp(const std::array<MotionSwapchainTarget,2>& targets) {
     if(!WorldProbeActive())return false;
     try{renderer->InitializeMotion(targets,VK_FORMAT_D32_SFLOAT);
-        try{renderer->CreateComposition();}
-        catch(const std::exception& e){
-            if(!renderer->velocityRequested)throw;
-            VKLOG("FQ scene velocity unavailable (%s), retrying standard SpaceWarp",e.what());
-            renderer->DestroyComposition();
-            renderer->velocityRequested=false;
-            renderer->CreateComposition();
+        for(;;){
+            try{renderer->CreateComposition();break;}
+            catch(const std::exception& e){
+                renderer->DestroyComposition();
+                if(renderer->sharedHdr){
+                    VKLOG("FQ shared HDR unavailable (%s), retrying dual colour",e.what());
+                    renderer->sharedHdr=false;
+                }else if(renderer->velocityRequested){
+                    VKLOG("FQ scene velocity unavailable (%s), retrying standard SpaceWarp",e.what());
+                    renderer->velocityRequested=false;
+                }else throw;
+            }
         }
         return true;}
     catch(const std::exception& e){VKLOG("FQ SPACEWARP Vulkan initialization failed: %s; native rendering retained",e.what());renderer->DestroyMotion();return false;}

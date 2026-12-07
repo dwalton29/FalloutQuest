@@ -5,7 +5,9 @@ bool independentBlendAvailable=false,splitFrame=false,compositionPresented=false
 VkRenderPass splitPass{},splitResumePass{},compositionPass{};
 VkFramebuffer splitFramebuffer{};
 Image splitColour,worldDepthSnapshot,actorVelocity;
-bool velocityRequested=false;
+bool velocityRequested=false,sharedHdr=true,hdrCopied=false;
+VkRenderPass sharedPass{},sharedResumePass{};
+VkFramebuffer sharedFramebuffer{};
 std::unordered_set<uint64_t> integratedActors;
 VkShaderModule actorVertex{},actorFragments[2]{};
 
@@ -50,6 +52,10 @@ void DestroyCompositionSwapchain() {
 void DestroyComposition() {
     DestroyCompositionSwapchain();
     DestroyDensityPasses(densitySplit);
+    if(sharedFramebuffer)vkDestroyFramebuffer(device,sharedFramebuffer,nullptr);
+    if(sharedResumePass)vkDestroyRenderPass(device,sharedResumePass,nullptr);
+    if(sharedPass)vkDestroyRenderPass(device,sharedPass,nullptr);
+    sharedFramebuffer={};sharedResumePass={};sharedPass={};
     if(splitFramebuffer)vkDestroyFramebuffer(device,splitFramebuffer,nullptr);
     splitFramebuffer={};
     if(splitPass)vkDestroyRenderPass(device,splitPass,nullptr);
@@ -98,25 +104,47 @@ void CreateCompositionSwapchain() {
     VkGraphicsPipelineCreateInfo ci{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};ci.stageCount=2;ci.pStages=stages.data();ci.pVertexInputState=&vertex;ci.pInputAssemblyState=&ia;ci.pViewportState=&vp;ci.pRasterizationState=&rs;ci.pMultisampleState=&ms;ci.pColorBlendState=&blend;ci.pDynamicState=&ds;ci.layout=layouts[MotionKind];ci.renderPass=compositionPass;
     Check(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&ci,nullptr,&compositionPipeline),"native effects composition pipeline");
 }
-void CreateComposition() {
-    if(!independentBlendAvailable)throw std::runtime_error("independent attachment writes unavailable");
-    splitColour=MakeImage(width,height,VK_FORMAT_R16G16B16A16_SFLOAT,VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT,VK_IMAGE_ASPECT_COLOR_BIT);
-    if(velocityRequested)actorVelocity=MakeImage(width,height,VK_FORMAT_R16G16B16A16_SFLOAT,
-        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT,VK_IMAGE_ASPECT_COLOR_BIT);
-    const uint32_t count=actorVelocity.image?4:3;
+// Water resumes the same world targets it interrupted. A world draw after
+// pre-film UI must instead update both independently retained colours.
+void SelectWorldPass(VkRenderPassBeginInfo& info,bool split,bool load)const{
+    if(densityActive){
+        const auto& target=split?densitySplit:densityMain;
+        info.renderPass=load?target.load:target.clear;
+        info.framebuffer=target.framebuffer;
+    }else if(split&&sharedHdr&&!hdrCopied){
+        info.renderPass=load?sharedResumePass:sharedPass;
+        info.framebuffer=sharedFramebuffer;
+    }else if(split){
+        info.renderPass=load?splitResumePass:splitPass;
+        info.framebuffer=splitFramebuffer;
+    }else{
+        info.renderPass=load?resumePass:pass;
+        info.framebuffer=framebuffer;
+    }
+}
+void CreateWorldColourPass(bool shared,VkRenderPass& clear,VkRenderPass& load,VkFramebuffer& fb) {
+    const uint32_t count=2+uint32_t(!shared)+uint32_t(bool(actorVelocity.image));
     std::array<VkAttachmentDescription,4> a{};
     a[0].format=a[2].format=a[3].format=VK_FORMAT_R16G16B16A16_SFLOAT;a[1].format=VK_FORMAT_D32_SFLOAT;
     for(unsigned i=0;i<count;++i){a[i].samples=VK_SAMPLE_COUNT_1_BIT;a[i].loadOp=VK_ATTACHMENT_LOAD_OP_CLEAR;a[i].storeOp=VK_ATTACHMENT_STORE_OP_STORE;a[i].stencilLoadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;a[i].stencilStoreOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;a[i].initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;a[i].finalLayout=i==1?VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL:VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;}
-    const VkAttachmentReference refs[]{{0,a[0].finalLayout},{2,a[2].finalLayout},{3,a[3].finalLayout}},d{1,a[1].finalLayout};
-    VkSubpassDescription sub{};sub.pipelineBindPoint=VK_PIPELINE_BIND_POINT_GRAPHICS;sub.colorAttachmentCount=count-1;sub.pColorAttachments=refs;sub.pDepthStencilAttachment=&d;
+    const VkAttachmentReference refs[]{{0,a[0].finalLayout},{shared?VK_ATTACHMENT_UNUSED:2u,a[0].finalLayout},{shared?2u:3u,a[0].finalLayout}},d{1,a[1].finalLayout};
+    VkSubpassDescription sub{};sub.pipelineBindPoint=VK_PIPELINE_BIND_POINT_GRAPHICS;sub.colorAttachmentCount=actorVelocity.image?3:2;sub.pColorAttachments=refs;sub.pDepthStencilAttachment=&d;
     const uint32_t mask=3;VkRenderPassMultiviewCreateInfo mv{VK_STRUCTURE_TYPE_RENDER_PASS_MULTIVIEW_CREATE_INFO};mv.subpassCount=1;mv.pViewMasks=&mask;mv.correlationMaskCount=1;mv.pCorrelationMasks=&mask;
     VkSubpassDependency dep{};dep.srcSubpass=VK_SUBPASS_EXTERNAL;dep.dstSubpass=0;dep.srcStageMask=dep.dstStageMask=VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT|VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;dep.srcAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT|VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;dep.dstAccessMask=VK_ACCESS_COLOR_ATTACHMENT_READ_BIT|VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT|VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT|VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
     VkRenderPassCreateInfo pi{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};pi.pNext=&mv;pi.attachmentCount=count;pi.pAttachments=a.data();pi.subpassCount=1;pi.pSubpasses=&sub;pi.dependencyCount=1;pi.pDependencies=&dep;
-    Check(vkCreateRenderPass(device,&pi,nullptr,&splitPass),"world colour sidecar render pass");
+    Check(vkCreateRenderPass(device,&pi,nullptr,&clear),"world colour sidecar render pass");
     for(auto& attachment:a){attachment.loadOp=VK_ATTACHMENT_LOAD_OP_LOAD;attachment.initialLayout=attachment.finalLayout;}
-    Check(vkCreateRenderPass(device,&pi,nullptr,&splitResumePass),"world colour sidecar continuation");
-    const VkImageView views[]{color.view,depth.view,splitColour.view,actorVelocity.view};VkFramebufferCreateInfo fi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};fi.renderPass=splitPass;fi.attachmentCount=count;fi.pAttachments=views;fi.width=width;fi.height=height;fi.layers=1;
-    Check(vkCreateFramebuffer(device,&fi,nullptr,&splitFramebuffer),"world colour sidecar framebuffer");
+    Check(vkCreateRenderPass(device,&pi,nullptr,&load),"world colour sidecar continuation");
+    const VkImageView views[]{color.view,depth.view,shared?actorVelocity.view:splitColour.view,actorVelocity.view};VkFramebufferCreateInfo fi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};fi.renderPass=clear;fi.attachmentCount=count;fi.pAttachments=views;fi.width=width;fi.height=height;fi.layers=1;
+    Check(vkCreateFramebuffer(device,&fi,nullptr,&fb),"world colour sidecar framebuffer");
+}
+void CreateComposition() {
+    if(!independentBlendAvailable)throw std::runtime_error("independent attachment writes unavailable");
+    splitColour=MakeImage(width,height,VK_FORMAT_R16G16B16A16_SFLOAT,VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT,VK_IMAGE_ASPECT_COLOR_BIT);
+    if(velocityRequested)actorVelocity=MakeImage(width,height,VK_FORMAT_R16G16B16A16_SFLOAT,
+        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT,VK_IMAGE_ASPECT_COLOR_BIT);
+    CreateWorldColourPass(false,splitPass,splitResumePass,splitFramebuffer);
+    if(sharedHdr)CreateWorldColourPass(true,sharedPass,sharedResumePass,sharedFramebuffer);
     const uint32_t* code[]{shaders::world_split_frag,shaders::terrain_split_frag,shaders::sky_split_frag,shaders::world_solid_split_frag,shaders::terrain_solid_split_frag,shaders::water_split_frag,shaders::terrain_fused_split_frag,shaders::terrain_fused_solid_split_frag,shaders::composition_split_frag};
     const size_t bytes[]{sizeof(shaders::world_split_frag),sizeof(shaders::terrain_split_frag),sizeof(shaders::sky_split_frag),sizeof(shaders::world_solid_split_frag),sizeof(shaders::terrain_solid_split_frag),sizeof(shaders::water_split_frag),sizeof(shaders::terrain_fused_split_frag),sizeof(shaders::terrain_fused_solid_split_frag),sizeof(shaders::composition_split_frag)};
     const uint32_t* velocityCode[]{shaders::world_split_velocity_frag,shaders::terrain_split_velocity_frag,shaders::sky_split_velocity_frag,shaders::world_solid_split_velocity_frag,shaders::terrain_solid_split_velocity_frag,shaders::water_split_velocity_frag,shaders::terrain_fused_split_velocity_frag,shaders::terrain_fused_solid_split_velocity_frag,shaders::composition_split_frag};
@@ -153,6 +181,27 @@ void RetainWorldDepth(){
     vkCmdPipelineBarrier(command,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,0,0,nullptr,0,nullptr,2,barriers.data());
     worldDepthReady=worldDepthInitialized=true;
 }
+// The HUD is the first draw whose colour differs between the projections.
+void CopyWorldColourBeforeUi(){
+    if(!splitFrame||!sharedHdr||hdrCopied)return;
+    Phase(Snapshot);
+    PostBarrier(color,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+        VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,VK_ACCESS_TRANSFER_READ_BIT,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT);
+    PostBarrier(splitColour,VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT);
+    VkImageCopy copy{};
+    copy.srcSubresource=copy.dstSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,2};
+    copy.extent={width,height,1};
+    vkCmdCopyImage(command,color.image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,splitColour.image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&copy);
+    const auto access=VK_ACCESS_COLOR_ATTACHMENT_READ_BIT|VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    PostBarrier(color,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        VK_ACCESS_TRANSFER_READ_BIT,access,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
+    PostBarrier(splitColour,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        VK_ACCESS_TRANSFER_WRITE_BIT,access|VK_ACCESS_SHADER_READ_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+    hdrCopied=true;
+    if(fqperf::capture.recording)++fqperf::capture.current.hdrWorldCopies;
+}
 void AcquireComposition() {
     XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};CheckXr(Proc<PFN_xrAcquireSwapchainImage>(xrInstance,"xrAcquireSwapchainImage")(compositionChain,&ai,&compositionIndex),"acquire effects layer");
     XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};wi.timeout=XR_INFINITE_DURATION;
@@ -162,12 +211,15 @@ void AcquireComposition() {
 }
 void ComposeSplit() {
     Phase(Composition);
-    PostBarrier(splitColour,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+    const bool separate=!sharedHdr||hdrCopied;
+    if(separate)PostBarrier(splitColour,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT|VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT,
+        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT|VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
     const auto& shader=shaders::programs[8];const auto align=std::max<VkDeviceSize>(16,properties.limits.minUniformBufferOffsetAlignment);cursor=(cursor+align-1)&~(align-1);
     if(cursor+shader.uniformSize>arena.size)throw std::runtime_error("composition uniform capacity exhausted");
     auto* bytes=static_cast<uint8_t*>(arena.mapped)+cursor;std::memset(bytes,0,shader.uniformSize);
     for(size_t i=0;i<shader.fieldCount;++i){const auto& f=shader.fields[i];const auto v=splitPostValues.find(f.name);if(v==splitPostValues.end())continue;if(f.integer){const int n=int(v->second[0]);std::memcpy(bytes+f.offset,&n,4);}else std::memcpy(bytes+f.offset,v->second.data(),std::min<size_t>(f.components,v->second.size())*4);}
-    const std::vector<VkDescriptorImageInfo> images{{clamped,splitColour.view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},{nearest,adapted[adaptIndex].image.view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},{clamped,bloom[1].image.view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},{nearest,Finished().image.view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+    const std::vector<VkDescriptorImageInfo> images{{clamped,separate?splitColour.view:color.view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},{nearest,adapted[adaptIndex].image.view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},{clamped,bloom[1].image.view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},{nearest,Finished().image.view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
     const auto set=Descriptor(MotionKind,shader.uniformSize,images);const uint32_t offset=uint32_t(cursor);cursor+=shader.uniformSize;
     VkRenderPassBeginInfo bi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};bi.renderPass=compositionPass;bi.framebuffer=compositionFrames[acquiredColor*compositionViews.size()+compositionIndex];bi.renderArea.extent={width,height};BeginPass(Composition,bi);
     const VkViewport viewport{0,0,float(width),float(height),0,1};const VkRect2D scissor{{0,0},{width,height}};vkCmdSetViewport(command,0,1,&viewport);vkCmdSetScissor(command,0,1,&scissor);
