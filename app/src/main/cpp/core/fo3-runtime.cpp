@@ -1163,7 +1163,20 @@ uint64_t Q2017SharedMeshKey(const GpuObject& gpu) {
     return hash == 0u ? 1u : hash;
 }
 
-bool Q2017CanShareGeometry(const GpuObject& gpu) {
+bool StaticDecalBatchesEnabled() {
+#if defined(FQ_ENABLE_VULKAN) && defined(__ANDROID__)
+    static const bool enabled=[] {
+        char value[PROP_VALUE_MAX]{};
+        __system_property_get("debug.falloutquest.decal_batch",value);
+        return std::strcmp(value,"0")!=0;
+    }();
+    return enabled;
+#else
+    return false;
+#endif
+}
+
+bool Q2017CanShareGeometry(const GpuObject& gpu,bool exteriorPlacement) {
     const bool authoredStatic =
         gpu.baseRecordType == "STAT" ||
         gpu.baseRecordType == "SCOL" ||
@@ -1174,7 +1187,9 @@ bool Q2017CanShareGeometry(const GpuObject& gpu) {
     return authoredStatic &&
            !gpu.q1990NativeLod &&
            !gpu.alphaBlend &&
-           !gpu.decalQ1170 &&
+           (!gpu.decalQ1170 || (exteriorPlacement && StaticDecalBatchesEnabled() &&
+                (gpu.baseRecordType=="STAT" || gpu.baseRecordType=="SCOL") &&
+                gpu.zBufferTestQ1200 && gpu.zBufferWriteQ1200 && !gpu.skinMode)) &&
            !gpu.externalEmittanceFlagQ1380 &&
            gpu.vertexCount > 0 &&
            !gpu.modelPath.empty();
@@ -3046,7 +3061,7 @@ bool UploadCpuObject(CpuObject& cpu, float centerX, float centerY, float floorZ,
     gpu.q236UniqueVertices=static_cast<GLsizei>(q1960ExpandedFloatCount/FLOATS_PER_VERTEX);
     // Preserve triangle-corner count semantics for all existing metrics.
     gpu.vertexCount=q236Indexed?static_cast<GLsizei>(cpu.mesh.indices.size()):gpu.q236UniqueVertices;
-    gpu.q2017SharedCandidate = Q2017CanShareGeometry(gpu);
+    gpu.q2017SharedCandidate = Q2017CanShareGeometry(gpu,cpu.placement.hasExteriorGrid && cpu.placement.modelStage<0);
     gpu.q2017SharedMeshKey = gpu.q2017SharedCandidate
         ? Q2017SharedMeshKey(gpu) : 0u;
 
@@ -8135,6 +8150,8 @@ struct Q2017FrameBatches {
     const GpuObject* storage = nullptr;
     size_t objectCount = 0;
     std::vector<const GpuObject*> candidates, singles, groupFallbacks;
+    struct DecalRun {size_t first; Q2017InstanceBatch batch;};
+    std::vector<DecalRun> decalRuns;
     std::vector<Q2017InstanceBatch> batches;
     std::vector<int> reflectiveBatchByObject;
     std::vector<float> matrices;
@@ -8240,6 +8257,57 @@ void DrawInstanceBatch(const Q2017FrameBatches& cache,const Q2017InstanceBatch& 
     gInstanceCountQ2017=0;
 }
 
+// Keep decals in the singles stream. A run can replace its exact input span,
+// but must never cross another material or move past ordinary instanced draws.
+bool BatchableDecal(const GpuObject& o) {
+    return o.decalQ1170 && o.q2017SharedGeometry && o.scriptVisible &&
+        !o.nonvisualResident && !o.scriptAnimated && !o.q2400SwingDoor && !o.q220LooseObject &&
+        !o.q230NpcActor && !o.q210PlayerBody && !o.physicalWeapon && !o.skinMode &&
+        !o.geneScreen && !o.pipScreen && !o.alphaBlend && o.zBufferTestQ1200 && o.zBufferWriteQ1200 &&
+        !o.externalEmittanceFlagQ1380 && !o.externalEmittanceEnabledQ1380 && !o.q1990NativeLod &&
+        (o.baseRecordType=="STAT" || o.baseRecordType=="SCOL") && o.vao && o.vertexCount>0;
+}
+bool SameDecalMaterial(const GpuObject& a,const GpuObject& b) {
+    // A shared VAO identifies the authored shape. Compare the live uniforms
+    // as well because references can carry different fade flags or UV edits.
+    auto state=[](const GpuObject& o) {
+        return std::tie(o.vao,o.vbo,o.q236IndexBuffer,o.q236Indexed,o.vertexCount,
+            o.diffuse,o.normal,o.glow,o.environmentCube,o.environmentMask,
+            o.realNormal,o.realGlow,o.realEnvironmentMask,o.environmentEnabledQ2050,
+            o.environmentMapScaleQ2050,o.alphaTest,o.alphaThreshold,o.materialAlpha,
+            o.glossiness,o.emissiveMult,o.specularEnabled,o.noLighting,o.noLightingFalloff,
+            o.useVertexColor,o.useVertexAlpha,o.stencilDrawModePresent,o.stencilDrawMode,
+            o.q2024TerrainLod,o.q2025LandscapeRock,o.q2025VisibleWhenDistant,o.sceneryProbeGroup);
+    };
+    return a.q2016BatchKey==b.q2016BatchKey && state(a)==state(b) &&
+        !std::memcmp(a.scriptDiffuseRows,b.scriptDiffuseRows,sizeof(a.scriptDiffuseRows)) &&
+        !std::memcmp(a.specularColor,b.specularColor,sizeof(a.specularColor)) &&
+        !std::memcmp(a.emissiveColor,b.emissiveColor,sizeof(a.emissiveColor)) &&
+        !std::memcmp(a.noLightingFalloffParams,b.noLightingFalloffParams,sizeof(a.noLightingFalloffParams));
+}
+void PrepareDecalRuns(Q2017FrameBatches& cache) {
+    cache.decalRuns.clear();
+    if (gWaterReflectionPassQ2090 || !gExteriorStreamingActiveQ1890 ||
+        gFo3Environment.interior || !StaticDecalBatchesEnabled()) return;
+    for (size_t first=0;first<cache.singles.size();) {
+        const auto& representative=*cache.singles[first];
+        size_t end=first+1;
+        if (BatchableDecal(representative)) {
+            while (end<cache.singles.size() && BatchableDecal(*cache.singles[end]) &&
+                   SameDecalMaterial(representative,*cache.singles[end])) ++end;
+        }
+        if (end-first>1) {
+            const auto matrixBase=cache.matrices.size();
+            for (size_t i=first;i<end;++i) {
+                const float* m=cache.singles[i]->q2017RelativeMatrix;
+                cache.matrices.insert(cache.matrices.end(),m,m+16);
+            }
+            cache.decalRuns.push_back({first,{&representative,matrixBase,GLsizei(end-first),-1}});
+        }
+        first=end;
+    }
+}
+
 void Q2017RenderOpaqueDetailedInstanced() {
     const auto prepareStarted = fqopaque::Clock::now();
     auto& cache = gWaterReflectionPassQ2090 ? gMirrorBatches : gMainBatches;
@@ -8321,6 +8389,7 @@ void Q2017RenderOpaqueDetailedInstanced() {
             }
             first = end;
         }
+        PrepareDecalRuns(cache);
         if (!gWaterReflectionPassQ2090) fqopaque::preparationUs += fqopaque::Micros(prepareStarted);
         if (!cache.matrices.empty()) {
             fqopaque::SubmissionScope uploadScope;
@@ -8345,7 +8414,30 @@ void Q2017RenderOpaqueDetailedInstanced() {
     const bool previousPrevalidation=gQ230DetailedObjectPrevalidated;
     gQ230DetailedObjectPrevalidated=true;
     auto* profile = gWaterReflectionPassQ2090 ? nullptr : fqperf::capture.SampleFallback();
-    for (const GpuObject* object : singles) {
+    size_t nextDecalRun=0, decalInstances=0, decalDraws=0;
+    if (fqperf::capture.recording && !gWaterReflectionPassQ2090)
+        fqperf::capture.current.decalBatchEnabled=StaticDecalBatchesEnabled();
+    for (size_t i=0;i<singles.size();++i) {
+        if (nextDecalRun<cache.decalRuns.size() && cache.decalRuns[nextDecalRun].first==i) {
+            const auto& batch=cache.decalRuns[nextDecalRun++].batch;
+            // The preparation is stereo-wide; retain the single-draw culling
+            // result in this pass, falling back if any member fails.
+            if (std::all_of(singles.begin()+i,singles.begin()+i+batch.count,[](const auto* o){
+                    return o->scriptVisible && Q2015AabbVisible(*o) && !Q241Hidden(*o);
+                })) {
+                glEnable(GL_DEPTH_TEST);
+                glDepthMask(GL_TRUE);
+                const auto before=fqgl::counters.draws;
+                DrawInstanceBatch(cache,batch,false);
+                if (fqgl::counters.draws>before) {
+                    ++decalDraws;
+                    decalInstances+=batch.count;
+                }
+                i+=batch.count-1;
+                continue;
+            }
+        }
+        const auto* object=singles[i];
         if (!object) continue;
         if (object->zBufferTestQ1200) glEnable(GL_DEPTH_TEST);
         else glDisable(GL_DEPTH_TEST);
@@ -8378,7 +8470,11 @@ void Q2017RenderOpaqueDetailedInstanced() {
         }
     }
 
-    size_t actualInstancedDraws=0;
+    if (fqperf::capture.recording && !gWaterReflectionPassQ2090) {
+        fqperf::capture.current.decalBatchDraws+=decalDraws;
+        fqperf::capture.current.decalDrawsSaved+=decalInstances-decalDraws;
+    }
+    size_t actualInstancedDraws=decalDraws;
     for (const Q2017InstanceBatch& batch : batches) {
         if (!batch.representative || batch.count <= 0) continue;
         if (batch.representative->zBufferTestQ1200)
@@ -8395,7 +8491,7 @@ void Q2017RenderOpaqueDetailedInstanced() {
     }
 
     if (fqopaque::measuring && !gWaterReflectionPassQ2090) {
-        fqopaque::detailedWork = {visible, instancedObjects, actualInstancedDraws, fallbackDraws};
+        fqopaque::detailedWork = {visible, instancedObjects+decalInstances, actualInstancedDraws, fallbackDraws};
     }
     static uint64_t q2017EyePasses = 0u;
     ++q2017EyePasses;

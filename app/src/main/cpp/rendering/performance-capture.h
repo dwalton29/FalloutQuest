@@ -74,6 +74,8 @@ struct Frame {
     uint32_t physicsDiscardedTicks=0,propSweepsSkipped=0;
     std::array<uint64_t,4> submittedCorners{};
     uint32_t reflectiveBatchSavings=0;
+    int decalBatchEnabled=-1;
+    uint32_t decalBatchDraws=0,decalDrawsSaved=0;
     uint32_t fallbackIneligibleDraws=0,fallbackUnmatchedDraws=0,fallbackMergedExtraShapes=0;
     uint64_t opaqueNifCorners=0,compactNifCorners=0;
     uint32_t opaqueSetupDraws=0,opaqueTextureReuses=0,opaquePipelineReuses=0,opaqueUniformReuses=0;
@@ -170,7 +172,7 @@ struct Session {
         for(unsigned i=0;i<current.bulletTicks.size();++i)
             for(const auto* name:{"StepMs","AwakeBodies","AwakeDebris","AwakeLimbs","ContactManifolds","ContactPoints","RagdollJoints","SupportedDebris","QuietDebris","ActiveRigs","SupportedRigs","QuietRigs"})
                 std::fprintf(f,",bulletTick%u%s",i+1,name);
-        std::fprintf(f,",exactActorCorners,exactMotionCorners,sceneryProbePhase,tireInputCorners,sandbagInputCorners,reflectiveBatchSavings,opaqueSetupDraws,opaqueTextureReuses,opaquePipelineReuses,opaqueUniformReuses,opaqueNifCorners,compactNifCorners,fallbackIneligibleDraws,fallbackUnmatchedDraws,fallbackMergedExtraShapes,fallbackProfile\n");
+        std::fprintf(f,",exactActorCorners,exactMotionCorners,sceneryProbePhase,tireInputCorners,sandbagInputCorners,reflectiveBatchSavings,opaqueSetupDraws,opaqueTextureReuses,opaquePipelineReuses,opaqueUniformReuses,opaqueNifCorners,compactNifCorners,fallbackIneligibleDraws,fallbackUnmatchedDraws,fallbackMergedExtraShapes,decalBatchEnabled,decalBatchDraws,decalDrawsSaved,fallbackProfile\n");
         for(size_t i=0;i<size;++i) {
             const auto& v=frames[i];
             std::fprintf(f,"%llu,%d,%d,%d,%d,%d,%u,%u,%.3f,%u,%u,%u,%u,%u,%u,%u,%u,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%.3f,%.3f,%.3f",
@@ -219,6 +221,7 @@ struct Session {
                 v.sceneryProbePhase,(unsigned long long)v.sceneryProbeInput[0],(unsigned long long)v.sceneryProbeInput[1],v.reflectiveBatchSavings,v.opaqueSetupDraws,
                 v.opaqueTextureReuses,v.opaquePipelineReuses,v.opaqueUniformReuses,(unsigned long long)v.opaqueNifCorners,(unsigned long long)v.compactNifCorners,
                 v.fallbackIneligibleDraws,v.fallbackUnmatchedDraws,v.fallbackMergedExtraShapes);
+            std::fprintf(f,"%d,%u,%u,",v.decalBatchEnabled,v.decalBatchDraws,v.decalDrawsSaved);
             auto sample=fallbackProfiles.find(i);
             if(sample!=fallbackProfiles.end())sample->second.Write(f);
             std::fputc('\n',f);
