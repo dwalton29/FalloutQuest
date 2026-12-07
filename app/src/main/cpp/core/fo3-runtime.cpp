@@ -559,6 +559,7 @@ struct CpuObject {
     float q1960MinY = 0.0f, q1960MaxY = 0.0f;
     float q1960MinZ = 0.0f, q1960MaxZ = 0.0f;
     uint32_t q2016ShapeIndex = 0u;
+    uint32_t mergedExtraShapes = 0;
     std::shared_ptr<const fo3dooranim::Asset> q2401DoorAnimation;
     int q2401AnimationBone = -1;
 };
@@ -679,6 +680,7 @@ struct GpuObject {
     float minY = 0.0f, maxY = 0.0f;
     float minZ = 0.0f, maxZ = 0.0f;
     uint32_t q2016ShapeIndex = 0u;
+    uint32_t mergedExtraShapes = 0;
     uint64_t q2016BatchKey = 0u;
     float q2016PlacementMatrix[16]{
         1,0,0,0,
@@ -1154,6 +1156,7 @@ uint64_t Q2017SharedMeshKey(const GpuObject& gpu) {
                 (hash << 6u) + (hash >> 2u);
     };
     mix(gpu.q2016ShapeIndex);
+    if(gpu.mergedExtraShapes)mix(gpu.mergedExtraShapes);
     mix(static_cast<uint64_t>(gpu.vertexCount));
     mix(static_cast<uint64_t>(gpu.q236Indexed));
     mix(static_cast<uint64_t>(gpu.q236UniqueVertices));
@@ -2240,6 +2243,10 @@ std::shared_ptr<const fo3doorpick::Bounds> LoadFo3DoorActivation(const std::stri
 
 bool Q74ShouldSkipPlacement(const Fo3WorldPlacement& placement);
 
+#ifdef FQ_ENABLE_VULKAN
+#include "rendering/fo3-static-shape-merge.inc"
+#endif
+
 bool BuildCpuObjects(const Fo3WorldPlacement& placement, std::vector<CpuObject>& outs,
                      bool requireComplete = false, bool keepWeaponReloadProp = false) {
     outs.clear();
@@ -2378,6 +2385,12 @@ bool BuildCpuObjects(const Fo3WorldPlacement& placement, std::vector<CpuObject>&
         outs.push_back(std::move(out));
         ++shapeIndex;
     }
+#ifdef FQ_ENABLE_VULKAN
+    if (placement.hasExteriorGrid && placement.modelStage < 0 && !rigidBody &&
+        (placement.baseRecordType == "STAT" || placement.baseRecordType == "SCOL") &&
+        outs.size() > 1 && StaticShapeMergeEnabled())
+        MergeStaticShapeRuns(outs);
+#endif
     return !outs.empty();
 }
 
@@ -2807,6 +2820,7 @@ bool UploadCpuObject(CpuObject& cpu, float centerX, float centerY, float floorZ,
         (cpu.placement.referenceRecordFlags &
          Q2025_FLAG_HIGH_PRIORITY_LOD) != 0u;
     gpu.q2016ShapeIndex = cpu.q2016ShapeIndex;
+    gpu.mergedExtraShapes = cpu.mergedExtraShapes;
     gpu.q2401DoorAnimation=cpu.q2401DoorAnimation;
     gpu.scriptAnimated=bool(cpu.q2401DoorAnimation)&&cpu.placement.baseRecordType!="DOOR";
     gpu.q2401AnimationBone=cpu.q2401AnimationBone;
@@ -3119,6 +3133,7 @@ bool UploadCpuObject(CpuObject& cpu, float centerX, float centerY, float floorZ,
                      (q2016Hash << 6u) + (q2016Hash >> 2u);
     };
     q2016Mix(gpu.q2016ShapeIndex);
+    if(gpu.mergedExtraShapes)q2016Mix(gpu.mergedExtraShapes);
     q2016Mix(static_cast<uint64_t>(gpu.vertexCount));
     q2016Mix(static_cast<uint64_t>(gpu.q236Indexed));
     q2016Mix(static_cast<uint64_t>(gpu.q236UniqueVertices));
@@ -8324,7 +8339,12 @@ void Q2017RenderOpaqueDetailedInstanced() {
         glDepthMask(object->zBufferWriteQ1200 ? GL_TRUE : GL_FALSE);
         const auto before=fqgl::counters.draws;
         DrawSceneObject(*object);
-        fallbackDraws += fqgl::counters.draws-before;
+        const auto emitted = fqgl::counters.draws-before;
+        fallbackDraws += emitted;
+        if (fqperf::capture.recording && !gWaterReflectionPassQ2090 && emitted) {
+            ++fqperf::capture.current.fallbackIneligibleDraws;
+            fqperf::capture.current.fallbackMergedExtraShapes += object->mergedExtraShapes;
+        }
     }
     for (const GpuObject* object : groupFallbacks) {
         if (!object) continue;
@@ -8333,7 +8353,12 @@ void Q2017RenderOpaqueDetailedInstanced() {
         glDepthMask(object->zBufferWriteQ1200 ? GL_TRUE : GL_FALSE);
         const auto before=fqgl::counters.draws;
         DrawSceneObject(*object);
-        fallbackDraws += fqgl::counters.draws-before;
+        const auto emitted = fqgl::counters.draws-before;
+        fallbackDraws += emitted;
+        if (fqperf::capture.recording && !gWaterReflectionPassQ2090 && emitted) {
+            ++fqperf::capture.current.fallbackUnmatchedDraws;
+            fqperf::capture.current.fallbackMergedExtraShapes += object->mergedExtraShapes;
+        }
     }
 
     size_t actualInstancedDraws=0;
