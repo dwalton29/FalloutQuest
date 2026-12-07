@@ -150,7 +150,7 @@ bool MotionBind(const MotionConstants& constants,const std::vector<VkDescriptorI
     vkCmdBindPipeline(command,VK_PIPELINE_BIND_POINT_GRAPHICS,MotionPipeline(pipeline));
     vkCmdBindDescriptorSets(command,VK_PIPELINE_BIND_POINT_GRAPHICS,layouts[MotionKind],0,1,&set,1,&offset);return true;
 }
-struct PreparedMotion {const fqmotion::Draw* draw;const fqspacewarp::Drawable* shape;const fqspacewarp::Drawable* previous;VkImageView previousPalette;VkDeviceSize previousOffset;};
+struct PreparedMotion {const fqmotion::Draw* draw;const fqspacewarp::Drawable* shape;const fqspacewarp::Drawable* previous;VkImageView previousPalette;VkDeviceSize previousOffset;VkBuffer cached{},cachedPrevious{};};
 std::vector<PreparedMotion> PrepareMotion(const fqmotion::Capture& capture) {
     inlineMotionCount=0;
     const auto serial=capture.history->CurrentFrame().serial;
@@ -175,6 +175,17 @@ std::vector<PreparedMotion> PrepareMotion(const fqmotion::Capture& capture) {
             const auto bytes=previous->deformedPositions.size()*sizeof(float);cursor=(cursor+15)&~VkDeviceSize(15);
             if(bytes>fqspacewarp::History::MaxHistoryBytes||cursor+bytes>arena.size)continue;
             previousOffset=cursor;std::memcpy(static_cast<uint8_t*>(arena.mapped)+cursor,previous->deformedPositions.data(),bytes);cursor+=bytes;motionUploads+=bytes;
+        }
+        if(draw.skinMode==2&&!draw.alphaTest&&shape->deformedPositions.empty()&&previous->deformedPositions.empty()){
+            const auto cache=bodies.find(draw.mesh);
+            if(cache!=bodies.end()&&cache->second.lastUse==submissionSerial+1){
+                auto currentStream=PosedFor(cache->second,shape->palette);
+                auto previousStream=PosedFor(cache->second,previous->palette);
+                if(currentStream&&previousStream){
+                    prepared.push_back({&draw,shape,previous,white.view,0,currentStream,previousStream});
+                    continue;
+                }
+            }
         }
         if(draw.skinMode){
             if(!mesh->second.skin.buffer||!textures.count(draw.paletteTexture)||previous->palette.empty()||previous->palette.size()!=shape->palette.size())continue;
@@ -206,16 +217,16 @@ bool DynamicMotion(const fqmotion::Capture& capture,const std::vector<PreparedMo
     bool complete=true;
     for(const auto& item:prepared){
         const auto& d=*item.draw;const auto& m=meshes.at(d.mesh);
-        c.model=item.shape->model;c.previousModel=item.previous->model;c.flags={float(d.skinMode),float(d.alphaTest),float(d.vertexAlpha),d.alpha};c.target[2]=d.threshold;
+        c.model=item.shape->model;c.previousModel=item.previous->model;c.flags={item.cached?0.f:float(d.skinMode),float(d.alphaTest),float(d.vertexAlpha),d.alpha};c.target[2]=d.threshold;
         c.headClearance=d.headClearance;
         const auto diffuse=textures.find(d.diffuse);if(d.alphaTest&&diffuse==textures.end()){complete=false;continue;}
         images[1].imageView=diffuse==textures.end()?white.view:diffuse->second.view;
         images[1].sampler=diffuse==textures.end()?sampler:diffuse->second.repeatS?(diffuse->second.repeatT?sampler:horizontalRepeat):diffuse->second.repeatT?verticalRepeat:diffuse->second.clamp?clamped:sampler;
         images[2].imageView=d.skinMode?textures.at(d.paletteTexture).view:white.view;images[3].imageView=item.previousPalette;
-        const bool positions=!item.previous->deformedPositions.empty();const unsigned key=unsigned(d.cull)|(unsigned(d.clockwise)<<1)|(unsigned(d.decal)<<2)|(unsigned(d.skinMode!=0)<<3)|(unsigned(positions)<<4)|(unsigned(m.compact)<<6);
+        const bool positions=!item.previous->deformedPositions.empty();const unsigned key=unsigned(d.cull)|(unsigned(d.clockwise)<<1)|(unsigned(d.decal)<<2)|(unsigned(d.skinMode!=0&&!item.cached)<<3)|(unsigned(positions)<<4)|(unsigned(m.compact&&!item.cached)<<6);
         if(!MotionBind(c,images,key)){complete=false;continue;}
         if(d.decal)vkCmdSetDepthBias(command,-1,0,-.65f);
-        const VkBuffer buffers[]{m.vertices.buffer,d.skinMode?m.skin.buffer:m.vertices.buffer,positions?arena.buffer:m.vertices.buffer};const VkDeviceSize offsets[]{0,0,positions?item.previousOffset:0};
+        const VkBuffer buffers[]{item.cached?item.cached:m.vertices.buffer,d.skinMode?m.skin.buffer:m.vertices.buffer,item.cachedPrevious?item.cachedPrevious:positions?arena.buffer:m.vertices.buffer};const VkDeviceSize offsets[]{0,0,positions?item.previousOffset:0};
         vkCmdBindVertexBuffers(command,0,3,buffers,offsets);
         auto detail=geometryDetail?MeshDetailRange(m,d.detailTier,d.count):fqdetail::Range{};
         if(!detail.count&&d.skinMode&&!d.indexed&&uint32_t(d.count)==m.count){

@@ -48,7 +48,7 @@ inline constexpr const char* gpuPassNames[]={"native","detailed","npc","player",
     "alpha","environment","terrain","reflection","water","resolve","exposure",
     "post","bloom","depthCopy","sky","mirrorTerrain","hdrFirstPass","hdrContinuation"};
 static_assert(sizeof(gpuPassNames)/sizeof(*gpuPassNames)==GpuPassCount);
-inline constexpr const char* vkPassNames[]={"scene","sceneResume","ui","adapt","bloom","film","output","snapshot","depthCopy","overlay","motion","composition","motionGeometry"};
+inline constexpr const char* vkPassNames[]={"scene","sceneResume","ui","adapt","bloom","film","output","snapshot","depthCopy","overlay","motion","composition","motionGeometry","bodyPose"};
 inline constexpr unsigned VkPassCount=sizeof(vkPassNames)/sizeof(*vkPassNames);
 struct BulletTick {
     uint32_t awakeBodies=0,awakeDebris=0,awakeLimbs=0,contactManifolds=0,contactPoints=0,ragdollJoints=0;
@@ -75,7 +75,8 @@ struct Frame {
     std::array<uint64_t,4> submittedCorners{};
     uint32_t reflectiveBatchSavings=0;
     int sharedHdrActive=-1;
-    unsigned hdrWorldCopies=0;
+    unsigned hdrWorldCopies=0,bodyPoseVertices=0,bodyPoseHits=0;
+    uint64_t bodyPoseCorners=0;
     int sceneVelocityActive=-1;
     uint32_t motionDrawsAvoided=0;
     int distantActorEnabled=-1;
@@ -180,7 +181,7 @@ struct Session {
         for(unsigned i=0;i<current.bulletTicks.size();++i)
             for(const auto* name:{"StepMs","AwakeBodies","AwakeDebris","AwakeLimbs","ContactManifolds","ContactPoints","RagdollJoints","SupportedDebris","QuietDebris","ActiveRigs","SupportedRigs","QuietRigs"})
                 std::fprintf(f,",bulletTick%u%s",i+1,name);
-        std::fprintf(f,",exactActorCorners,exactMotionCorners,sceneryProbePhase,tireInputCorners,sandbagInputCorners,reflectiveBatchSavings,opaqueSetupDraws,opaqueTextureReuses,opaquePipelineReuses,opaqueUniformReuses,opaqueNifCorners,compactNifCorners,fallbackIneligibleDraws,fallbackUnmatchedDraws,fallbackMergedExtraShapes,decalBatchEnabled,decalBatchDraws,decalDrawsSaved,distantActorEnabled,actorBodyCorners,actorHeadCorners,actorCutoutCorners,actorOtherCorners,actorBodySaved,actorHeadSaved,actorCutoutSaved,actorOtherSaved,actorFullOrNearCorners,actorMidCorners,actorFarCorners,actorMotionSaved,sceneVelocityActive,motionDrawsAvoided,sharedHdrActive,hdrWorldCopies,fallbackProfile\n");
+        std::fprintf(f,",exactActorCorners,exactMotionCorners,sceneryProbePhase,tireInputCorners,sandbagInputCorners,reflectiveBatchSavings,opaqueSetupDraws,opaqueTextureReuses,opaquePipelineReuses,opaqueUniformReuses,opaqueNifCorners,compactNifCorners,fallbackIneligibleDraws,fallbackUnmatchedDraws,fallbackMergedExtraShapes,decalBatchEnabled,decalBatchDraws,decalDrawsSaved,distantActorEnabled,actorBodyCorners,actorHeadCorners,actorCutoutCorners,actorOtherCorners,actorBodySaved,actorHeadSaved,actorCutoutSaved,actorOtherSaved,actorFullOrNearCorners,actorMidCorners,actorFarCorners,actorMotionSaved,sceneVelocityActive,motionDrawsAvoided,sharedHdrActive,hdrWorldCopies,bodyPoseVertices,bodyPoseHits,bodyPoseCorners,fallbackProfile\n");
         for(size_t i=0;i<size;++i) {
             const auto& v=frames[i];
             std::fprintf(f,"%llu,%d,%d,%d,%d,%d,%u,%u,%.3f,%u,%u,%u,%u,%u,%u,%u,%u,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%.3f,%.3f,%.3f",
@@ -235,7 +236,7 @@ struct Session {
             for(auto n:v.actorPartSaved)std::fprintf(f,"%llu,",(unsigned long long)n);
             for(auto n:v.actorDistanceCorners)std::fprintf(f,"%llu,",(unsigned long long)n);
             std::fprintf(f,"%llu,",(unsigned long long)v.actorMotionSaved);
-            std::fprintf(f,"%d,%u,%d,%u,",v.sceneVelocityActive,v.motionDrawsAvoided,v.sharedHdrActive,v.hdrWorldCopies);
+            std::fprintf(f,"%d,%u,%d,%u,%u,%u,%llu,",v.sceneVelocityActive,v.motionDrawsAvoided,v.sharedHdrActive,v.hdrWorldCopies,v.bodyPoseVertices,v.bodyPoseHits,(unsigned long long)v.bodyPoseCorners);
             auto sample=fallbackProfiles.find(i);
             if(sample!=fallbackProfiles.end())sample->second.Write(f);
             std::fputc('\n',f);

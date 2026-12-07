@@ -81,7 +81,7 @@ bool PackNifVertices(const float* source,size_t count,std::vector<CompactNifVert
     }
     return true;
 }
-struct MeshData {fqdetail::ActorPart actorPart=fqdetail::ActorPart::None;bool compact=false;Buffer vertices,indices,skin,detail;std::array<fqdetail::Range,3> detailRanges{};fqdetail::Range exactActor{};fqdetail::Family family{};uint32_t count=0,stride=0;};
+struct MeshData {std::vector<fqskin::PaletteRow> bodyPalette;uint32_t paletteTexture=0;uint64_t poseRevision=0;fqdetail::ActorPart actorPart=fqdetail::ActorPart::None;bool compact=false;Buffer vertices,indices,skin,detail;std::array<fqdetail::Range,3> detailRanges{};fqdetail::Range exactActor{};fqdetail::Family family{};uint32_t count=0,stride=0;};
 fqdetail::Range MeshDetailRange(const MeshData& mesh,int tier,uint32_t count){
     if(!mesh.detail.buffer||count!=mesh.count)return {};
     for(int i=std::min(tier,2);i>=0;--i)
@@ -202,7 +202,7 @@ public:
     uint64_t foveatedDraws=0,specializedDraws=0;
     uint64_t solidDraws=0,guardedDraws=0,worldDraws=0,landDraws=0,fusedLandDraws=0;
     VkQueryPool timestamps{};bool timestampSupported=false;uint32_t timestampBits=0;
-    enum GpuPass {Scene,SceneResume,Ui,Adapt,Bloom,Film,Output,Snapshot,DepthCopy,Overlay,Motion,Composition,MotionGeometry,PassCount};
+    enum GpuPass {Scene,SceneResume,Ui,Adapt,Bloom,Film,Output,Snapshot,DepthCopy,Overlay,Motion,Composition,MotionGeometry,BodyPose,PassCount};
     static_assert(PassCount==fqperf::VkPassCount);
     static constexpr uint32_t QueryCount=4096;
     struct GpuSpan {GpuPass kind;uint32_t begin,end;};
@@ -335,6 +335,7 @@ public:
         std::vector<GpuSpan> spans;
     };
     struct FrameSlot {
+        VkCommandBuffer poseCommands{};VkDescriptorPool poseDescriptors{};unsigned poseSets=0;
         VkCommandPool pool{};VkCommandBuffer command{};VkFence fence{};VkQueryPool queries{};
         Buffer arena,stereo;VkDescriptorPool descriptors{};
         std::unordered_map<DescriptorKey,VkDescriptorSet,DescriptorHash> cache;
@@ -374,7 +375,7 @@ public:
             Check(vkAllocateCommandBuffers(device,&ai,&slot.command),"buffered commands");
             VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};fi.flags=VK_FENCE_CREATE_SIGNALED_BIT;
             Check(vkCreateFence(device,&fi,nullptr,&slot.fence),"buffered fence");
-            slot.arena=MakeBuffer(32u*1024u*1024u,VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT|VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,true);
+            slot.arena=MakeBuffer(32u*1024u*1024u,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT|VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,true);
             slot.stereo=MakeBuffer(432,VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,true);slot.descriptors=MakeDescriptorPool();
             if(timestampSupported){VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};qi.queryType=VK_QUERY_TYPE_TIMESTAMP;qi.queryCount=QueryCount;
                 Check(vkCreateQueryPool(device,&qi,nullptr,&slot.queries),"buffered queries");}
@@ -382,6 +383,7 @@ public:
         contextsReady=true;
     }
     void DestroySlot(FrameSlot& slot) {
+        if(slot.poseDescriptors)vkDestroyDescriptorPool(device,slot.poseDescriptors,nullptr);
         Destroy(slot.arena);Destroy(slot.stereo);
         if(slot.descriptors)vkDestroyDescriptorPool(device,slot.descriptors,nullptr);
         if(slot.queries)vkDestroyQueryPool(device,slot.queries,nullptr);
@@ -812,6 +814,16 @@ public:
         CheckXr(Proc<PFN_xrCreateVulkanDeviceKHR>(xr,"xrCreateVulkanDeviceKHR")(xr,&xdci,&device,&result),"xrCreateVulkanDeviceKHR");Check(result,"Vulkan device");
         vkGetDeviceQueue(device,family,0,&queue);
         CreatePipelineCache();
+        poseEnabled=(it->queueFlags&VK_QUEUE_COMPUTE_BIT)!=0;
+#ifdef __ANDROID__
+        char poseProp[PROP_VALUE_MAX]{};
+        __system_property_get("debug.falloutquest.pose_cache",poseProp);
+        poseEnabled=poseEnabled&&std::strcmp(poseProp,"0")!=0;
+#endif
+        if(poseEnabled){
+            try{CreatePosePipeline();}
+            catch(const std::exception& e){VKLOG("FQVK body pose cache unavailable: %s",e.what());poseEnabled=false;}
+        }
         VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};pci.queueFamilyIndex=family;pci.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
         Check(vkCreateCommandPool(device,&pci,nullptr,&pool),"command pool");Check(vkCreateCommandPool(device,&pci,nullptr,&uploads),"upload command pool");
         VkCommandBufferAllocateInfo cai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};cai.commandPool=pool;cai.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;cai.commandBufferCount=1;
@@ -831,7 +843,7 @@ public:
         Check(vkCreateSampler(device,&sci,nullptr,&nearest),"palette sampler");
         const std::array<uint8_t,24> pixels{255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255};
         white=UploadTexture(1,1,pixels.data());cube=UploadTexture(1,1,pixels.data(),true);
-        arena=MakeBuffer(32u*1024u*1024u,VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT|VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,true);
+        arena=MakeBuffer(32u*1024u*1024u,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT|VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,true);
         stereo=MakeBuffer(432,VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,true);
         CreatePass();CreateDescriptors();
         if(timestampSupported){VkQueryPoolCreateInfo tci{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};tci.queryType=VK_QUERY_TYPE_TIMESTAMP;// Reserve a stereo-width slot for each timestamp. Some drivers
@@ -952,10 +964,12 @@ public:
         // Unused skin/instance inputs must still have defined attributes. The
         // probe rejects draws needing those streams rather than render bind poses.
         if(!key.terrain&&!key.sky&&!key.water&&!key.ui)for(uint32_t i=6;i<12;++i) {
-            const uint32_t stream=key.instanced&&i<10?1u:key.skinned&&i>=10?2u:0u;
+            const bool previousPose=key.inlineActor&&!key.skinned&&i==6;
+            const uint32_t stream=previousPose?1u:key.instanced&&i<10?1u:key.skinned&&i>=10?2u:0u;
             attributes.push_back({i,stream,VK_FORMAT_R32G32B32A32_SFLOAT,stream==1?(i-6)*16u:stream==2?(i-10)*16u:0u});
         }
         std::vector<VkVertexInputBindingDescription> bindings{binding};
+        if(key.inlineActor&&!key.skinned)bindings.push_back({1,72,VK_VERTEX_INPUT_RATE_VERTEX});
         if(key.instanced)bindings.push_back({1,64,VK_VERTEX_INPUT_RATE_INSTANCE});
         if(key.skinned)bindings.push_back({2,32,VK_VERTEX_INPUT_RATE_VERTEX});
         VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};vi.vertexBindingDescriptionCount=uint32_t(bindings.size());vi.pVertexBindingDescriptions=bindings.data();vi.vertexAttributeDescriptionCount=uint32_t(attributes.size());vi.pVertexAttributeDescriptions=attributes.data();
@@ -1094,6 +1108,7 @@ public:
         for(size_t i=0;i<pendingCount;++i)Draw(pending[i],run);
         pendingCount=0;
     }
+    #include "fo3-vulkan-pose-cache.inc"
     void Draw(const PendingDraw& item,OpaqueRun& run) {
         const auto& material=pending[item.materialSlot];
         const auto& draw=item.command;
@@ -1148,17 +1163,29 @@ public:
         const auto* current=prior?history->Current(draw.actorMotion):nullptr;
         key.inlineActor=current && current->palette.size()==prior->palette.size() && current->deformedPositions.empty() && prior->deformedPositions.empty() && !prior->palette.empty() &&
             prior->palette.size()<=64 && cursor+poseBytes+shaders::worldUniformSize+1024*1024<arena.size;
+        VkBuffer posed{},previousPosed{};
+        if(poseRecording&&opaqueNif&&skinned&&!key.instanced&&!genericShaders&&m.actorPart==fqdetail::ActorPart::Body&&
+           m.paletteTexture&&s.textures[6]==m.paletteTexture){
+            int skinMode=0;std::memcpy(&skinMode,material.uniforms.data()+p.skinOffset,4);
+            if(skinMode==2)posed=CacheBody(vao,m);
+            if(posed&&key.inlineActor){
+                previousPosed=PosedFor(bodies.at(vao),prior->palette);
+                if(!previousPosed||current->palette!=m.bodyPalette)posed={};
+            }
+            if(posed){key.skinned=false;key.compact=false;}
+            cursor=(cursor+alignment-1)&~(alignment-1);
+        }
         const size_t materialBytes=shaders::programs[kind].uniformSize;
         const size_t uniformBytes=materialBytes+(key.inlineActor?poseBytes:0);
         const bool reuseUniform=run.previous && !key.inlineActor && !run.pipeline.inlineActor && run.previous->materialSlot==item.materialSlot;
-        const size_t uploadBytes=reuseUniform?0:materialBytes+(key.inlineActor?192+64*prior->palette.size():0);
+        const size_t uploadBytes=reuseUniform?0:materialBytes+(key.inlineActor?192+(posed?0:64*prior->palette.size()):0);
         if(cursor+uploadBytes+instanceBytes>arena.size||draws>=8176){++skipped;++skipReasons[5];return;}
         if(!reuseUniform)std::memcpy(static_cast<uint8_t*>(arena.mapped)+cursor,material.uniforms.data(),materialBytes);
         if(key.inlineActor){
             auto* pose=static_cast<uint8_t*>(arena.mapped)+cursor+materialBytes;
             std::memcpy(pose,history->PreviousFrame().viewProjection.data(),128);
             std::memcpy(pose+128,prior->model.data(),64);
-            for(size_t i=0;i<prior->palette.size();++i)std::memcpy(pose+192+i*64,prior->palette[i].data(),64);
+            if(!posed)for(size_t i=0;i<prior->palette.size();++i)std::memcpy(pose+192+i*64,prior->palette[i].data(),64);
         }
         if(p.ui&&postDone&&!offscreen)for(const auto& field:p.fields)if(!std::strcmp(field.field.name,"uTint")){
             auto* tint=reinterpret_cast<float*>(static_cast<uint8_t*>(arena.mapped)+cursor+field.field.offset);
@@ -1232,7 +1259,10 @@ public:
             }
         }
         if(key.offset)vkCmdSetDepthBias(command,s.offsetUnits,0,s.offsetFactor);
-        const VkDeviceSize zero=0;vkCmdBindVertexBuffers(command,0,1,&m.vertices.buffer,&zero);
+        const VkDeviceSize zero=0;
+        const VkBuffer vertexBuffer=posed?posed:m.vertices.buffer;
+        vkCmdBindVertexBuffers(command,0,1,&vertexBuffer,&zero);
+        if(posed&&previousPosed)vkCmdBindVertexBuffers(command,1,1,&previousPosed,&zero);
         if(key.skinned)vkCmdBindVertexBuffers(command,2,1,&m.skin.buffer,&zero);
         if(key.instanced)vkCmdBindVertexBuffers(command,1,1,&arena.buffer,&instanceOffset);
         fqdetail::Range detail{};
@@ -1240,7 +1270,7 @@ public:
            !key.strip && !indexFirst && !first) {
             detail=MeshDetailRange(m,draw.detailTier,uint32_t(count));
         }
-        if(!detail.count&&key.skinned&&!type&&!first&&!key.strip&&uint32_t(count)==m.count){
+        if(!detail.count&&skinned&&!type&&!first&&!key.strip&&uint32_t(count)==m.count){
             detail=m.exactActor;
             if(fqperf::capture.recording)fqperf::capture.current.exactActorCorners+=uint64_t(detail.count)*instances;
         }
@@ -1252,10 +1282,11 @@ public:
         else if(type){vkCmdBindIndexBuffer(command,m.indices.buffer,0,VK_INDEX_TYPE_UINT32);vkCmdDrawIndexed(command,count,instances,indexFirst,0,0);}
         else vkCmdDraw(command,count,instances,first,0);
         const uint64_t corners=uint64_t(detail.count?detail.count:count)*instances;
+        if(posed&&fqperf::capture.recording)fqperf::capture.current.bodyPoseCorners+=corners;
         ++draws;vertices+=corners;
         if(key.inlineActor)integratedActors.insert(draw.actorMotion);
         if(fqperf::capture.recording){
-            const size_t bucket=offscreen?3:key.skinned?2:p.terrain?1:kind==0?0:3;
+            const size_t bucket=offscreen?3:skinned?2:p.terrain?1:kind==0?0:3;
             fqperf::capture.current.submittedCorners[bucket]+=corners;
             if(!offscreen && kind==0 && m.actorPart!=fqdetail::ActorPart::None){
                 auto& frame=fqperf::capture.current;
@@ -1598,7 +1629,13 @@ public:
         VkMemoryBarrier ordered{VK_STRUCTURE_TYPE_MEMORY_BARRIER};ordered.srcAccessMask=VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT;
         ordered.dstAccessMask=VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT;
         vkCmdPipelineBarrier(command,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,1,&ordered,0,nullptr,0,nullptr);
-        if(timestamps){vkCmdResetQueryPool(command,timestamps,0,passTiming?QueryCount:4);vkCmdWriteTimestamp(command,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,timestamps,0);}
+        BeginPoses();
+        if(timestamps){
+            auto first=poseRecording?frameSlots[activeSlot].poseCommands:command;
+            vkCmdResetQueryPool(first,timestamps,0,passTiming?QueryCount:4);
+            vkCmdWriteTimestamp(first,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,timestamps,0);
+            if(poseRecording)queryCursor=8;
+        }
         begun=true;
     }
     void Begin(const float* left,const float* right,const float* le,const float* re,bool loading=false,const float* horizon=nullptr,bool split=false) {
@@ -1646,7 +1683,12 @@ public:
         if(timestamps)vkCmdWriteTimestamp(command,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,timestamps,2);
         Check(vkEndCommandBuffer(command),"end frame");Check(vkResetFences(device,1,&fence),"reset frame fence");
         FlushUploads(); // Same graphics queue; upload barriers precede every consuming frame.
-        VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};si.commandBufferCount=1;si.pCommandBuffers=&command;
+        const VkCommandBuffer commands[]{frameSlots[activeSlot].poseCommands,command};
+        if(poseRecording){
+            if(poseDispatched&&timestamps&&passTiming)vkCmdWriteTimestamp(commands[0],VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,timestamps,6);
+            Check(vkEndCommandBuffer(commands[0]),"end body pose commands");
+        }
+        VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};si.commandBufferCount=poseRecording?2:1;si.pCommandBuffers=poseRecording?commands:commands+1;
         Check(vkQueueSubmit(queue,1,&si,fence),"submit world probe");
         recordSpanUs=NowUs()-recordStarted;
         auto& slot=frameSlots[activeSlot];slot.pending=true;slot.serial=++submissionSerial;
@@ -1946,6 +1988,10 @@ public:
         if(device){CancelUploads();begun=false;DestroyDensityPasses(densityMain);Destroy(densityMap);
             SwapSlot(frameSlots[activeSlot]);
             for(auto& e:pipelines)vkDestroyPipeline(device,e.second,nullptr);
+            for(auto& entry:bodies)for(auto& stream:entry.second.streams)Destroy(stream.buffer);
+            if(posePipeline)vkDestroyPipeline(device,posePipeline,nullptr);
+            if(poseLayout)vkDestroyPipelineLayout(device,poseLayout,nullptr);
+            if(poseSetLayout)vkDestroyDescriptorSetLayout(device,poseSetLayout,nullptr);
             for(auto& e:meshes){Destroy(e.second.vertices);Destroy(e.second.indices);Destroy(e.second.skin);Destroy(e.second.detail);}
             for(auto& e:textures)Destroy(e.second);
             Collect(true);
@@ -2016,12 +2062,12 @@ bool InitializeWorldProbe(XrInstance instance,XrSystemId system,uint32_t w,uint3
         hooks.uniform=[](uint32_t id,int location,int kind,int size,const void* bytes){renderer->Uniform(id,location,kind,size,bytes);};
         hooks.mesh=[](uint32_t vao,const float* vertices,size_t n,size_t stride,const uint32_t* indices,size_t indexCount,bool opaqueNif){
             try {if(!vao||!vertices||!n)return;auto& r=*renderer;r.DrainDraws();
-                auto& m=r.meshes[vao];r.Retire(m.vertices);r.Retire(m.indices);r.Retire(m.detail);m.detailRanges={};m.exactActor={};m.actorPart=fqdetail::ActorPart::None;
+                auto& m=r.meshes[vao];r.ForgetBody(vao);m.bodyPalette.clear();m.paletteTexture=0;r.Retire(m.vertices);r.Retire(m.indices);r.Retire(m.detail);m.detailRanges={};m.exactActor={};m.actorPart=fqdetail::ActorPart::None;
                 m.stride=uint32_t(stride);m.count=uint32_t(indexCount?indexCount:n);
                 std::vector<CompactNifVertex> packed;
                 m.compact=r.compactNifs && opaqueNif && stride==18 && PackNifVertices(vertices,n,packed);
-                m.vertices=m.compact?r.UploadBuffer(packed.data(),n*sizeof(CompactNifVertex),VK_BUFFER_USAGE_VERTEX_BUFFER_BIT):
-                    r.UploadBuffer(vertices,n*stride*4,VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+                m.vertices=m.compact?r.UploadBuffer(packed.data(),n*sizeof(CompactNifVertex),VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|(r.poseEnabled?VK_BUFFER_USAGE_STORAGE_BUFFER_BIT:0)):
+                    r.UploadBuffer(vertices,n*stride*4,VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|(r.poseEnabled&&stride==18?VK_BUFFER_USAGE_STORAGE_BUFFER_BIT:0));
                 if(indexCount)m.indices=r.UploadBuffer(indices,indexCount*4,VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
             }catch(const std::exception& e){Failure(e);}};
         if(renderer->geometryDetail)hooks.detail=[](uint32_t vao,const fqdetail::Levels& levels){
@@ -2044,6 +2090,7 @@ bool InitializeWorldProbe(XrInstance instance,XrSystemId system,uint32_t w,uint3
         hooks.texture=[](uint32_t id,int w,int h,const uint8_t* rgba,unsigned flags){try{if(w<=0||h<=0||!rgba)return;auto& r=*renderer;r.DrainDraws();auto image=r.UploadTexture(w,h,rgba,false,flags&2,flags&1);r.Retire(r.textures[id]);r.textures[id]=image;}catch(const std::exception& e){Failure(e);}};
         hooks.dynamicMesh=[](uint32_t vao,const float* data,size_t floats){try{
             auto& r=*renderer;r.DrainDraws();auto found=r.meshes.find(vao);if(found==r.meshes.end())return;
+            r.ForgetBody(vao);found->second.actorPart=fqdetail::ActorPart::Other;found->second.bodyPalette.clear();
             auto buffer=r.UploadBuffer(data,floats*4,VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
             r.Retire(found->second.vertices);found->second.vertices=buffer;
             // Facial and CPU-deformed updates arrive as full float streams.
@@ -2051,7 +2098,12 @@ bool InitializeWorldProbe(XrInstance instance,XrSystemId system,uint32_t w,uint3
         }catch(const std::exception& e){Failure(e);}};
         hooks.skin=[](uint32_t vao,uint32_t texture,const float* attributes,size_t count,const float* palette,size_t rows){try{
             auto& r=*renderer;r.DrainDraws();auto found=r.meshes.find(vao);if(found==r.meshes.end())return;
-            if(attributes&&count){auto b=r.UploadBuffer(attributes,count*4,VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);r.Retire(found->second.skin);found->second.skin=b;}
+            if(r.poseEnabled&&found->second.actorPart==fqdetail::ActorPart::Body){
+                auto& mesh=found->second;mesh.bodyPalette.resize(rows);
+                if(rows)std::memcpy(mesh.bodyPalette.data(),palette,rows*sizeof(fqskin::PaletteRow));
+                mesh.paletteTexture=texture;++mesh.poseRevision;
+            }
+            if(attributes&&count){r.ForgetBody(vao);auto b=r.UploadBuffer(attributes,count*4,VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|(r.poseEnabled?VK_BUFFER_USAGE_STORAGE_BUFFER_BIT:0));r.Retire(found->second.skin);found->second.skin=b;}
             auto paletteImage=r.textures.find(texture);
             if(r.AsyncUploads()&&!r.begun&&paletteImage!=r.textures.end()&&paletteImage->second.palette&&paletteImage->second.width==8&&paletteImage->second.height==rows)
                 r.UpdatePalette(paletteImage->second,palette,rows);
@@ -2064,7 +2116,7 @@ bool InitializeWorldProbe(XrInstance instance,XrSystemId system,uint32_t w,uint3
         hooks.erase=[](uint32_t id,bool texture){try{auto& r=*renderer;r.DrainDraws();
             if(texture){auto ui=r.uiTargets.find(id);if(ui!=r.uiTargets.end()){r.RetireUi(ui->second);r.uiTargets.erase(ui);}
                 auto i=r.textures.find(id);if(i!=r.textures.end()){r.Retire(i->second);r.textures.erase(i);}}
-            else{auto i=r.meshes.find(id);if(i!=r.meshes.end()){r.Retire(i->second.vertices);r.Retire(i->second.indices);r.Retire(i->second.skin);r.Retire(i->second.detail);r.meshes.erase(i);}}}catch(const std::exception& e){Failure(e);}};
+            else{r.ForgetBody(id);auto i=r.meshes.find(id);if(i!=r.meshes.end()){r.Retire(i->second.vertices);r.Retire(i->second.indices);r.Retire(i->second.skin);r.Retire(i->second.detail);r.meshes.erase(i);}}}catch(const std::exception& e){Failure(e);}};
         return true;
     }catch(const std::exception& e){Failure(e);ShutdownWorldProbe();return false;}
 }

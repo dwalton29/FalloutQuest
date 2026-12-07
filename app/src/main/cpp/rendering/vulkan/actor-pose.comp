@@ -1,0 +1,44 @@
+#version 450
+layout(local_size_x=64) in;
+layout(std430,binding=0) readonly buffer BindVertices { uint bindVertex[]; };
+layout(std430,binding=1) readonly buffer Influences { vec4 influence[]; };
+layout(std430,binding=2) readonly buffer Palette { mat4 bone[]; };
+layout(std430,binding=3) writeonly buffer Result { float posed[]; };
+layout(push_constant) uniform Constants { uint count; uint compact; };
+void main() {
+    uint v=gl_GlobalInvocationID.x;
+    if(v>=count)return;
+    vec4 weights=influence[2*v], indices=influence[2*v+1];
+    mat4 position=mat4(0), direction=mat4(0);
+    float total=0;
+    for(int i=0;i<4;++i){
+        if(weights[i]<=0)continue;
+        uint row=2*uint(indices[i]);
+        position+=bone[row]*weights[i];
+        direction+=bone[row+1]*weights[i];
+        total+=weights[i];
+    }
+    if(total>1e-8){position/=total;direction/=total;}
+    else {position=mat4(1);direction=mat4(1);}
+    uint start=v*18;
+    uint inputStart=compact!=0?v*9:start;
+    for(uint field=0;field<4;++field){
+        uint at=start+3*field;
+        uint src=inputStart+(compact!=0?0:3*field);
+        vec3 value=(compact!=0&&field!=0)?unpackSnorm4x8(bindVertex[inputStart+2+field]).xyz:
+            uintBitsToFloat(uvec3(bindVertex[src],bindVertex[src+1],bindVertex[src+2]));
+        if(field==0)value=(position*vec4(value,1)).xyz;
+        else {
+            value=mat3(direction)*value;
+            float magnitude=length(value);
+            value=magnitude>=1e-7?value/magnitude:vec3(0,0,-1);
+        }
+        posed[at]=value.x;posed[at+1]=value.y;posed[at+2]=value.z;
+    }
+    if(compact!=0){
+        posed[start+12]=uintBitsToFloat(bindVertex[inputStart+6]);
+        posed[start+13]=uintBitsToFloat(bindVertex[inputStart+7]);
+        vec4 colour=unpackUnorm4x8(bindVertex[inputStart+8]);
+        for(uint i=0;i<4;++i)posed[start+14+i]=colour[i];
+    }else for(uint i=12;i<18;++i)posed[start+i]=uintBitsToFloat(bindVertex[start+i]);
+}

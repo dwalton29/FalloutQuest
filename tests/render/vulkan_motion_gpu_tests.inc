@@ -155,7 +155,7 @@ void NativeMotion(bool srgb=false,bool densityEmulation=false,bool sceneVelocity
     // rather than clearing a flat synthetic depth plane for the motion replay.
     // Adjacent small triangles have different slopes, like a skinned NIF surface.
     Program(70,0);Set(70,"uNoLighting",{1});Set(70,"uMaterialAlpha",{1});Set(70,"uPipScreenGain",{1});
-    Set(70,"uActorSkinMode",{1});Set(70,"uObjectTransformEnabledQ2017",{1});
+    Set(70,"uActorSkinMode",{2});Set(70,"uObjectTransformEnabledQ2017",{1});
     std::vector<float> bodyQuad,bodySkin;std::vector<uint32_t> bodyIndices;
     for(unsigned y=0;y<=12;++y)for(unsigned x=0;x<=12;++x){
         const float px=-.4f+float(x)/12*.8f,py=-.4f+float(y)/12*.8f;
@@ -164,7 +164,9 @@ void NativeMotion(bool srgb=false,bool densityEmulation=false,bool sceneVelocity
         bodySkin.insert(bodySkin.end(),{1,0,0,0,0,0,0,0});
         if(x<12&&y<12){const uint32_t i=y*13+x;bodyIndices.insert(bodyIndices.end(),{i,i+1,i+14,i,i+14,i+13});}
     }
-    fqvk::Mesh(71,bodyQuad.data(),bodyQuad.size()/18,18,bodyIndices.data(),bodyIndices.size());fqvk::Skin(71,72,bodySkin.data(),bodySkin.size(),identity.data(),1);
+    fqvk::Mesh(71,bodyQuad.data(),bodyQuad.size()/18,18,bodyIndices.data(),bodyIndices.size(),srgb);
+    fqdetail::Levels bodyLevels;bodyLevels.actorPart=fqdetail::ActorPart::Body;fqvk::Detail(71,bodyLevels);
+    fqvk::Skin(71,72,bodySkin.data(),bodySkin.size(),identity.data(),1);
     fqgl::state.texture2d[6].Change(72);fqgl::state.texture2d[0].Change(22);
     fqgl::state.depth.Change(true);fqgl::state.depthWrite.Change(true);fqgl::state.depthFunc.Change(GL_LEQUAL);fqgl::state.cull.Change(false);fqgl::state.blend.Change(false);
     auto projection=fqskin::Identity();const float near=.04f,far=125000.f/70;
@@ -180,7 +182,7 @@ void NativeMotion(bool srgb=false,bool densityEmulation=false,bool sceneVelocity
     auto currentBody=oldBody;currentBody.model[12]+=4.84f/36;
     bodyFrame.serial=3;bodyFrame.displayTime=3*27777778;bodyFrame.viewProjection={vp(currentBody.model[12]-halfIpd),vp(currentBody.model[12]+halfIpd)};
     assert(bodyHistory.Begin(bodyFrame));auto& bodyCapture=fqmotion::eye;bodyCapture.Begin(bodyHistory);bodyCapture.Main();
-    fqmotion::Draw bodyDraw;bodyDraw.identity=71;bodyDraw.mesh=71;bodyDraw.vbo=71;bodyDraw.vertices=int(bodyQuad.size()/18);bodyDraw.count=int(bodyIndices.size());bodyDraw.indexed=true;bodyDraw.cull=false;bodyDraw.skinMode=1;bodyDraw.paletteTexture=72;assert(bodyCapture.Record(bodyDraw,currentBody));
+    fqmotion::Draw bodyDraw;bodyDraw.identity=71;bodyDraw.mesh=71;bodyDraw.vbo=71;bodyDraw.vertices=int(bodyQuad.size()/18);bodyDraw.count=int(bodyIndices.size());bodyDraw.indexed=true;bodyDraw.cull=false;bodyDraw.skinMode=2;bodyDraw.paletteTexture=72;assert(bodyCapture.Record(bodyDraw,currentBody));
     Set(70,"uObjectTransformQ2017",{1,0,0,0,0,1,0,0,0,0,1,0,currentBody.model[12],0,0,1});
     assert(fqvk::BeginWorldProbe(bodyFrame.viewProjection[0].data(),bodyFrame.viewProjection[1].data(),eye,eye,false,nullptr,true));
     fqrender::actorMotionIdentity=71;
@@ -202,6 +204,33 @@ void NativeMotion(bool srgb=false,bool densityEmulation=false,bool sceneVelocity
         assert(interior>200&&bad==0);
     }
     ++motionCycles;
+    // Change only a bone, then reuse it unchanged. Compare stereo motion against
+    // the known translation with inline velocity enabled and with replay.
+    bodyHistory.EyeRendered(0);bodyHistory.EyeRendered(1);assert(bodyHistory.Finish(true));
+    assert(r.poseDispatched);
+    auto movedPalette=identity;movedPalette[12]=.06f;
+    fqvk::Skin(71,72,nullptr,0,movedPalette.data(),1);
+    currentBody.palette={movedPalette};
+    for(unsigned frame=4;frame<=5;++frame){
+        bodyFrame.serial=frame;bodyFrame.displayTime=frame*27777778;
+        assert(bodyHistory.Begin(bodyFrame));bodyCapture.Begin(bodyHistory);bodyCapture.Main();
+        assert(bodyCapture.Record(bodyDraw,currentBody));
+        assert(fqvk::BeginWorldProbe(bodyFrame.viewProjection[0].data(),bodyFrame.viewProjection[1].data(),eye,eye,false,nullptr,true));
+        fqrender::actorMotionIdentity=71;Submit(70,71,GL_TRIANGLES,0,int(bodyIndices.size()),GL_UNSIGNED_INT,0,1);fqrender::actorMotionIdentity=0;
+        fqvk::PostProcess({});fqvk::QueueSpacewarp(bodyCapture,bodyCoverage);
+        assert(fqvk::PresentGameplay(bodyViews.data(),bodyOutput.data(),near,far));
+        assert(r.poseDispatched==(frame==4));assert(r.inlineMotionCount==size_t(sceneVelocity));
+        for(unsigned e=0;e<2;++e){
+            assert(bodyCoverage[e].Complete(frame));
+            const auto pixels=read(motionImages[e][r.motionTargets[e].motionIndex],false);
+            const float dx=pixels[4*(16*32+16)];
+            if(frame==4)assert(dx>.085f&&dx<.11f);
+            else assert(std::abs(dx)<.001f);
+        }
+        bodyHistory.EyeRendered(0);bodyHistory.EyeRendered(1);assert(bodyHistory.Finish(true));
+        ++motionCycles;
+    }
+    fqvk::Skin(71,72,nullptr,0,identity.data(),1);
     // Opposing motion from previous bone poses, with two overlapping skinned
     // pieces and a nearer static wall. Check interior pixels in both eyes.
     fqspacewarp::History crossing;

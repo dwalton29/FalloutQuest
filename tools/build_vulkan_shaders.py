@@ -256,6 +256,8 @@ def build(output,compiler):
     vertex=vertex.replace('};',f'layout(offset={materialSize}) mat4 fqPriorVP[2]; mat4 fqPriorModel; mat4 fqPriorBones[64];'+'};',1)
     vertex=vertex.replace('void main()', 'layout(location=10) out vec4 fqCurrent; layout(location=11) out vec4 fqPrevious; void main()',1)
     vertex=vertex.replace('gl_Position = vec4(q1532Clip', """
+            vec3 previousPosition=aInstance0Q2016.xyz;
+            if(fqMaySkin){
             mat4 prevSkin=mat4(0);
             float prevWeight=0;
             for(int i=0;i<4;++i)if(aBoneWeights[i]>0){
@@ -266,7 +268,9 @@ def build(output,compiler):
                 if(prevWeight<.999)prevSkin+=mat4(1)*max(0,1-prevWeight);
             } else if(prevWeight>1e-8)prevSkin/=prevWeight;
             else prevSkin=mat4(1);
-            fqPrevious=fqPriorVP[gl_ViewIndex]*(fqPriorModel*vec4((prevSkin*vec4(aPosition,1)).xyz,1));
+            previousPosition=(prevSkin*vec4(aPosition,1)).xyz;
+            }
+            fqPrevious=fqPriorVP[gl_ViewIndex]*(fqPriorModel*vec4(previousPosition,1));
             fqCurrent=q1532Clip;
             gl_Position = vec4(q1532Clip""")
     variants['world_actor_velocity']=vertex
@@ -286,8 +290,9 @@ void main(){{fqOriginalMain();
  bool changed=any(greaterThan(abs(fullCode-baseCode),vec3(1)));
  {colour}=vec4(base,1);fqNativeOverlay=changed?vec4(full,1):vec4(0);
 }}'''
+    variants['body_pose']=(ROOT/'app/src/main/cpp/rendering/vulkan/actor-pose.comp').read_text()
     for name,text in variants.items():
-        stage='vert' if name=='world_actor_velocity' else 'frag'
+        stage='comp' if name=='body_pose' else 'vert' if name=='world_actor_velocity' else 'frag'
         path=output/f'{name}.{stage}';path.write_text(text);spv=path.with_suffix('.'+stage+'.spv')
         command=([compiler,'-V','--target-env','vulkan1.1',str(path),'-o',str(spv)] if 'glslang' in Path(compiler).name else [compiler,'--target-env=vulkan1.1',str(path),'-o',str(spv)])
         subprocess.run(command,check=True)
