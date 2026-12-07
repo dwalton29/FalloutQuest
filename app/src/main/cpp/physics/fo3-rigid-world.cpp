@@ -7,6 +7,7 @@
 #include <BulletCollision/NarrowPhaseCollision/btPointCollector.h>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <unordered_map>
 namespace fo3rigid {
 namespace {
@@ -51,12 +52,36 @@ struct World::Impl {
     btDefaultCollisionConfiguration config;
     btCollisionDispatcher dispatcher{&config};
     btDbvtBroadphase broad;
-    btSequentialImpulseConstraintSolver solver;
+    struct Solver : btSequentialImpulseConstraintSolver {
+        fqperf::BulletTick* tick=nullptr;
+        btScalar solveGroup(btCollisionObject** bodies,int bodyCount,btPersistentManifold** manifolds,int manifoldCount,
+                            btTypedConstraint** constraints,int constraintCount,const btContactSolverInfo& info,
+                            btIDebugDraw* debug,btDispatcher* dispatcher) override {
+            if(tick){
+                for(int i=0;i<manifoldCount;++i){
+                    const int points=manifolds[i]->getNumContacts();
+                    if(points){++tick->contactManifolds;tick->contactPoints+=points;}
+                }
+                for(int i=0;i<constraintCount;++i){
+                    const auto& joint=*constraints[i];
+                    if(joint.isEnabled()&&joint.getRigidBodyA().getUserIndex()==2&&joint.getRigidBodyB().getUserIndex()==2)
+                        ++tick->ragdollJoints;
+                }
+            }
+            return btSequentialImpulseConstraintSolver::solveGroup(bodies,bodyCount,manifolds,manifoldCount,
+                constraints,constraintCount,info,debug,dispatcher);
+        }
+    } solver;
     // Bullet's built-in CCD skips compound shapes. Sweep each fast capsule and
     // submit its predicted contact to the same island solver as the joints.
     struct Dynamics : btDiscreteDynamicsWorld {
         using btDiscreteDynamicsWorld::btDiscreteDynamicsWorld;
+        void solveConstraints(btContactSolverInfo& info) override {
+            FQ_PERF_SCOPE(BulletConstraints);
+            btDiscreteDynamicsWorld::solveConstraints(info);
+        }
         void createPredictiveContacts(btScalar dt) override {
+            FQ_PERF_SCOPE(BulletPredictive);
             btDiscreteDynamicsWorld::createPredictiveContacts(dt);
             for(int i=0;i<m_nonStaticRigidBodies.size();++i){
                 auto* body=m_nonStaticRigidBodies[i];
@@ -204,17 +229,31 @@ void World::Blast(const V& center,float radius,float impulse){
     const btVector3 origin=B(center);
     for(auto& entry:impl->bodies)BlastRigidBody(entry.second.body.get(),origin,radius,impulse);
 }
-void World::RemoveStatic(uint64_t id){auto i=impl->statics.find(id);if(i==impl->statics.end())return;btVector3 lo,hi;i->second.body->getAabb(lo,hi);impl->WakeBounds(lo,hi);impl->world.removeRigidBody(i->second.body.get());impl->statics.erase(i);}
+void World::RemoveStatic(uint64_t id){auto i=impl->statics.find(id);if(i==impl->statics.end())return;if(fqperf::capture.recording)++fqperf::capture.current.staticRemoved;btVector3 lo,hi;i->second.body->getAabb(lo,hi);impl->WakeBounds(lo,hi);impl->world.removeRigidBody(i->second.body.get());impl->statics.erase(i);}
 void World::ClearStatics(){for(auto& e:impl->statics)impl->world.removeRigidBody(e.second.body.get());impl->statics.clear();}
 void World::Static(uint64_t id,const std::vector<Triangle>& triangles){
-    RemoveStatic(id);if(triangles.empty())return;
-    Entry e;e.mesh.reset(new btTriangleMesh);
+    if(triangles.empty()){RemoveStatic(id);return;}
+    // An unwelded, three-component Bullet mesh stores each triangle in input
+    // order. Compare the resident vertices directly, with no second mesh cache.
+    static_assert(sizeof(Triangle)==9*sizeof(float));
+    const auto existing=impl->statics.find(id);
+    if(existing!=impl->statics.end()){
+        const auto& mesh=existing->second.mesh->getIndexedMeshArray()[0];
+        if(mesh.m_vertexType==PHY_FLOAT && size_t(mesh.m_numTriangles)==triangles.size() &&
+           std::memcmp(mesh.m_vertexBase,triangles.data(),triangles.size()*sizeof(Triangle))==0){
+            if(fqperf::capture.recording)++fqperf::capture.current.staticReused;
+            return;
+        }
+    }
+    Entry e;e.mesh.reset(new btTriangleMesh(true,false));
     for(const auto& t:triangles)e.mesh->addTriangle(B(t.a),B(t.b),B(t.c),false);
     e.shape.reset(new btBvhTriangleMeshShape(e.mesh.get(),true));e.shape->setMargin(.001f);
     btRigidBody::btRigidBodyConstructionInfo info(0,nullptr,e.shape.get());e.body.reset(new btRigidBody(info));
     e.body->setFriction(.5f);
     // Scenery is immutable until removed or replaced. Only loose objects (2)
     // and ragdolls / capsule sweeps (4) need to collide with it.
+    RemoveStatic(id);
+    if(fqperf::capture.recording)++fqperf::capture.current.staticBuilt;
     impl->world.addRigidBody(e.body.get(),1,2|4);
     impl->statics.emplace(id,std::move(e));
     // Newly published/moving support must wake resting nearby bodies.
@@ -504,10 +543,26 @@ void World::Step(float seconds){
         for(auto& grip:impl->grips)if(grip.constraint)grip.constraint->setFrames(grip.target,grip.anchor);
         auto& active=impl->activeRagdolls;active.clear();
         for(const auto& row:impl->ragdolls)if(!RagdollSleeping(row.first))active.push_back(row.first);
+        auto& frame=fqperf::capture.current;
+        fqperf::BulletTick* sample=nullptr;
+        if(fqperf::capture.recording && frame.bulletTickCount<frame.bulletTicks.size()){
+            sample=&frame.bulletTicks[frame.bulletTickCount++];
+            for(const auto& row:impl->bodies){
+                const auto& entry=row.second;
+                if(!entry.body->isActive())continue;
+                ++sample->awakeBodies;
+                if(entry.ragdollActor)++sample->awakeLimbs;
+                else if(entry.selectiveSweep&&entry.body->getUserIndex()!=1)++sample->awakeDebris;
+            }
+        }
+        impl->solver.tick=sample;
+        const double before=sample?frame.us[fqperf::RigidSolve]:0;
         {
             FQ_PERF_SCOPE(RigidSolve);
             impl->world.stepSimulation(dt,0);
         }
+        impl->solver.tick=nullptr;
+        if(sample)sample->stepUs=frame.us[fqperf::RigidSolve]-before;
         // Bullet's swept sphere protects linear COM motion. Sweep each authored
         // convex child as well so a fast-spinning thin plate/weapon cannot rotate
         // through a floor between ticks, including compound bodies.

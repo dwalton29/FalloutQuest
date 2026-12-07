@@ -332,6 +332,28 @@ int main(int argc,char**argv) {
     assert(!ExchangeFo3CollisionMutationSnapshot(token)); // ordinary token is not reversible
     assert(!IsFo3PlayerCollisionReadyQ6G());publish(token);
     assert(!gExteriorAllBhksQ78A && gWorldTriangles.size()==4 && gPlacementCount==2);
+    {
+        auto& capture=fqperf::capture;
+        capture.Start(399);
+        auto sync=[&]{
+            capture.BeginFrame();SynchronizeFo3RigidWorld(0,0);capture.FinishFrame();
+            return capture.frames[capture.size-1];
+        };
+        assert(sync().staticBuilt==2);
+        AdvanceFo3CollisionPublicationRevision();
+        const auto same=sync();
+        assert(same.staticReused==2&&same.staticBuilt==0&&same.staticRemoved==0);
+        const auto prior=gWorldTriangles;
+        gWorldTriangles.front().a.y+=.01f;
+        AdvanceFo3CollisionPublicationRevision();
+        const auto changed=sync();
+        assert(changed.staticReused==1&&changed.staticBuilt==1&&changed.staticRemoved==1);
+        gWorldTriangles.clear();AdvanceFo3CollisionPublicationRevision();
+        assert(sync().staticRemoved==2);
+        gWorldTriangles=prior;AdvanceFo3CollisionPublicationRevision();
+        assert(sync().staticBuilt==2);
+        capture.active=false;
+    }
     assert(gQ1820NoCollisionModels.count(item)==0); // policy must not poison asset cache
     float x,z,y;assert(ResolveFo3PlayerMotionQ6G(0,0,0,0,0,&x,&z,&y));assert(std::fabs(y)<.01f);
     assert(HasFo3InteractionOccluder(0,1,0,0,-1,0,2,0));

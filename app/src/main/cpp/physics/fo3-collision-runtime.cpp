@@ -2933,27 +2933,48 @@ void SynchronizeFo3RigidWorld(float x,float z) {
     static std::unordered_set<uint32_t> published;
     auto& world=fo3rigid::Live();
     if(gRigidFullDirty||!gRigidDirtyRefs.empty()) {
+        FQ_PERF_SCOPE(StaticSceneSync);
         std::unordered_map<uint32_t,std::vector<fo3rigid::Triangle>> chunks;
-        auto append=[&](uint32_t ref,const CollisionTriangle& t){
-            if(!world.Has(ref))chunks[ref].push_back({{t.a.x,t.a.y,t.a.z},{t.b.x,t.b.y,t.b.z},{t.c.x,t.c.y,t.c.z}});
+        auto append=[](auto& chunk,const CollisionTriangle& t){
+            chunk.push_back({{t.a.x,t.a.y,t.a.z},{t.b.x,t.b.y,t.b.z},{t.c.x,t.c.y,t.c.z}});
         };
         if(gRigidFullDirty){
+            uint64_t surface=0;
+            std::vector<fo3rigid::Triangle>* chunk=nullptr;
+            bool first=true;
             for(const auto& t:gWorldTriangles){
-                const auto source=gSurfaceSourcesQ722.find(t.surfaceKeyQ714);
-                append(source==gSurfaceSourcesQ722.end()?0:source->second.refFormId,t);
+                if(first||surface!=t.surfaceKeyQ714){
+                    first=false;surface=t.surfaceKeyQ714;
+                    const auto source=gSurfaceSourcesQ722.find(surface);
+                    const uint32_t ref=source==gSurfaceSourcesQ722.end()?0:source->second.refFormId;
+                    chunk=world.Has(ref)?nullptr:&chunks[ref];
+                }
+                if(chunk)append(*chunk,t);
             }
         }else{
             EnsureAnimatedReferenceIndex();
             for(uint32_t ref:gRigidDirtyRefs){
+                if(world.Has(ref))continue;
                 const auto entry=gAnimatedReferenceTriangles.find(ref);
-                if(entry!=gAnimatedReferenceTriangles.end())for(uint32_t index:entry->second)append(ref,gWorldTriangles[index]);
+                if(entry==gAnimatedReferenceTriangles.end()||entry->second.empty())continue;
+                auto& chunk=chunks[ref];chunk.reserve(entry->second.size());
+                for(uint32_t index:entry->second)append(chunk,gWorldTriangles[index]);
             }
         }
-        if(gRigidFullDirty){for(auto ref:published)world.RemoveStatic(ref);published.clear();}
-        else for(auto ref:gRigidDirtyRefs){world.RemoveStatic(ref);published.erase(ref);}
+        if(gRigidFullDirty){
+            for(auto it=published.begin();it!=published.end();){
+                if(chunks.count(*it)){++it;continue;}
+                world.RemoveStatic(*it);it=published.erase(it);
+            }
+        }else{
+            for(auto ref:gRigidDirtyRefs)if(!chunks.count(ref)){
+                world.RemoveStatic(ref);published.erase(ref);
+            }
+        }
         for(const auto& c:chunks){world.Static(c.first,c.second);published.insert(c.first);}
         gRigidFullDirty=false;gRigidDirtyRefs.clear();
     }
+    FQ_PERF_SCOPE(TerrainSync);
     SynchronizeFo3TerrainPhysics(x,z);
 }
 

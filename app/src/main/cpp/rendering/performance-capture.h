@@ -25,7 +25,7 @@ enum Metric : unsigned {
     Native0,Native1,Detail0,Detail1,NpcDraw0,NpcDraw1,PlayerDraw0,PlayerDraw1,Swapchain,Scripts,Motion,Interaction,NpcGround,NpcPortal,NpcObstruction,NpcCrowd,NpcArrivalPart,
     VrInteractionUpdate,PlayerRigUpdate,VatsUpdate,MenuUpdate,PipboyUpdate,DialogueUpdate,
     WeaponUpdate,RigidWorldUpdate,RigidSync,RigidStep,RagdollUpdate,LooseGrab,UnarmedUpdate,ScriptSounds,
-    ObjectUpload,DoorResolve,RigidTick,RigidSolve,RigidBodySweep,UploadFenceWait,PlayerGround,PlayerSweep,PlayerStepRecovery,CollisionIndexBuild,CollisionSync,PlayerGravity,PlayerClearance,PlayerHeldMotion,PlayerFootstep,Count
+    ObjectUpload,DoorResolve,RigidTick,RigidSolve,RigidBodySweep,UploadFenceWait,PlayerGround,PlayerSweep,PlayerStepRecovery,CollisionIndexBuild,CollisionSync,PlayerGravity,PlayerClearance,PlayerHeldMotion,PlayerFootstep,StaticSceneSync,TerrainSync,BulletConstraints,BulletPredictive,Count
 };
 inline constexpr const char* names[]={"xrWaitUs","xrBeginUs","inputTrackingUs","gameplayUs",
     "streamingUs","actorPrepUs","npcSimulationUs","npcPackagesUs","npcPersistenceUs",
@@ -37,7 +37,7 @@ inline constexpr const char* names[]={"xrWaitUs","xrBeginUs","inputTrackingUs","
     "npcGroundUs","npcPortalUs","npcObstructionUs","npcCrowdUs","npcArrivalPartUs",
     "vrInteractionUpdateUs","playerRigUpdateUs","vatsUpdateUs","menuUpdateUs","pipboyUpdateUs","dialogueUpdateUs",
     "weaponUpdateUs","rigidWorldUpdateUs","rigidSyncUs","rigidStepUs","ragdollUpdateUs","looseGrabUs",
-    "unarmedUpdateUs","scriptSoundsUs","objectUploadUs","doorResolveUs","rigidTickUs","rigidSolveUs","rigidBodySweepUs","vkUploadFenceWaitUs","playerGroundUs","playerSweepUs","playerStepRecoveryUs","collisionIndexBuildUs","collisionSyncUs","playerGravityUs","playerClearanceUs","playerHeldMotionUs","playerFootstepUs"};
+    "unarmedUpdateUs","scriptSoundsUs","objectUploadUs","doorResolveUs","rigidTickUs","rigidSolveUs","rigidBodySweepUs","vkUploadFenceWaitUs","playerGroundUs","playerSweepUs","playerStepRecoveryUs","collisionIndexBuildUs","collisionSyncUs","playerGravityUs","playerClearanceUs","playerHeldMotionUs","playerFootstepUs","staticSceneSyncUs","terrainSyncUs","bulletConstraintsUs","bulletPredictiveUs"};
 static_assert(sizeof(names)/sizeof(*names)==Count);
 enum GpuPass : unsigned { GpuNative, GpuDetailed, GpuNpc, GpuPlayer,
     GpuAlpha, GpuEnvironment, GpuTerrain, GpuReflection, GpuWater,
@@ -49,6 +49,10 @@ inline constexpr const char* gpuPassNames[]={"native","detailed","npc","player",
 static_assert(sizeof(gpuPassNames)/sizeof(*gpuPassNames)==GpuPassCount);
 inline constexpr const char* vkPassNames[]={"scene","sceneResume","ui","adapt","bloom","film","output","snapshot","depthCopy","overlay","motion","composition","motionGeometry"};
 inline constexpr unsigned VkPassCount=sizeof(vkPassNames)/sizeof(*vkPassNames);
+struct BulletTick {
+    uint32_t awakeBodies=0,awakeDebris=0,awakeLimbs=0,contactManifolds=0,contactPoints=0,ragdollJoints=0;
+    double stepUs=0;
+};
 struct Frame {
     uint64_t serial=0;
     std::array<double,Count> us{};
@@ -63,6 +67,8 @@ struct Frame {
     uint64_t npcGroundScannedTriangles=0;
     fqspacewarp::HistoryRejection motionRejection{};
     uint64_t vkActualCorners=0;std::array<uint64_t,3> geometrySaved{};
+    uint32_t staticReused=0,staticBuilt=0,staticRemoved=0,bulletTickCount=0;
+    std::array<BulletTick,4> bulletTicks{};
     uint32_t physicsDiscardedTicks=0,propSweepsSkipped=0;
     std::array<uint64_t,4> submittedCorners{};
     uint64_t motionReplayCorners=0,motionDetailSaved=0,largestWorldInput=0;
@@ -142,7 +148,11 @@ struct Session {
         for(auto name:vkPassNames)std::fprintf(f,",vk_%sUs",name);
         std::fprintf(f,",vkRecordUs,vkUploadUs,vkDrawUs,vkQueueUs,vkReuseWaitUs,vkFinishWaitUs,vkXrWaitUs");
         for(auto name:names)std::fprintf(f,",%sCalls,%sMaxUs",name,name);
-        std::fprintf(f,",ragdollRequested,ragdollRequestActor,ragdollRequestBone,ragdollApplied,ragdollApplyActor,ragdollApplyBone,paletteStagedCopies,paletteStagingPages,npcGroundFullScans,npcGroundScannedTriangles,motionReplayPasses,motionReplayDraws,motionRejectReason,motionRejectObject,motionRejectRef,motionRejectMesh,motionRejectObjects,motionRejectUsedBytes,motionRejectRecordBytes,vkActualCorners,lodScenerySaved,lodTerrainSaved,lodActorsSaved,physicsDiscardedTicks,propSweepsSkipped,vkWorldShaderCorners,vkTerrainCorners,vkSkinnedCorners,vkOtherCorners,motionReplayCorners,motionDetailSaved,largestWorldInput,largestWorldRef,largestWorldMesh,largestWorldModel\n");
+        std::fprintf(f,",ragdollRequested,ragdollRequestActor,ragdollRequestBone,ragdollApplied,ragdollApplyActor,ragdollApplyBone,paletteStagedCopies,paletteStagingPages,npcGroundFullScans,npcGroundScannedTriangles,motionReplayPasses,motionReplayDraws,motionRejectReason,motionRejectObject,motionRejectRef,motionRejectMesh,motionRejectObjects,motionRejectUsedBytes,motionRejectRecordBytes,vkActualCorners,lodScenerySaved,lodTerrainSaved,lodActorsSaved,physicsDiscardedTicks,propSweepsSkipped,vkWorldShaderCorners,vkTerrainCorners,vkSkinnedCorners,vkOtherCorners,motionReplayCorners,motionDetailSaved,largestWorldInput,largestWorldRef,largestWorldMesh,largestWorldModel,staticReused,staticBuilt,staticRemoved,bulletTickCount");
+        for(unsigned i=0;i<current.bulletTicks.size();++i)
+            for(const auto* name:{"StepMs","AwakeBodies","AwakeDebris","AwakeLimbs","ContactManifolds","ContactPoints","RagdollJoints"})
+                std::fprintf(f,",bulletTick%u%s",i+1,name);
+        std::fputc('\n',f);
         for(size_t i=0;i<size;++i) {
             const auto& v=frames[i];
             std::fprintf(f,"%llu,%d,%d,%d,%d,%d,%u,%u,%.3f,%u,%u,%u,%u,%u,%u,%u,%u,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%.3f,%.3f,%.3f",
@@ -182,7 +192,11 @@ struct Session {
                 if(c=='"')std::fputc('"',f);
                 std::fputc(c=='\n'||c=='\r'?' ':c,f);
             }
-            std::fputs("\"\n",f);
+            std::fprintf(f,"\",%u,%u,%u,%u",v.staticReused,v.staticBuilt,v.staticRemoved,v.bulletTickCount);
+            for(const auto& tick:v.bulletTicks)
+                std::fprintf(f,",%.4f,%u,%u,%u,%u,%u,%u",tick.stepUs/1000,tick.awakeBodies,tick.awakeDebris,
+                    tick.awakeLimbs,tick.contactManifolds,tick.contactPoints,tick.ragdollJoints);
+            std::fputc('\n',f);
         }
         const bool ok=std::ferror(f)==0;
         return std::fclose(f)==0&&ok;
