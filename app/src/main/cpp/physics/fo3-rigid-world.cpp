@@ -37,7 +37,9 @@ struct SurfaceQuery:btTriangleCallback {
     }
 };
 struct Entry {
-    bool selectiveSweep=false;
+    bool selectiveSweep=false, debris=false, supported=false;
+    float quietSeconds=0;
+    btTransform restPose=btTransform::getIdentity();
     float sweepRadius=0, discreteTravelLimit=.008f;
     uint32_t ragdollActor=0,ragdollBone=0;float ragdollScale=1,ragdollRadius=0,ragdollThinRadius=0;
     btTransform principal=btTransform::getIdentity();
@@ -141,7 +143,7 @@ struct World::Impl {
     struct Ragdoll {float quietSeconds=0;std::vector<btTransform> restPose;std::vector<uint64_t> bodies;std::vector<std::unique_ptr<btTypedConstraint>> joints;};
     std::unordered_map<uint32_t,Ragdoll> ragdolls;
     std::vector<uint32_t> activeRagdolls;
-    std::vector<const btCollisionObject*> restingContacts;
+
     Grip grips[2];
     float accumulated=0;
     std::vector<std::pair<Entry*,btTransform>> previous;
@@ -204,7 +206,34 @@ struct World::Impl {
         if(rotation>.001f)body.setAngularVelocity(body.getAngularVelocity()*fraction);
         world.updateSingleAabb(&body);
     }
-    void WakeBounds(btVector3 lo,btVector3 hi){lo-=btVector3(.1f,.1f,.1f);hi+=btVector3(.1f,.1f,.1f);for(auto& b:bodies){btVector3 a,z;b.second.body->getAabb(a,z);if(TestAabbAgainstAabb2(lo,hi,a,z))b.second.body->activate(true);}}
+    void WakeNearMesh(const Entry& scenery){
+        // Streamed meshes can span whole streets with empty space between parts.
+        // Limit wake-ups to triangles close to the body, including contact slop.
+        const btVector3 margin(.025f,.025f,.025f);
+        btVector3 lo,hi;
+        scenery.body->getAabb(lo,hi);
+        const auto& mesh=static_cast<const btBvhTriangleMeshShape&>(*scenery.shape);
+        for(auto& row:bodies){
+            auto& entry=row.second;
+            btVector3 a,b;
+            entry.body->getAabb(a,b);a-=margin;b+=margin;
+            if(!TestAabbAgainstAabb2(lo,hi,a,b))continue;
+            struct NearbyTriangle : btTriangleCallback {
+                btVector3 center;
+                btScalar radius2;
+                bool found=false;
+                void processTriangle(btVector3* t,int,int) override {
+                    if(!found)found=(Nearest(center,t[0],t[1],t[2])-center).length2()<=radius2;
+                }
+            } nearby;
+            nearby.center=(a+b)*.5f;
+            nearby.radius2=(b-nearby.center).length2();
+            mesh.processAllTriangles(&nearby,a,b);
+            if(nearby.found){
+                entry.body->activate(true);
+            }
+        }
+    }
     void Drop(int hand){auto& g=grips[hand];if(g.constraint)world.removeConstraint(g.constraint.get());g.constraint.reset();g.id=0;g.carryVelocity={0,0,0};}
     ~Impl(){for(auto& r:ragdolls)for(auto& j:r.second.joints)world.removeConstraint(j.get());ragdolls.clear();for(int h=0;h<2;++h)Drop(h);for(auto* map:{&bodies,&statics})for(auto& e:*map)world.removeRigidBody(e.second.body.get());}
 };
@@ -229,8 +258,8 @@ void World::Blast(const V& center,float radius,float impulse){
     const btVector3 origin=B(center);
     for(auto& entry:impl->bodies)BlastRigidBody(entry.second.body.get(),origin,radius,impulse);
 }
-void World::RemoveStatic(uint64_t id){auto i=impl->statics.find(id);if(i==impl->statics.end())return;if(fqperf::capture.recording)++fqperf::capture.current.staticRemoved;btVector3 lo,hi;i->second.body->getAabb(lo,hi);impl->WakeBounds(lo,hi);impl->world.removeRigidBody(i->second.body.get());impl->statics.erase(i);}
-void World::ClearStatics(){for(auto& e:impl->statics)impl->world.removeRigidBody(e.second.body.get());impl->statics.clear();}
+void World::RemoveStatic(uint64_t id){auto i=impl->statics.find(id);if(i==impl->statics.end())return;if(fqperf::capture.recording)++fqperf::capture.current.staticRemoved;impl->WakeNearMesh(i->second);impl->world.removeRigidBody(i->second.body.get());impl->statics.erase(i);}
+void World::ClearStatics(){while(!impl->statics.empty())RemoveStatic(impl->statics.begin()->first);}
 void World::Static(uint64_t id,const std::vector<Triangle>& triangles){
     if(triangles.empty()){RemoveStatic(id);return;}
     // An unwelded, three-component Bullet mesh stores each triangle in input
@@ -257,7 +286,7 @@ void World::Static(uint64_t id,const std::vector<Triangle>& triangles){
     impl->world.addRigidBody(e.body.get(),1,2|4);
     impl->statics.emplace(id,std::move(e));
     // Newly published/moving support must wake resting nearby bodies.
-    btVector3 lo,hi;impl->statics.at(id).body->getAabb(lo,hi);impl->WakeBounds(lo,hi);
+    impl->WakeNearMesh(impl->statics.at(id));
 }
 bool World::Has(uint64_t id)const{return impl->bodies.count(id)!=0;}
 bool World::Add(uint64_t id,const Asset& asset,const M& pose,PropKind kind){
@@ -306,12 +335,15 @@ bool World::Add(uint64_t id,const Asset& asset,const M& pose,PropKind kind){
     const float thin=std::max(.002f,float(std::min({half.x(),half.y(),half.z()})));
     e.body->setCcdMotionThreshold(thin*.5f);e.body->setCcdSweptSphereRadius(thin*.8f);
     e.selectiveSweep=kind!=PropKind::Pickup;
+    e.debris=kind==PropKind::Debris;
     if(kind==PropKind::PushableScenery){
         e.body->setUserIndex(1);
         e.body->setActivationState(ISLAND_SLEEPING);
     }
     RemoveStatic(id);
-    impl->world.addRigidBody(e.body.get(),2,short(-1));impl->bodies.emplace(id,std::move(e));return true;
+    auto& stored=impl->bodies.emplace(id,std::move(e)).first->second;
+    stored.body->setUserPointer(&stored);
+    impl->world.addRigidBody(stored.body.get(),2,short(-1));return true;
 }
 void World::Remove(uint64_t id){auto i=impl->bodies.find(id);if(i==impl->bodies.end())return;for(int h=0;h<2;++h)if(impl->grips[h].id==id)impl->Drop(h);impl->world.removeRigidBody(i->second.body.get());impl->bodies.erase(i);}
 void World::ClearBodies(){for(auto& rag:impl->ragdolls)for(auto& j:rag.second.joints)impl->world.removeConstraint(j.get());impl->ragdolls.clear();for(int h=0;h<2;++h)impl->Drop(h);for(auto& b:impl->bodies)impl->world.removeRigidBody(b.second.body.get());impl->bodies.clear();}
@@ -586,8 +618,9 @@ void World::Step(float seconds){
         // Malleable/motor constraints can keep individual Bullet bodies awake
         // indefinitely at sub-centimetre contact jitter. Sleep the whole island
         // after two seconds of external support and bounded limb displacement.
-        if(!active.empty()){
-            auto& contacts=impl->restingContacts;contacts.clear();
+        const bool awakeDebris=std::any_of(previous.begin(),previous.end(),[](const auto& item){return item.first->debris;});
+        if(!active.empty()||awakeDebris){
+            for(auto& row:impl->bodies)row.second.supported=false;
             for(int i=0;i<impl->dispatcher.getNumManifolds();++i){
                 const auto* manifold=impl->dispatcher.getManifoldByIndexInternal(i);
                 const auto* a=manifold->getBody0();const auto* b=manifold->getBody1();
@@ -596,8 +629,35 @@ void World::Step(float seconds){
                 for(int j=0;j<manifold->getNumContacts();++j){
                     const auto& point=manifold->getContactPoint(j);
                     if(point.getDistance()>=.005f)continue;
-                    if(point.m_normalWorldOnB.y()>.3f)contacts.push_back(a);
-                    if(point.m_normalWorldOnB.y()<-.3f)contacts.push_back(b);
+                    if(point.m_normalWorldOnB.y()>.3f && a->getUserPointer())static_cast<Entry*>(a->getUserPointer())->supported=true;
+                    if(point.m_normalWorldOnB.y()<-.3f && b->getUserPointer())static_cast<Entry*>(b->getUserPointer())->supported=true;
+                }
+            }
+            for(const auto& item:previous){
+                auto& entry=*item.first;
+                if(!entry.debris)continue;
+                auto& body=*entry.body;
+                const auto& pose=body.getWorldTransform();
+                if(sample&&entry.supported)++sample->supportedDebris;
+                // Compare to a fixed pose over the entire quiet interval so a
+                // slow slide cannot accumulate time from tiny per-tick deltas.
+                if(!entry.supported||&entry==left||&entry==right||!body.isActive()){
+                    entry.quietSeconds=0;
+                    continue;
+                }
+                const float travel=(pose.getOrigin()-entry.restPose.getOrigin()).length()
+                    +entry.sweepRadius*pose.getRotation().angleShortestPath(entry.restPose.getRotation());
+                if(entry.quietSeconds==0||travel>.008f){
+                    entry.restPose=pose;
+                    entry.quietSeconds=dt;
+                    continue;
+                }
+                if(sample)++sample->quietDebris;
+                entry.quietSeconds+=dt;
+                if(entry.quietSeconds>=2){
+                    body.setLinearVelocity({0,0,0});body.setAngularVelocity({0,0,0});
+                    body.forceActivationState(ISLAND_SLEEPING);
+                    entry.quietSeconds=0;
                 }
             }
             for(auto actor:active){
@@ -607,9 +667,14 @@ void World::Step(float seconds){
                 bool settled=!reset,supported=false;
                 for(size_t i=0;i<rag.bodies.size();++i){
                     const auto& e=impl->bodies.at(rag.bodies[i]);const auto& pose=e.body->getWorldTransform();
-                    supported|=std::find(contacts.begin(),contacts.end(),e.body.get())!=contacts.end();
+                    supported|=e.supported;
                     if(!reset && ((pose.getOrigin()-rag.restPose[i].getOrigin()).length()+
                        pose.getRotation().angleShortestPath(rag.restPose[i].getRotation())*e.ragdollRadius>.018f))settled=false;
+                }
+                if(sample){
+                    ++sample->activeRigs;
+                    if(supported)++sample->supportedRigs;
+                    if(settled&&supported)++sample->quietRigs;
                 }
                 if(!settled||!supported){
                     for(size_t i=0;i<rag.bodies.size();++i)rag.restPose[i]=impl->bodies.at(rag.bodies[i]).body->getWorldTransform();

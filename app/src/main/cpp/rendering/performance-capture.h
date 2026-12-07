@@ -51,6 +51,7 @@ inline constexpr const char* vkPassNames[]={"scene","sceneResume","ui","adapt","
 inline constexpr unsigned VkPassCount=sizeof(vkPassNames)/sizeof(*vkPassNames);
 struct BulletTick {
     uint32_t awakeBodies=0,awakeDebris=0,awakeLimbs=0,contactManifolds=0,contactPoints=0,ragdollJoints=0;
+    uint32_t supportedDebris=0,quietDebris=0,activeRigs=0,supportedRigs=0,quietRigs=0;
     double stepUs=0;
 };
 struct Frame {
@@ -150,7 +151,7 @@ struct Session {
         for(auto name:names)std::fprintf(f,",%sCalls,%sMaxUs",name,name);
         std::fprintf(f,",ragdollRequested,ragdollRequestActor,ragdollRequestBone,ragdollApplied,ragdollApplyActor,ragdollApplyBone,paletteStagedCopies,paletteStagingPages,npcGroundFullScans,npcGroundScannedTriangles,motionReplayPasses,motionReplayDraws,motionRejectReason,motionRejectObject,motionRejectRef,motionRejectMesh,motionRejectObjects,motionRejectUsedBytes,motionRejectRecordBytes,vkActualCorners,lodScenerySaved,lodTerrainSaved,lodActorsSaved,physicsDiscardedTicks,propSweepsSkipped,vkWorldShaderCorners,vkTerrainCorners,vkSkinnedCorners,vkOtherCorners,motionReplayCorners,motionDetailSaved,largestWorldInput,largestWorldRef,largestWorldMesh,largestWorldModel,staticReused,staticBuilt,staticRemoved,bulletTickCount");
         for(unsigned i=0;i<current.bulletTicks.size();++i)
-            for(const auto* name:{"StepMs","AwakeBodies","AwakeDebris","AwakeLimbs","ContactManifolds","ContactPoints","RagdollJoints"})
+            for(const auto* name:{"StepMs","AwakeBodies","AwakeDebris","AwakeLimbs","ContactManifolds","ContactPoints","RagdollJoints","SupportedDebris","QuietDebris","ActiveRigs","SupportedRigs","QuietRigs"})
                 std::fprintf(f,",bulletTick%u%s",i+1,name);
         std::fputc('\n',f);
         for(size_t i=0;i<size;++i) {
@@ -194,8 +195,9 @@ struct Session {
             }
             std::fprintf(f,"\",%u,%u,%u,%u",v.staticReused,v.staticBuilt,v.staticRemoved,v.bulletTickCount);
             for(const auto& tick:v.bulletTicks)
-                std::fprintf(f,",%.4f,%u,%u,%u,%u,%u,%u",tick.stepUs/1000,tick.awakeBodies,tick.awakeDebris,
-                    tick.awakeLimbs,tick.contactManifolds,tick.contactPoints,tick.ragdollJoints);
+                std::fprintf(f,",%.4f,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u",tick.stepUs/1000,tick.awakeBodies,tick.awakeDebris,
+                    tick.awakeLimbs,tick.contactManifolds,tick.contactPoints,tick.ragdollJoints,
+                    tick.supportedDebris,tick.quietDebris,tick.activeRigs,tick.supportedRigs,tick.quietRigs);
             std::fputc('\n',f);
         }
         const bool ok=std::ferror(f)==0;

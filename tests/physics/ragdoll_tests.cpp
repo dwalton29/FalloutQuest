@@ -79,6 +79,28 @@ int main(int argc,char** argv){
  for(int i=0;i<1800;++i){w.Step(1.f/120);Verify(w,50,d,1);}
  std::vector<M> settled;bool sleeping=false;assert(w.RagdollPose(50,settled,&sleeping)&&sleeping);
  w.Static(2,{{{100,0,100},{101,0,101},{101,0,100}}});assert(w.RagdollPose(50,settled,&sleeping)&&sleeping);
+ // Stream a mesh with a wide empty gap around the settled rig and debris.
+ Asset fragment;fragment.hulls.resize(1);
+ for(float x:{-.1f,.1f})for(float y:{-.1f,.1f})for(float z:{-.1f,.1f})
+  fragment.hulls.front().push_back({x,y,z});
+ assert(w.Add(901,fragment,At(2,1,0),World::PropKind::Debris));
+ for(int tick=0;tick<720;++tick)w.Step(1.f/120);
+ std::vector<Triangle> distant={{{-8,0,-2},{-8,2,2},{-7,0,2}},{{7,0,-2},{7,2,2},{8,0,2}}};
+ for(int repeat=0;repeat<3;++repeat){
+  w.Static(3,distant);
+  assert(w.RagdollSleeping(50));
+  auto& trace=fqperf::capture;trace.Start(1);trace.BeginFrame();
+  w.Step(1.f/120);trace.FinishFrame();assert(trace.frames[0].bulletTickCount==0);trace.active=false;
+  w.RemoveStatic(3);assert(w.RagdollSleeping(50));
+ }
+ // Removing the actual support must wake both and let them fall.
+ M before,after;assert(w.Pose(901,before));w.RemoveStatic(1);
+ assert(!w.RagdollSleeping(50));for(int i=0;i<12;++i)w.Step(1.f/120);
+ assert(w.Pose(901,after)&&after[13]<before[13]-.02f);
+ w.Remove(901);w.RemoveRagdoll(50);w.Static(1,Floor());
+ assert(w.AddRagdoll(50,d,settled,1));
+ for(int i=0;i<1200;++i)w.Step(1.f/120);
+ assert(w.RagdollPose(50,settled,&sleeping)&&sleeping);
  // A sleeping corpse remains a physical collider and wakes under an impact.
  assert(w.RagdollSleeping(50));Asset box;box.hulls.resize(1);for(float x:{-.08f,.08f})for(float y:{-.08f,.08f})for(float z:{-.08f,.08f})box.hulls[0].push_back({x,y,z});
  assert(w.Add(900,box,At(settled[0][12],settled[0][13]+.8f,settled[0][14])));bool woke=false;
