@@ -63,12 +63,35 @@ fqdetail::Range MeshDetailRange(const MeshData& mesh,int tier,uint32_t count){
 struct ProgramData {
     bool terrain=false,fused=false,sky=false,water=false;int ui=0;
     std::vector<uint8_t> bytes;
+    uint64_t materialRevision=0;
     struct Location {int location;shaders::Field field;};
     std::vector<Location> fields;
     std::vector<int> samplers;
     std::vector<int> units;
     struct Binding { uint32_t offset=0,components=0,count=0;int unit=-1; };
-    std::unordered_map<int,Binding> bindings;bool bindingsReady=false;
+    std::unordered_map<int,Binding> bindings;
+    // Native uniform locations reserve 64 elements per name. Store just
+    // the populated prefix of each block, including overlapping array writes.
+    std::vector<std::vector<Binding>> nativeBindings;
+    bool bindingsReady=false;
+    void Bind(int location,Binding binding){
+        if(!fqrender::nativeOnly){bindings[location]=binding;return;}
+        const size_t block=size_t(location)/64,element=size_t(location)%64;
+        if(nativeBindings.size()<=block)nativeBindings.resize(block+1);
+        auto& elements=nativeBindings[block];
+        if(elements.size()<=element)elements.resize(element+1);
+        elements[element]=binding;
+    }
+    const Binding* Lookup(int location)const {
+        if(!nativeBindings.empty()){
+            const size_t block=size_t(location)/64,element=size_t(location)%64;
+            if(block>=nativeBindings.size() || element>=nativeBindings[block].size())return nullptr;
+            const auto& entry=nativeBindings[block][element];
+            return entry.count || entry.unit>=0 ? &entry : nullptr;
+        }
+        const auto found=bindings.find(location);
+        return found==bindings.end()?nullptr:&found->second;
+    }
     uint32_t headClearanceRadiusOffset=UINT32_MAX;
     uint32_t lightingOffset=UINT32_MAX,localOffset=UINT32_MAX,environmentOffset=UINT32_MAX,paintOffset=UINT32_MAX,skinOffset=UINT32_MAX,roundOffset=UINT32_MAX;
     std::array<uint32_t,3> discardOffsets{{UINT32_MAX,UINT32_MAX,UINT32_MAX}};
@@ -254,7 +277,12 @@ public:
         }
     }
     VkDescriptorSet Descriptor(int kind,uint32_t uniformBytes,const std::vector<VkDescriptorImageInfo>& images) {
-        DescriptorKey key{kind,uniformBytes,images};
+        return Descriptor(DescriptorKey{kind,uniformBytes,images});
+    }
+    VkDescriptorSet Descriptor(const DescriptorKey& key) {
+        const auto& images=key.images;
+        const auto kind=key.kind;
+        const auto uniformBytes=key.uniformBytes;
         const auto cached=descriptorCache.find(key);
         if(cached!=descriptorCache.end()){++descriptorHits;return cached->second;}
         VkDescriptorSet set{};VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};ai.descriptorPool=descriptors;ai.descriptorSetCount=1;ai.pSetLayouts=&sets[kind];
@@ -265,7 +293,7 @@ public:
             w.descriptorType=i==0?VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC:i==1?VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
             if(i<2)w.pBufferInfo=&buffers[i];else w.pImageInfo=&images[i-2];}
         vkUpdateDescriptorSets(device,uint32_t(writes.size()),writes.data(),0,nullptr);
-        descriptorCache.emplace(std::move(key),set);++descriptorAllocations;return set;
+        descriptorCache.emplace(key,set);++descriptorAllocations;return set;
     }
     struct FrameSample {
         uint64_t captureId=0,captureFrame=0;
@@ -946,23 +974,32 @@ public:
         }
         return true;
     }
+    uint32_t uniformProgramId=0;
+    ProgramData* uniformProgram=nullptr;
     void Uniform(uint32_t id,int location,int kind,int bytes,const void* data) {
-        auto it=programs.find(id);if(it==programs.end())return;auto& p=it->second;
+        if(!uniformProgram || uniformProgramId!=id){
+            const auto it=programs.find(id);
+            if(it==programs.end())return;
+            uniformProgram=&it->second;
+            uniformProgramId=id;
+        }
+        auto& p=*uniformProgram;
         ++uniformCalls;
         if(!p.bindingsReady){
-            for(size_t i=0;i<p.samplers.size();++i)if(p.samplers[i]>=0)p.bindings[p.samplers[i]]={0,0,0,int(i)};
+            for(size_t i=0;i<p.samplers.size();++i)if(p.samplers[i]>=0)p.Bind(p.samplers[i],{0,0,0,int(i)});
             for(const auto& e:p.fields)if(e.location>=0)for(uint32_t i=0;i<e.field.count;++i)
-                p.bindings[e.location+int(i)]={e.field.offset+i*(e.field.components==16?64u:16u),e.field.components,e.field.count-i,-1};
+                p.Bind(e.location+int(i),{e.field.offset+i*(e.field.components==16?64u:16u),e.field.components,e.field.count-i,-1});
             p.bindingsReady=true;
         }
-        const auto found=p.bindings.find(location);if(found==p.bindings.end()||!data||bytes<=0)return;
-        const auto& f=found->second;
-        if(f.unit>=0){if(kind==2&&bytes>=4){int unit;std::memcpy(&unit,data,4);if(p.units[size_t(f.unit)]==unit)++uniformUnchanged;else p.units[size_t(f.unit)]=unit;}return;}
+        const auto* binding=p.Lookup(location);
+        if(!binding||!data||bytes<=0)return;
+        const auto& f=*binding;
+        if(f.unit>=0){if(kind==2&&bytes>=4){int unit;std::memcpy(&unit,data,4);if(p.units[size_t(f.unit)]==unit)++uniformUnchanged;else {p.units[size_t(f.unit)]=unit;++p.materialRevision;}}return;}
         const uint32_t elementSize=f.components*4,n=std::min(f.count,uint32_t(bytes)/elementSize);
         bool changed=false;
         for(uint32_t i=0;i<n;++i){auto* dst=p.bytes.data()+f.offset+i*(f.components==16?64u:16u);const auto* src=static_cast<const uint8_t*>(data)+i*elementSize;
             if(std::memcmp(dst,src,elementSize)){std::memcpy(dst,src,elementSize);changed=true;}}
-        if(!changed)++uniformUnchanged;
+        if(changed)++p.materialRevision;else ++uniformUnchanged;
     }
 
     bool UsesSkin(const ProgramData& p,const std::vector<uint8_t>& bytes) {
@@ -970,21 +1007,50 @@ public:
         int mode=0;std::memcpy(&mode,bytes.data()+p.skinOffset,4);return mode!=0;
     }
 
-    struct PendingDraw {fqrender::DrawCommand command;std::vector<uint8_t> uniforms;std::vector<int> units;};
+    struct PendingDraw {
+        fqrender::DrawCommand command;
+        std::vector<uint8_t> uniforms;
+        std::vector<int> units;
+        uint64_t revision=0;
+        size_t materialSlot=0;
+    };
+    struct OpaqueRun {
+        const PendingDraw* previous=nullptr;
+        VkDescriptorSet set{};
+        uint32_t offset=0;
+        PipelineKey pipeline{};
+    };
+    // Retain vector capacity inside each slot across draws and frames.
+    size_t pendingCount=0;
+    DescriptorKey drawDescriptor;
     std::vector<PendingDraw> pending;
     void Queue(const fqrender::DrawCommand& command) {
         if(!begun||!passOpen||failed)return;
         const auto p=programs.find(command.program);
         if(p==programs.end()){++skipped;++skipReasons[0];if(!firstSkippedProgram)firstSkippedProgram=command.program;return;}
         const auto started=passTiming?NowUs():0;
-        pending.push_back({command,p->second.bytes,p->second.units});
+        if(pendingCount==pending.size())pending.emplace_back();
+        auto& slot=pending[pendingCount];
+        slot.command=command;
+        slot.revision=p->second.materialRevision;
+        slot.materialSlot=pendingCount;
+        if(pendingCount && pending[pendingCount-1].command.program==command.program &&
+           pending[pendingCount-1].revision==slot.revision){
+            slot.materialSlot=pending[pendingCount-1].materialSlot;
+        }else{
+            slot.uniforms=p->second.bytes;
+            slot.units=p->second.units;
+        }
+        ++pendingCount;
         if(passTiming)queueCpuUs+=NowUs()-started;
     }
     void DrainDraws() {
-        for(const auto& item:pending)Draw(item);
-        pending.clear();
+        OpaqueRun run;
+        for(size_t i=0;i<pendingCount;++i)Draw(pending[i],run);
+        pendingCount=0;
     }
-    void Draw(const PendingDraw& item) {
+    void Draw(const PendingDraw& item,OpaqueRun& run) {
+        const auto& material=pending[item.materialSlot];
         const auto& draw=item.command;
         const auto program=draw.program,vao=draw.mesh,mode=draw.topology,type=draw.indexType;
         const auto first=draw.first,count=draw.count,instances=draw.instances;const auto offset=draw.indexOffset;
@@ -997,7 +1063,8 @@ public:
         if(mIt==meshes.end()||!mIt->second.vertices.buffer){skip(1);return;}
         if((mode!=GL_TRIANGLES&&mode!=GL_TRIANGLE_STRIP)||(type&&type!=GL_UNSIGNED_INT)){skip(2);return;}
         if(count<=0||instances<=0||(instances>1&&draw.transforms.size()<size_t(instances)*16)){skip(4);return;}
-        if(UsesSkin(p,item.uniforms)&&!mIt->second.skin.buffer){skip(3);return;}
+        const bool skinned=UsesSkin(p,material.uniforms);
+        if(skinned&&!mIt->second.skin.buffer){skip(3);return;}
         const auto& m=mIt->second;
         // Only 15-float meshes carry fused paint attributes. Ordinary retained
         // batches use the original 3-sampler material and its common UBO prefix.
@@ -1008,27 +1075,31 @@ public:
         const auto drawStarted=passTiming?NowUs():0;
         const auto& s=draw.state;
         if(splitFrame&&worldDepthReady&&!p.ui&&!postDone&&s.depth&&s.write)lateWorldDepthWrite=true;
+        const bool opaqueNif=kind==0 && !offscreen && !postDone && !s.blend && s.depth && s.write;
+        if(!opaqueNif || (splitFrame&&!sidecarPass))run.previous=nullptr;
         if(p.ui&&(densityActive||(splitFrame&&!worldDepthReady)))FullRateScene();
         else if(!p.ui&&splitFrame&&!sidecarPass&&!offscreen&&!postDone)ResumeSidecar();
-        PipelineKey key;key.modal=modalActive;key.offscreen=offscreen;key.swapchain=directOutput||(compactFrame&&postDone);key.strip=mode==GL_TRIANGLE_STRIP;key.ui=uint32_t(p.ui);key.water=p.water;key.sky=p.sky;key.terrain=p.terrain;key.fused=fused;key.stride=m.stride;key.instanced=instances>1;key.skinned=UsesSkin(p,item.uniforms);
+        PipelineKey key;key.modal=modalActive;key.offscreen=offscreen;key.swapchain=directOutput||(compactFrame&&postDone);key.strip=mode==GL_TRIANGLE_STRIP;key.ui=uint32_t(p.ui);key.water=p.water;key.sky=p.sky;key.terrain=p.terrain;key.fused=fused;key.stride=m.stride;key.instanced=instances>1;key.skinned=skinned;
         key.split=sidecarPass&&!offscreen&&!postDone;key.foveated=densityActive&&!offscreen&&!postDone;
         if(!genericShaders&&(kind<2||p.fused)){
-            if(p.lightingOffset!=UINT32_MAX){float value;std::memcpy(&value,item.uniforms.data()+p.lightingOffset,4);key.lighting=value>.5f?1:value<.5f?2:0;}
-            if(p.environmentOffset!=UINT32_MAX){float value;std::memcpy(&value,item.uniforms.data()+p.environmentOffset,4);key.noEnvironment=value<=.5f;}
-            if(p.localOffset!=UINT32_MAX){int count;std::memcpy(&count,item.uniforms.data()+p.localOffset,4);key.noLocal=count<=0;}
+            if(p.lightingOffset!=UINT32_MAX){float value;std::memcpy(&value,material.uniforms.data()+p.lightingOffset,4);key.lighting=value>.5f?1:value<.5f?2:0;}
+            if(p.environmentOffset!=UINT32_MAX){float value;std::memcpy(&value,material.uniforms.data()+p.environmentOffset,4);key.noEnvironment=value<=.5f;}
+            if(p.localOffset!=UINT32_MAX){int count;std::memcpy(&count,material.uniforms.data()+p.localOffset,4);key.noLocal=count<=0;}
         }
-        if(fused&&p.paintOffset!=UINT32_MAX){int count;std::memcpy(&count,item.uniforms.data()+p.paintOffset,4);key.paintCount=uint32_t(std::clamp(count,0,3));}
+        if(fused&&p.paintOffset!=UINT32_MAX){int count;std::memcpy(&count,material.uniforms.data()+p.paintOffset,4);key.paintCount=uint32_t(std::clamp(count,0,3));}
         key.depth=s.depth;key.write=s.write;key.blend=s.blend;key.cull=s.cull;key.clockwise=s.clockwise;
         key.depthFunc=s.depthFunc;key.src=s.src;key.dst=s.dst;key.srcA=s.srcAlpha;key.dstA=s.dstAlpha;
         key.cullFace=s.cullFace;key.equation=s.equation;key.equationA=s.equationAlpha;key.offset=s.offset;
         if(offscreen){key.depth=key.write=false;}
-        key.noDiscard=SolidEligible(p,item.uniforms);
+        key.noDiscard=SolidEligible(p,material.uniforms);
         const VkDeviceSize alignment=std::max<VkDeviceSize>(16,properties.limits.minUniformBufferOffsetAlignment);
         cursor=(cursor+alignment-1)&~(alignment-1);
         const size_t instanceBytes=key.instanced?size_t(instances)*64:0;
         const size_t uniformBytes=shaders::programs[kind].uniformSize;
-        if(cursor+uniformBytes+instanceBytes>arena.size||draws>=8176){++skipped;++skipReasons[5];return;}
-        std::memcpy(static_cast<uint8_t*>(arena.mapped)+cursor,item.uniforms.data(),uniformBytes);
+        const bool reuseUniform=run.previous && run.previous->materialSlot==item.materialSlot;
+        const size_t uploadBytes=reuseUniform?0:uniformBytes;
+        if(cursor+uploadBytes+instanceBytes>arena.size||draws>=8176){++skipped;++skipReasons[5];return;}
+        if(!reuseUniform)std::memcpy(static_cast<uint8_t*>(arena.mapped)+cursor,material.uniforms.data(),uniformBytes);
         if(p.ui&&postDone&&!offscreen)for(const auto& field:p.fields)if(!std::strcmp(field.field.name,"uTint")){
             auto* tint=reinterpret_cast<float*>(static_cast<uint8_t*>(arena.mapped)+cursor+field.field.offset);
             for(int channel=0;channel<3;++channel)tint[channel]=fo3uicolor::Linear(tint[channel]);
@@ -1044,36 +1115,62 @@ public:
         if(fused&&!offscreen&&!postDone&&p.roundOffset!=UINT32_MAX){
             const int mode=1;std::memcpy(static_cast<uint8_t*>(arena.mapped)+cursor+p.roundOffset,&mode,4);
         }
-        std::vector<VkDescriptorImageInfo> imageInfo(shaders::programs[kind].samplerCount);
-        const auto* samplerMeta=shaders::programs[kind].samplers;
-        for(size_t i=0;i<imageInfo.size();++i){
-            VkImageView view=samplerMeta[i].cube?cube.view:white.view;
-            const int unit=item.units[i];
-            VkSampler chosenSampler=samplerMeta[i].cube?clamped:sampler;
-            if(unit>=0&&unit<16){
-                const auto& binding=samplerMeta[i].cube?s.cubes[unit]:s.textures[unit];
-                auto tex=textures.find(binding);
-                if(tex!=textures.end()){view=tex->second.view;if(tex->second.palette)chosenSampler=nearest;else if(tex->second.repeatT&&tex->second.repeatS)chosenSampler=sampler;else if(tex->second.repeatS)chosenSampler=horizontalRepeat;else if(tex->second.repeatT)chosenSampler=verticalRepeat;else if(tex->second.clamp)chosenSampler=clamped;}
+        const auto* prev=run.previous;
+        const bool sameTextures=prev && prev->command.program==program &&
+            prev->command.state.textures==s.textures && prev->command.state.cubes==s.cubes &&
+            pending[prev->materialSlot].units==material.units;
+        VkDescriptorSet set=run.set;
+        if(!sameTextures){
+            drawDescriptor.kind=kind;
+            drawDescriptor.uniformBytes=uint32_t(uniformBytes);
+            auto& imageInfo=drawDescriptor.images;
+            imageInfo.resize(shaders::programs[kind].samplerCount);
+            const auto* samplerMeta=shaders::programs[kind].samplers;
+            for(size_t i=0;i<imageInfo.size();++i){
+                VkImageView view=samplerMeta[i].cube?cube.view:white.view;
+                const int unit=material.units[i];
+                VkSampler chosenSampler=samplerMeta[i].cube?clamped:sampler;
+                if(unit>=0&&unit<16){
+                    const auto& binding=samplerMeta[i].cube?s.cubes[unit]:s.textures[unit];
+                    auto tex=textures.find(binding);
+                    if(tex!=textures.end()){view=tex->second.view;if(tex->second.palette)chosenSampler=nearest;else if(tex->second.repeatT&&tex->second.repeatS)chosenSampler=sampler;else if(tex->second.repeatS)chosenSampler=horizontalRepeat;else if(tex->second.repeatT)chosenSampler=verticalRepeat;else if(tex->second.clamp)chosenSampler=clamped;}
+                }
+                if(p.water) {
+                    const std::string name=samplerMeta[i].name;
+                    if(name=="uSceneColor"||name=="uReflectionMap"){view=sceneColor.view;chosenSampler=clamped;}
+                    if(name=="uSceneDepth"){view=sceneDepth.view;chosenSampler=nearest;}
+                }
+                if(unit>=0&&unit<16&&!samplerMeta[i].cube) {
+                    auto ui=uiTargets.find(s.textures[unit]);
+                    if(ui!=uiTargets.end()&&ui->second.target.initialized){view=ui->second.sampled;chosenSampler=clamped;}
+                }
+                imageInfo[i]={chosenSampler,view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
             }
-            if(p.water) {
-                const std::string name=samplerMeta[i].name;
-                if(name=="uSceneColor"||name=="uReflectionMap"){view=sceneColor.view;chosenSampler=clamped;}
-                if(name=="uSceneDepth"){view=sceneDepth.view;chosenSampler=nearest;}
-            }
-            if(unit>=0&&unit<16&&!samplerMeta[i].cube) {
-                auto ui=uiTargets.find(s.textures[unit]);
-                if(ui!=uiTargets.end()&&ui->second.target.initialized){view=ui->second.sampled;chosenSampler=clamped;}
-            }
-            imageInfo[i]={chosenSampler,view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        }
-        const auto set=Descriptor(kind,uint32_t(uniformBytes),imageInfo);
-        const uint32_t dynamic=uint32_t(cursor);cursor+=uniformBytes;
+            set=Descriptor(drawDescriptor);
+        }else ++descriptorHits;
+        const uint32_t dynamic=reuseUniform?run.offset:uint32_t(cursor);
+        cursor+=uploadBytes;
         const VkDeviceSize instanceOffset=cursor;
         if(key.instanced){std::memcpy(static_cast<uint8_t*>(arena.mapped)+cursor,draw.transforms.data(),instanceBytes);cursor+=instanceBytes;}
         const VkViewport viewport{0,0,float(targetWidth),float(targetHeight),0,1};const VkRect2D scissor{{0,0},{targetWidth,targetHeight}};
-        vkCmdSetViewport(command,0,1,&viewport);vkCmdSetScissor(command,0,1,&scissor);
-        vkCmdBindPipeline(command,VK_PIPELINE_BIND_POINT_GRAPHICS,Pipeline(key));
-        vkCmdBindDescriptorSets(command,VK_PIPELINE_BIND_POINT_GRAPHICS,layouts[kind],0,1,&set,1,&dynamic);
+        if(!prev){
+            vkCmdSetViewport(command,0,1,&viewport);
+            vkCmdSetScissor(command,0,1,&scissor);
+        }
+        const bool samePipeline=prev && run.pipeline==key;
+        if(!samePipeline)vkCmdBindPipeline(command,VK_PIPELINE_BIND_POINT_GRAPHICS,Pipeline(key));
+        if(!reuseUniform || run.set!=set)
+            vkCmdBindDescriptorSets(command,VK_PIPELINE_BIND_POINT_GRAPHICS,layouts[kind],0,1,&set,1,&dynamic);
+        if(opaqueNif){
+            run={&item,set,dynamic,key};
+            if(fqperf::capture.recording){
+                auto& frame=fqperf::capture.current;
+                ++frame.opaqueSetupDraws;
+                frame.opaqueTextureReuses+=sameTextures;
+                frame.opaquePipelineReuses+=samePipeline;
+                frame.opaqueUniformReuses+=reuseUniform;
+            }
+        }
         if(key.offset)vkCmdSetDepthBias(command,s.offsetUnits,0,s.offsetFactor);
         const VkDeviceSize zero=0;vkCmdBindVertexBuffers(command,0,1,&m.vertices.buffer,&zero);
         if(key.skinned)vkCmdBindVertexBuffers(command,2,1,&m.skin.buffer,&zero);
@@ -1419,7 +1516,7 @@ public:
             for(int k=0;k<4;++k)data[88+col*4+row]+=float(right[k*4+row]*inverse[k][col+4]);
         }
         std::memcpy(stereo.mapped,data,sizeof(data));
-        savedCorners={};pending.clear();postDone=false;directOutput=false;snapshotReady=false;cursor=0;foveatedDraws=specializedDraws=0;solidDraws=guardedDraws=worldDraws=landDraws=fusedLandDraws=0;draws=vertices=skipped=0;skipReasons.fill(0);firstSkippedProgram=0;
+        savedCorners={};pendingCount=0;postDone=false;directOutput=false;snapshotReady=false;cursor=0;foveatedDraws=specializedDraws=0;solidDraws=guardedDraws=worldDraws=landDraws=fusedLandDraws=0;draws=vertices=skipped=0;skipReasons.fill(0);firstSkippedProgram=0;
         VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};bi.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         Check(vkBeginCommandBuffer(command,&bi),"begin frame");
         // Shared HDR/depth/history/UI targets are queue-ordered. Only CPU-written

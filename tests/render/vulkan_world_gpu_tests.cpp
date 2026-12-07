@@ -591,16 +591,33 @@ void HeadlessSceneSubmission() {
     glGenTextures(1,&texture);glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,texture);
     const uint8_t red[]{255,0,0,255};glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,1,1,0,GL_RGBA,GL_UNSIGNED_BYTE,red);
     fqvk::Texture(texture,1,1,red);
+    GLuint greenTexture=0;glGenTextures(1,&greenTexture);
+    const uint8_t green[]{0,255,0,255};fqvk::Texture(greenTexture,1,1,green);
     glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LEQUAL);glDepthMask(GL_TRUE);
     const float identity[]{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1},eye[]{0,0,2};
     assert(fqvk::BeginWorldProbe(identity,identity,eye,eye));
     glDrawElements(GL_TRIANGLES,6,GL_UNSIGNED_INT,nullptr);
-    assert(fqvk::renderer->pending.size()==1&&fqvk::renderer->draws==0);
+    assert(fqvk::renderer->pendingCount==1&&fqvk::renderer->draws==0);
+    glDrawElements(GL_TRIANGLES,6,GL_UNSIGNED_INT,nullptr);
+    assert(fqvk::renderer->pending[1].materialSlot==0);
+    scalar("uObjectTransformEnabledQ2017",1);
+    float shifted[16];std::copy_n(identity,16,shifted);shifted[12]=1.2f;
+    glUniformMatrix4fv(glGetUniformLocation(program,"uObjectTransformQ2017"),1,GL_FALSE,shifted);
+    glDrawElements(GL_TRIANGLES,6,GL_UNSIGNED_INT,nullptr);
+    glBindTexture(GL_TEXTURE_2D,greenTexture);
+    glDrawElements(GL_TRIANGLES,6,GL_UNSIGNED_INT,nullptr);
+    assert(fqvk::renderer->pending[2].materialSlot==2 && fqvk::renderer->pending[3].materialSlot==2);
     // Mutating live uniforms and CPU state after queueing cannot alter the draw.
     scalar("uMaterialAlpha",0);glDisable(GL_DEPTH_TEST);glBindTexture(GL_TEXTURE_2D,0);
-    fqvk::EndWorldProbe();assert(fqvk::renderer->pending.empty());
+    auto& capture=fqperf::capture;capture.current={};capture.recording=true;
+    fqvk::EndWorldProbe();capture.recording=false;
+    assert(capture.current.opaqueSetupDraws==4 && capture.current.opaquePipelineReuses==3);
+    assert(capture.current.opaqueTextureReuses==2 && capture.current.opaqueUniformReuses==2);assert(fqvk::renderer->pendingCount==0);
     const auto pixels=fqvk::renderer->Readback();
     Near(Pixel(pixels,0,32,32,0),1);Near(Pixel(pixels,1,32,32,0),1);
+    for(int eyeIndex=0;eyeIndex<2;++eyeIndex){
+        Near(Pixel(pixels,eyeIndex,62,32,0),0);Near(Pixel(pixels,eyeIndex,62,32,1),1);
+    }
     // The native renderer owns program uniforms; GLES and EGL never provided them.
     assert(fqrender::driverCalls==0);
     glDeleteTextures(1,&texture);glDeleteVertexArrays(1,&vao);glDeleteProgram(program);
