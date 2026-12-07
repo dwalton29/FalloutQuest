@@ -1,5 +1,6 @@
 """Integration guards for the actual render-thread release and stereo paths."""
 import pathlib
+import re
 import unittest
 ROOT=pathlib.Path(__file__).resolve().parents[2]
 class ShoulderIntegration(unittest.TestCase):
@@ -12,7 +13,7 @@ class ShoulderIntegration(unittest.TestCase):
         self.assertNotIn('sampledLinearVelocity',released)
         self.assertNotIn('sampledAngularVelocity',released)
         self.assertIn('state.previousGrip=grip;return;',grab)
-        self.assertLess(grab.index('const bool resident='),grab.index('if (!handValid)'))
+        self.assertLess(grab.index('const bool resident='),re.search(r'\bif\s*\(\s*!handValid\s*\)', grab).start())
         self.assertIn('Fo3GameplayNow()',runtime.split('void Q223AdvanceDynamicBodies()',1)[1].split('bool Q220FindNearestLooseRef(',1)[0])
 
     def test_physical_hand_is_not_its_own_tracking_target(self):
@@ -39,7 +40,7 @@ class ShoulderIntegration(unittest.TestCase):
 
     def test_body_holsters_do_not_draw_during_input_or_pick_up_from_stale_ik(self):
         weapon=(ROOT/'app/src/main/cpp/weapons/fo3-weapon-runtime.inc').read_text()
-        update=weapon.split('void WeaponUpdate(double now,bool backButton){',1)[1]
+        update=re.split(r'\bvoid\s+WeaponUpdate\s*\([^)]*\)\s*\{', weapon, maxsplit=1)[1]
         self.assertNotIn('DrawModel(',update)
         self.assertIn('const V accessPoint{gQ210RightHand[0]',update)
         pickup=update.split('if(slot)Draw(slot->id,slot->formId);',1)[1]
