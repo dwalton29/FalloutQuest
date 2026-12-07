@@ -13,7 +13,7 @@ static fo3scene::ResidentInteractionActivity CaptureFo3SceneRefreshActivity() no
     activity.lockpick=Fo3LockpickFocus()||Fo3TerminalFocus();activity.lockpickLatch=Fo3LockpickInputBlocked();
     activity.loot=GetFo3LootPanel().reference!=0;
     activity.weaponHandling=weaponruntime::magazine||weaponruntime::charging;
-    activity.shoulderTransfer=gShoulderGesture.reference!=0||gShoulderGesture.armed;
+    activity.shoulderTransfer=gShoulderGesture[0].reference!=0||gShoulderGesture[1].reference!=0;
     return activity;
 }
 fo3scene::ResidentInteractionActivity CaptureFo3ResidentInteractionActivity() noexcept {

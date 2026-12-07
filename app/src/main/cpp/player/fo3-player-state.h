@@ -399,7 +399,7 @@ struct Catalog {
   std::unordered_map<uint32_t,std::vector<uint32_t>> actorTriggerVolumes;
   // Unfiltered handlers can inspect GetActionRef inside their bodies.
   // The FormID is the owning worldspace outdoors and CELL indoors.
-  std::unordered_map<uint32_t,std::vector<uint32_t>> unfilteredActorTriggersBySpace,gameModeTriggersBySpace;
+  std::unordered_map<uint32_t,std::vector<uint32_t>> unfilteredActorTriggersBySpace,gameModeObjectsBySpace;
   std::vector<uint32_t> gameModeActors;
   std::unordered_set<uint32_t> doorBases, activatorBases, authoredCorpseBases;
   bool AuthoredCorpse(uint32_t reference) const {
@@ -940,6 +940,8 @@ public:
   bool CanPickup(uint32_t reference) const;
   bool CanActivatePlacedItem(uint32_t reference) const;
   bool Pickup(uint32_t reference);
+  bool PlacedFoodOrDrink(uint32_t reference) const;
+  bool ConsumeHeldFood(uint32_t reference);
   LockInfo GetLock(uint32_t reference) const;
   int LockRequirement(uint32_t reference) const;
   PickAccess CanPickLock(uint32_t reference) const;

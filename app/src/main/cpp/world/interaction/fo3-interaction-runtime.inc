@@ -97,23 +97,44 @@ bool QueryFo3Interaction(float ox, float oy, float oz, float dx, float dy,
             (player.HasReferenceEvent(object.refFormId,"OnActivate")||player.HasNativeActivation(object.refFormId));
         // Inventory eligibility comes from the item catalog, independently
         // of whether the physics runtime supports this loose-object type.
-        if (object.nonvisualResident || player.IsCollected(object.refFormId) ||
+        const bool effectVolume=scripted && object.nonvisualResident && object.doorActivation;
+        if ((!effectVolume && (object.nonvisualResident || !object.scriptVisible)) || player.IsCollected(object.refFormId) ||
             (!container && !terminal && !furniture && !scripted && !item) ||
             !IsFo3ReferenceEnabled(player,object.refFormId)) continue;
         fo3interaction::Point lo{1e30f,1e30f,1e30f}, hi{-1e30f,-1e30f,-1e30f};
-        for (int corner=0;corner<8;++corner) {
-            const auto p = Q220TransformPoint(object.q220DynamicTransform,
-                Vec3{corner&1 ? object.maxX : object.minX,
-                     corner&2 ? object.maxY : object.minY,
-                     corner&4 ? object.maxZ : object.minZ});
-            lo[0]=std::min(lo[0],p.x); hi[0]=std::max(hi[0],p.x);
-            lo[1]=std::min(lo[1],p.y); hi[1]=std::max(hi[1],p.y);
-            lo[2]=std::min(lo[2],p.z); hi[2]=std::max(hi[2],p.z);
-        }
-        // Small VR aiming tolerance, separate from authored mesh geometry.
-        for (int i=0;i<3;++i) {lo[i]-=0.015f;hi[i]+=0.015f;}
         float distance;
-        if (fo3interaction::Box({ox,oy,oz},{dx,dy,dz},lo,hi,3,distance) && distance<best) {
+        bool intersects=false;
+        if (effectVolume) {
+            float inverse[16]{};
+            intersects=Q2016InvertAffine(object.q2016PlacementMatrix,inverse) &&
+                fo3doorpick::Ray(*object.doorActivation,inverse,FO3_UNITS_PER_METRE,{ox,oy,oz},{dx,dy,dz},best,distance);
+        } else {
+            for (int corner=0;corner<8;++corner) {
+                const auto p = Q220TransformPoint(object.scriptAnimated?object.q2400DoorTransform:object.q220DynamicTransform,
+                    Vec3{corner&1 ? object.maxX : object.minX,
+                         corner&2 ? object.maxY : object.minY,
+                         corner&4 ? object.maxZ : object.minZ});
+                lo[0]=std::min(lo[0],p.x); hi[0]=std::max(hi[0],p.x);
+                lo[1]=std::min(lo[1],p.y); hi[1]=std::max(hi[1],p.y);
+                lo[2]=std::min(lo[2],p.z); hi[2]=std::max(hi[2],p.z);
+            }
+            // Small VR aiming tolerance, separate from authored mesh geometry.
+            for (int i=0;i<3;++i) {lo[i]-=0.015f;hi[i]+=0.015f;}
+            intersects=fo3interaction::Box({ox,oy,oz},{dx,dy,dz},lo,hi,3,distance);
+        }
+        if (intersects && distance<best) {
+            if(object.interactionTriangles){
+                distance=best;
+                bool hit=false;
+                const auto& vertices=*object.interactionTriangles;
+                auto posed=[&](const fo3interaction::Point& p){
+                    auto v=Q220TransformPoint(object.q2400DoorTransform,{p[0],p[1],p[2]});
+                    return fo3interaction::Point{v.x,v.y,v.z};
+                };
+                for(size_t i=0;i+2<vertices.size();i+=3)
+                    if(fo3interaction::Surface({ox,oy,oz},{dx,dy,dz},posed(vertices[i]),posed(vertices[i+1]),posed(vertices[i+2]),distance))hit=true;
+                if(!hit||distance>=best)continue;
+            }
             const bool dispatchScript=scripted&&(!container||!player.CanLootContainer(object.refFormId));
             best=distance; target.reference=object.refFormId; target.pickup=item&&!container&&!terminal&&!furniture;target.terminal=terminal;target.furniture=furniture;
             target.container=container;target.scripted=dispatchScript;

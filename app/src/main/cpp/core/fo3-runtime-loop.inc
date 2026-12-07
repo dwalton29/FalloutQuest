@@ -1421,12 +1421,14 @@ private:
         }
     }
 
-    float ReadFloatAction(XrAction action, XrPath subaction) {
+    float ReadFloatAction(XrAction action, XrPath subaction,bool* active=nullptr) {
+        if(active)*active=false;
         XrActionStateGetInfo getInfo{XR_TYPE_ACTION_STATE_GET_INFO};
         getInfo.action = action;
         getInfo.subactionPath = subaction;
         XrActionStateFloat state{XR_TYPE_ACTION_STATE_FLOAT};
         if (!CheckXr(xrGetActionStateFloat(session_, &getInfo, &state), "xrGetActionStateFloat")) return 0.0f;
+        if(active)*active=state.isActive;
         return state.isActive ? state.currentState : 0.0f;
     }
 
@@ -1476,9 +1478,9 @@ private:
         fingerTriggerValue_[1] =
             ReadFloatAction(fingerTriggerAction_, handPaths_[1]);
         fingerGripValue_[0] =
-            ReadFloatAction(fingerGripAction_, handPaths_[0]);
+            ReadFloatAction(fingerGripAction_, handPaths_[0],&gGripButtonActive[0]);
         fingerGripValue_[1] =
-            ReadFloatAction(fingerGripAction_, handPaths_[1]);
+            ReadFloatAction(fingerGripAction_, handPaths_[1],&gGripButtonActive[1]);
         fingerTriggerTouched_[0] =
             ReadBooleanActionQ1450(
                 fingerTriggerTouchAction_, handPaths_[0]);
@@ -2264,6 +2266,7 @@ private:
                     XR_VIEW_STATE_POSITION_VALID_BIT|XR_VIEW_STATE_ORIENTATION_VALID_BIT,
                     XR_VIEW_STATE_POSITION_TRACKED_BIT|XR_VIEW_STATE_ORIENTATION_TRACKED_BIT);
                 gVrHeadTracking=headTracking;
+                for(int side=0;side<2;++side)gGripPositionTracked[side]=gripHandTracked_[side];
                 gVrLeftGripTracking={gripHandPoseValid_[0],gripHandTracked_[0]};
                 gVrLeftAimTracking={handPoseValid_[0],pipLeftAimTracked_};
                 fqperf::Scope vatsUpdate(fqperf::VatsUpdate);
@@ -2297,7 +2300,7 @@ private:
                     q210RightValid&&sessionState_==XR_SESSION_STATE_FOCUSED,gQ210Head);
                 if(!Fo3GameplayBlocked()&&!vatsOwned) {
                     // A held weapon owns the hands until it is stowed or released.
-                    const bool weaponInHand=WeaponHeld();
+                    const bool weaponInHand=WeaponHeld()||weaponruntime::stim.hand>=0||gQ220Grab[0].active||gQ220Grab[1].active;
                     if(weaponInHand&&gPipActivation.phase!=fo3pip::Phase::Dormant){
                         gPipActivation.Reset();gPipMenu.dirty=true;
                     }
@@ -2359,7 +2362,7 @@ private:
                     if(dialogueControls&&activateDownQ1700_)activateLatched_=true;
                     {
                         FQ_PERF_SCOPE(WeaponUpdate);
-                        WeaponUpdate(gameplaySeconds,(dialogueControls||gPlayerSeat.Active()||seatConsumeB_)?false:pipBackDown_);
+                        WeaponUpdate(gameplaySeconds,(dialogueControls||gPlayerSeat.Active()||seatConsumeB_)?false:pipBackDown_,dialogueControls||nameControls||GetFo3LootPanel().reference||gPlayerSeat.Busy());
                     }
                     fqperf::Scope unarmedUpdate(fqperf::UnarmedUpdate);
                     std::array<std::optional<fo3vr::V>,2> fistTracking{};

@@ -57,7 +57,7 @@ struct Asset {
       if(clipNode>=0)break;
     }
     const int internalPort=fo3anim::FindBone(nodes,"##BreachSlide");
-    individualAmmo=internalPort>=0||fo3anim::FindBone(nodes,"##RRSpike")>=0;
+    individualAmmo=fo3anim::FindBone(nodes,"##NifRound")>=0||internalPort>=0||fo3anim::FindBone(nodes,"##RRSpike")>=0;
     slideNode=fo3anim::FindBone(nodes,"##Slide");
     if(slideNode<0)slideNode=fo3anim::FindBone(nodes,"##Bolt");
     if(clipNode>=0)clip=fo3anim::Point(nodes.bindGlobal[clipNode],{});

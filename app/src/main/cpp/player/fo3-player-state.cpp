@@ -841,14 +841,25 @@ bool LoadCatalog(const std::string &path, Catalog &out, std::string &error,const
         next.actorTriggerVolumes[actor->second].push_back(volume.first);
     }
     const auto placed=next.pipboy.targets.find(volume.first);
-    if(placed!=next.pipboy.targets.end()&&std::any_of(program->second.blocks.begin(),program->second.blocks.end(),
-          [](const auto& block){return block.event=="gamemode";})){
-      const auto& p=placed->second;
-      next.gameModeTriggersBySpace[p.world?p.world:p.cell].push_back(volume.first);
-    }
     if(unfiltered&&placed!=next.pipboy.targets.end()){
       const auto& p=placed->second;
       next.unfilteredActorTriggersBySpace[p.world?p.world:p.cell].push_back(volume.first);
+    }
+  }
+  // Stationary local scripts keep ticking in their physical cell even when
+  // the renderer has no mesh for a container, chair, activator or trigger.
+  for(const auto& [ref,association]:next.pipboy.objectReferenceScripts){
+    const auto [script,base]=association;
+    if(!next.containers.count(base) && !next.pipboy.furniture.count(base) &&
+       !next.activatorBases.count(base) && !next.pipboy.triggerPrimitives.count(ref))continue;
+    const auto placed=next.pipboy.targets.find(ref);
+    const auto program=next.eventPrograms.find(script);
+    if(placed==next.pipboy.targets.end() || program==next.eventPrograms.end() ||
+       !program->second.error.empty())continue;
+    if(std::any_of(program->second.blocks.begin(),program->second.blocks.end(),
+                   [](const auto& block){return block.event=="gamemode";})){
+      const auto& p=placed->second;
+      next.gameModeObjectsBySpace[p.world?p.world:p.cell].push_back(ref);
     }
   }
   for(auto& entry:next.actorTriggerVolumes){

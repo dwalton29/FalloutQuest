@@ -42,6 +42,7 @@ struct RawPlacement {
 };
 
 struct BaseRecord {
+    Fo3ActivatorPlacementData activator;
     uint32_t formId = 0u;
     uint32_t script = 0u;
     std::string recordType;
@@ -165,6 +166,7 @@ BaseRecord ParseBase(uint32_t formId, const char* recordType,
     out.recordType.assign(recordType, 4u);
     fo3esm::WalkSubrecords(payload.data(), payload.size(),
                    [&](const char* type, const uint8_t* bytes, uint32_t size) {
+        out.activator.Read(out.recordType,type,bytes,size);
         if (std::memcmp(type, "EDID", 4u) == 0 && out.editorId.empty()) {
             size_t n = 0u;
             while (n < size && bytes[n] != 0u) ++n;
@@ -372,6 +374,7 @@ bool LoadFo3InteriorCellPlacementsQ1700(uint32_t cellFormId,
         world.baseRecordType = base.recordType;
         world.retainedSwitch = retained;
         world.editorId = base.editorId;
+        world.activator = base.activator;
         world.modelPath = referenceState?referenceState->Model(p->refFormId,base.modelPath):base.modelPath;
         world.modelStage=referenceState?referenceState->ModelStage(p->refFormId):-1;
         world.x = p->x; world.y = p->y; world.z = p->z;

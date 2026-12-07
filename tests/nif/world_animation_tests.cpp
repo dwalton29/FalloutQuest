@@ -41,6 +41,20 @@ static void VisibilityAdmissionTests(){
 }
 int main(int argc,char** argv){
   VisibilityAdmissionTests();
+  if(argc==3&&std::string(argv[1])=="--gear-door"){
+    std::vector<uint8_t> bytes;assert(LoadFalloutMeshFile(argv[2],bytes,nullptr));
+    fo3dooranim::Asset a;fo3anim::Skeleton h;std::vector<int> blocks;std::vector<fo3anim::Clip> clips;
+    assert(fo3anim::DecodeObjectAnimation(bytes,h,blocks,clips,true));
+    assert(fo3dooranim::Configure(std::move(h),std::move(blocks),std::move(clips),a,true));
+    for(bool opening:{true,false}){
+      fo3anim::Pose start,mid,end;double duration=fo3dooranim::Duration(a,opening);
+      assert(duration>0 && fo3dooranim::Sample(a,opening,0,start) &&
+             fo3dooranim::Sample(a,opening,duration*.5,mid) && fo3dooranim::Sample(a,opening,duration,end));
+      assert(start.delta!=mid.delta && mid.delta!=end.delta);
+      std::cout<<fo3dooranim::Sequence(a,opening)->name<<" duration "<<duration<<" seconds\n";
+    }
+    return 0;
+  }
   if(argc==3&&std::string(argv[1])=="--secret-door"){
     std::vector<uint8_t> bytes;assert(LoadFalloutMeshFile(argv[2],bytes,nullptr));
     fo3anim::Skeleton hierarchy;std::vector<int> blocks;std::vector<fo3anim::Clip> clips;

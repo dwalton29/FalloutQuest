@@ -47,6 +47,9 @@ static void TranquilityExit(fo3player::Player& run,const std::string& master,con
   const auto exit=data.formNames.at("mq04exitdooractref"),pod=data.formNames.at("mq04playerpod");
   const auto& outside=data.targets.at(exit);
   run.SetScriptPlayerLocation(outside.x,outside.y,outside.z,outside.cell,outside.world);
+  std::vector<uint32_t> residents;
+  run.AppendResidentGameModeReferences(residents);
+  assert(std::find(residents.begin(),residents.end(),exit)!=residents.end());
   auto plan=run.PrepareActivationTransaction(exit,fo3player::PlayerRef,error);
   if(!plan)std::cerr<<"Simulation exit: "<<error<<std::endl;
   assert(plan);
@@ -72,13 +75,17 @@ static void TranquilityExit(fo3player::Player& run,const std::string& master,con
     assert(LoadQuestObjectClips(meshRoot+"/"+file,(*clips)[ref]));
   run.SetScriptAnimationRegistry(clips);run.SetScriptPlayerLocation(move.position[0],move.position[1],move.position[2],move.cell,move.world);
   run.AcknowledgePlayerMove();
+  residents.clear();
+  run.AppendResidentGameModeReferences(residents);
+  assert(std::find(residents.begin(),residents.end(),locker)!=residents.end());
+  assert(std::find(residents.begin(),residents.end(),exit)==residents.end());
   const auto key=fo3dialogue::VariableKey(data,"MQ04.DadGreet");
   const auto quest=ids.at("mq04");
   const auto original=data.objectReferenceScripts.at(locker).first;
   run.SetScriptEventDiagnostic([&](const std::string& line){if(line.find("SCPT "+std::to_string(original)+" ")!=std::string::npos)std::cerr<<line<<std::endl;});
   for(int i=0;i<40&&(!run.Snapshot().pipboy.dialogueVariables.count(key)||run.Snapshot().pipboy.quests.at(quest).stage<75);++i){
     run.SetScriptRuntimeClock(80+i*.25,.25);
-    run.PumpWorldAwareGameMode(.25,{locker},[&](auto change){
+    run.PumpWorldAwareGameMode(.25,residents,[&](auto change){
       if(change->HasReferenceChanges()){
         fo3script::ScriptMasterMatch match;std::atomic<bool> cancel{false};
         if(!fo3script::MatchScriptProgramsToMaster(master,change->ExecutedScripts(),match,cancel,error)){

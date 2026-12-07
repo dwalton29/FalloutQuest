@@ -167,7 +167,10 @@ void Execute(fo3player::Player& player,const fo3player::Stack& stack,
   const unsigned current=Chance(player,weapon,*part,muzzle,point,shot->target);
   if(Random()*100.f<float(std::min(shot->chance,current))){
     const auto region=fo3weapon::BoneRegion(part->target);
-    ActorImpact(player,fo3player::PlayerRef,shot->target,base,damage,uint8_t(region),muzzle,&*part);
+    const auto& projectile=player.Definitions().weapons.projectiles.at(weapon.projectile);
+    if(projectile.ImpactMissile())
+      Detonate(player,projectile.explosion,fo3player::PlayerRef,base,point,muzzle,shot->target,damage*part->damageMult,uint8_t(region));
+    else ActorImpact(player,fo3player::PlayerRef,shot->target,base,damage,uint8_t(region),muzzle,&*part);
   }
   savedShot=true;
   Log("VATS FIRE",session.weapon,base);

@@ -49,6 +49,7 @@ struct RawPlacementQ75 {
 };
 
 struct BaseRecordQ75 {
+    Fo3ActivatorPlacementData activator;
     uint32_t formId = 0;
     std::string recordType;
     std::string editorId;
@@ -385,6 +386,7 @@ bool ResolveBasesQ75(const std::unordered_set<uint32_t>& wanted,
         base.recordType = FourCCQ75(header);
         WalkSubrecordsQ75(payload.data(), payload.size(),
                           [&](const char* type, const uint8_t* bytes, uint32_t size) {
+            base.activator.Read(base.recordType,type,bytes,size);
             if (std::memcmp(type, "EDID", 4u) == 0 && base.editorId.empty()) {
                 size_t len = 0u;
                 while (len < size && bytes[len] != 0u) ++len;
@@ -905,6 +907,7 @@ bool LoadFo3WorldspacePlacements(const Fo3WorldspaceSelection& selection,
         world.baseFormId = p->baseFormId;
         world.baseRecordType = base.recordType;
         world.editorId = base.editorId;
+        world.activator = base.activator;
         world.modelPath = referenceState?referenceState->Model(p->refFormId,base.modelPath):base.modelPath;
         world.modelStage=referenceState?referenceState->ModelStage(p->refFormId):-1;
         world.x = p->x;

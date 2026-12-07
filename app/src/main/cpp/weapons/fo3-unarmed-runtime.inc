@@ -72,7 +72,7 @@ void UpdateFo3Unarmed(double now,float yaw,const std::array<std::optional<fo3vr:
     const bool occupied=hand==1?weaponruntime::held:
       weaponruntime::support||weaponruntime::magazine||weaponruntime::handReload||weaponruntime::charging||weaponruntime::animatedReload;
     const auto palm=VrPoint(gWeaponPalm[hand]);
-    if(occupied||gQ220Grab[hand].active||!tracking[hand]||!gWeaponPalmValid[hand]||!fo3vr::Finite(palm)){
+    if(weaponruntime::stim.hand==int(hand)||occupied||gQ220Grab[hand].active||!tracking[hand]||!gWeaponPalmValid[hand]||!fo3vr::Finite(palm)){
       fists[hand].Reset();continue;
     }
     const auto motion=fists[hand].Advance(now,gQ217FingerGrip[hand],*tracking[hand]);

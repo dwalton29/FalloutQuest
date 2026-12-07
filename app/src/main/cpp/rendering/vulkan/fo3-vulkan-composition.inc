@@ -176,6 +176,17 @@ void RetainWorldDepth(){
     auto& dst=barriers[1];dst.image=worldDepthSnapshot.image;dst.oldLayout=worldDepthInitialized?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:VK_IMAGE_LAYOUT_UNDEFINED;dst.newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;dst.srcAccessMask=worldDepthInitialized?VK_ACCESS_SHADER_READ_BIT:0;dst.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
     vkCmdPipelineBarrier(command,VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,2,barriers.data());
     VkImageCopy copy{};copy.srcSubresource=copy.dstSubresource={VK_IMAGE_ASPECT_DEPTH_BIT,0,0,2};copy.extent={width,height,1};vkCmdCopyImage(command,src.image,src.newLayout,dst.image,dst.newLayout,1,&copy);
+    if(captureId && captureFrame%64==4 && !offscreen && !loadingFrame){
+        auto& slot=frameSlots[activeSlot];
+        try {
+            slot.depthReadback=MakeBuffer(VkDeviceSize(width)*height*2*sizeof(float),VK_BUFFER_USAGE_TRANSFER_DST_BIT,true);
+            VkBufferImageCopy read{};read.imageSubresource={VK_IMAGE_ASPECT_DEPTH_BIT,0,0,2};read.imageExtent=copy.extent;
+            vkCmdCopyImageToBuffer(command,src.image,src.newLayout,slot.depthReadback.buffer,1,&read);
+            VkMemoryBarrier host{VK_STRUCTURE_TYPE_MEMORY_BARRIER};host.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;host.dstAccessMask=VK_ACCESS_HOST_READ_BIT;
+            vkCmdPipelineBarrier(command,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,1,&host,0,nullptr,0,nullptr);
+            slot.probeWidth=width;slot.probeHeight=height;
+        }catch(const std::exception& e){VKLOG("FQVK depth probe unavailable: %s",e.what());}
+    }
     src.oldLayout=src.newLayout;src.newLayout=VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;src.srcAccessMask=VK_ACCESS_TRANSFER_READ_BIT;src.dstAccessMask=VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT|VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
     dst.oldLayout=dst.newLayout;dst.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;dst.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;dst.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
     vkCmdPipelineBarrier(command,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,0,0,nullptr,0,nullptr,2,barriers.data());

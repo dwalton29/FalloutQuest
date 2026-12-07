@@ -1939,17 +1939,17 @@ bool Player::SourceEventCompileReady(uint32_t script,const char* event,uint32_t 
   return true;
 }
 void Player::AppendResidentGameModeReferences(std::vector<uint32_t>& refs)const {
-  // Invisible trigger volumes can own timers after the player leaves them.
+  // Stationary local scripts can own timers without visible geometry.
   // Use the physical scene window, independent of drawables and occupancy.
   if(!scriptPlayerPositionKnown_)return;
-  const auto triggers=catalog_->gameModeTriggersBySpace.find(scriptPlayerWorld_?scriptPlayerWorld_:scriptPlayerCell_);
+  const auto objects=catalog_->gameModeObjectsBySpace.find(scriptPlayerWorld_?scriptPlayerWorld_:scriptPlayerCell_);
   const auto world=catalog_->pipboy.worlds.find(scriptPlayerWorld_);
   const bool small=world!=catalog_->pipboy.worlds.end()&&(world->second.flags&1);
   const auto inScene=[&](uint32_t cell,uint32_t wrld,const std::array<float,3>& position){
     return fo3npc::Resident(scriptPlayerCell_,scriptPlayerWorld_,small,scriptPlayerPosition_[0],
                             scriptPlayerPosition_[1],cell,wrld,position);
   };
-  if(triggers!=catalog_->gameModeTriggersBySpace.end())for(uint32_t ref:triggers->second){
+  if(objects!=catalog_->gameModeObjectsBySpace.end())for(uint32_t ref:objects->second){
     const auto& p=catalog_->pipboy.targets.at(ref);
     if(inScene(p.cell,p.world,{p.x,p.y,p.z}))refs.push_back(ref);
   }

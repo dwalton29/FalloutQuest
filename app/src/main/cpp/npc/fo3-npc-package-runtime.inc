@@ -595,8 +595,7 @@ static const fo3pipdata::PackageDefinition* Q240SelectPackage(
     if(package.type==7&&(package.location.valid||package.location2.valid||!package.target.valid||package.target.type!=0||package.target.radius<=0||package.target2.valid||package.typeFlags||package.procedureActions)){
       Q240AccompanyOnce(actor.source.refFormId,packageId,package.target.value,"UNSUPPORTED","requires one resident actor reference and positive distance without location/action");continue;
     }
-    // Verified Use Item At subset: a placed TERM with Sit Down, plus a
-    // resident authored chair. Other item/activator semantics remain unsupported.
+    // Sit Down can use a terminal from a chair or use a referenced seat directly.
     if(package.type==8&&(!package.location.valid||package.location.type!=0||package.location2.valid||
        !package.target.valid||package.target.type!=0||package.target2.valid||
        package.typeFlags!=2||package.procedureActions||package.otherProcedureScript)){
@@ -701,11 +700,13 @@ static const fo3pipdata::PackageDefinition* Q240SelectPackage(
     } else if(Q240FurniturePackage(actor,package)) {
       if(package.type==8){
         const auto target=definitions.targets.find(package.target.value);
-        if(target==definitions.targets.end()||!definitions.terminalBases.count(target->second.base)||
+        const bool directSeat=target!=definitions.targets.end() && package.target.value==package.location.value &&
+            definitions.furniture.count(target->second.base);
+        if(target==definitions.targets.end()||(!directSeat&&!definitions.terminalBases.count(target->second.base))||
             (target->second.flags&0x820u)||target->second.parent||
             target->second.world!=gExteriorWorldspaceQ1890||
             (!gExteriorWorldspaceQ1890&&target->second.cell!=gCurrentCellFormId)){
-          Q240AiLogOnce(actor.source.refFormId,packageId,"Use Item At terminal target unavailable in resident cell");continue;
+          Q240AiLogOnce(actor.source.refFormId,packageId,"Use Item At seated target unavailable in resident cell");continue;
         }
       }
       const size_t slot=Q240FurnitureTarget(actor,package);if(slot==SIZE_MAX){Q240AiLogOnce(actor.source.refFormId,packageId,"no available verified resident furniture marker");continue;}

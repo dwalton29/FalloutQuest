@@ -289,6 +289,9 @@ void NativeMotion(bool srgb=false,bool densityEmulation=false,bool sceneVelocity
     fqvk::Mesh(66,ui,4,5,indices,6);Set(65,"uMvp",{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1});Set(65,"uTint",{.1f,.8f,.2f,.65f});
     auto glass=Quad(false);for(unsigned i=0;i<4;++i){glass[i*18]=glass[i*18]*.5f-.55f;glass[i*18+2]=-.1f;}
     fqvk::Mesh(69,glass.data(),4,18,indices,6);
+    auto behind=Quad(false);
+    for(unsigned i=0;i<4;++i){behind[i*18]*=.1f;behind[i*18+1]*=.1f;behind[i*18+2]=.5f;}
+    fqvk::Mesh(70,behind.data(),4,18,indices,6);
     fqspacewarp::History combinedHistory;fqspacewarp::Frame combinedFrame;combinedFrame.scene=1;combinedFrame.world=0x3c;combinedFrame.sceneReady=combinedFrame.focused=true;
     for(unsigned i=1;i<=2;++i){combinedFrame.serial=i;combinedFrame.displayTime=i*10000000;assert(combinedHistory.Begin(combinedFrame));combinedHistory.EyeRendered(0);combinedHistory.EyeRendered(1);assert(combinedHistory.Finish(true));}
     std::vector<uint8_t> reference;unsigned effectsPixels=0,opaquePixels=0;
@@ -297,12 +300,17 @@ void NativeMotion(bool srgb=false,bool densityEmulation=false,bool sceneVelocity
         if(frame==4){combinedFrame.world=0;for(unsigned warm=0;warm<2;++warm){combinedFrame.serial=frame+3+warm;combinedFrame.displayTime=combinedFrame.serial*10000000;assert(combinedHistory.Begin(combinedFrame));combinedHistory.EyeRendered(0);combinedHistory.EyeRendered(1);assert(combinedHistory.Finish(true));}}
         const bool split=frame%2,showUi=frame>=2;combinedFrame.serial=frame+3+(frame>=4?2:0);combinedFrame.displayTime=combinedFrame.serial*10000000;
         assert(combinedHistory.Begin(combinedFrame));fqmotion::Capture capture;capture.Begin(combinedHistory);capture.Main();
+        if(frame==1){fqperf::capture.Start(414);fqperf::capture.serial=3;fqperf::capture.BeginFrame();}
         assert(fqvk::BeginWorldProbe(matrix.data(),matrix.data(),eye,eye,false,nullptr,split));
         assert(fqmotion::separatedComposition==split);
         capture.Block(fqmotion::Transparency|fqmotion::Water|fqmotion::Ui);
         assert(capture.reasons==(split?0u:28u));
         fqgl::state.depth.Change(true);fqgl::state.depthWrite.Change(true);fqgl::state.blend.Change(false);fqgl::state.texture2d[0].Change(5);
-        Submit(1,9,GL_TRIANGLES,0,6,GL_UNSIGNED_INT,0,1);
+        if(frame==1){
+            const questrender::Bounds front{-.6f,.6f,-.6f,.6f,0,0},back{-.06f,.06f,-.06f,.06f,.5f,.5f};
+            {fqrender::ProbeBoundsScope tag(&front);Submit(1,9,GL_TRIANGLES,0,6,GL_UNSIGNED_INT,0,1);}
+            {fqrender::ProbeBoundsScope tag(&back);Submit(1,70,GL_TRIANGLES,0,6,GL_UNSIGNED_INT,0,1);}
+        }else Submit(1,9,GL_TRIANGLES,0,6,GL_UNSIGNED_INT,0,1);
         fqvk::WaterSnapshot();fqgl::state.depthWrite.Change(false);fqgl::state.texture2d[0].Change(14);
         Submit(3,13,GL_TRIANGLES,0,6,GL_UNSIGNED_INT,0,1);
         fqgl::state.blend.Change(true);fqgl::state.srcRgb.Change(GL_SRC_ALPHA);fqgl::state.dstRgb.Change(GL_ONE_MINUS_SRC_ALPHA);fqgl::state.srcAlpha.Change(GL_ONE);fqgl::state.dstAlpha.Change(GL_ONE_MINUS_SRC_ALPHA);
@@ -325,6 +333,13 @@ void NativeMotion(bool srgb=false,bool densityEmulation=false,bool sceneVelocity
         std::array<fqspacewarp::Coverage,2> coverage{};if(split)fqvk::QueueSpacewarp(capture,coverage);
         std::array<XrView,2> views{};std::array<XrCompositionLayerProjectionView,2> output{},overlay{};
         assert(fqvk::PresentGameplay(views.data(),output.data(),.04f,1000));
+        if(frame==1){
+            fqperf::capture.FinishFrame();r.WaitFrames();
+            auto& sample=fqperf::capture.frames[0];
+            assert(sample.depthProbeSample==1 && sample.depthProbeDraws==2 && sample.depthProbeProjected==2);
+            assert(sample.depthProbeHidden==1 && sample.depthProbeCorners==12 && sample.depthProbeHiddenCorners==6);
+            fqperf::capture.active=false;
+        }
         assert(!fqmotion::separatedComposition&&fqvk::SpacewarpOverlay(views.data(),overlay.data())==split);
         combinedHistory.EyeRendered(0);combinedHistory.EyeRendered(1);
         if(!split){reference=RuntimePixels(acquiredImage);assert(output[0].next&&output[1].next);}

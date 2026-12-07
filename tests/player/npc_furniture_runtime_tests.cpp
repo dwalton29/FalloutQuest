@@ -207,11 +207,11 @@ static void SandboxActivities(){
  std::cout<<"Sandbox repeated chair activity, authored No Wandering/No Furniture, dialogue retention/combat release passed\n";
 }
 
-static void SyntheticUseItemAt(){
+static void SyntheticUseItemAt(bool directSeat=false){
   auto actor=Actor(8);
   auto catalog=gPlayerSession->player.Definitions();
   auto& p=catalog.pipboy.packages[50];p.typeFlags=2;
-  p.target={0,61,0,true};p.location.value=60;
+  p.target={0,directSeat?60u:61u,0,true};p.location.value=60;
   catalog.pipboy.targets[60].base=99;catalog.pipboy.furniture[99].valid=true;
   catalog.pipboy.targets[61].base=100;
   catalog.pipboy.targets[61].world=gExteriorWorldspaceQ1890;
@@ -275,20 +275,23 @@ static void OriginalUseItemAt(const char* esm){
   std::cout<<"Original MS03 seated target, condition, and POBA result passed\\n";
 }
 
-static void OriginalFloorSit(const char* path,const char* root){
+static void OriginalSeatedPackage(const char* path,const char* root,bool pod){
+  const uint32_t actorId=pod?0x19d09:0xc6e91;
+  const uint32_t packageId=pod?0x4b1d2:0xc6e8e;
+  const uint32_t chair=pod?0xb3644:0xc6e92;
   fo3player::Catalog catalog;std::string error;assert(fo3player::LoadCatalog(path,catalog,error));gPlayerSession=std::make_unique<Session>(std::move(catalog));gPlayerSession->player.RegisterOriginalActors();
-  const auto& d=gPlayerSession->player.Definitions().pipboy;const auto& placed=d.targets.at(0xc6e91);
+  const auto& d=gPlayerSession->player.Definitions().pipboy;const auto& placed=d.targets.at(actorId);
   gCurrentCellFormId=placed.cell;gExteriorWorldspaceQ1890=placed.world;packageHour=12;q240GroundProbe=false;
-  std::unordered_set<uint32_t> refs{0xc6e91},cells{placed.cell};
+  std::unordered_set<uint32_t> refs{actorId},cells{placed.cell};
   for(const auto& grid:d.cellGrids){const auto world=d.cellWorlds.find(grid.first);if(world!=d.cellWorlds.end()&&world->second==placed.world&&std::abs(grid.second[0]-int(std::floor(placed.x/4096.f)))<=1&&std::abs(grid.second[1]-int(std::floor(placed.y/4096.f)))<=1)cells.insert(grid.first);}std::vector<Fo3NpcActorQ230> actors;
-  assert(LoadFo3CellActors(placed.cell,actors,path,&refs));auto found=std::find_if(actors.begin(),actors.end(),[](const auto& a){return a.refFormId==0xc6e91;});assert(found!=actors.end());
+  assert(LoadFo3CellActors(placed.cell,actors,path,&refs));auto found=std::find_if(actors.begin(),actors.end(),[&](const auto& a){return a.refFormId==actorId;});assert(found!=actors.end());
   std::vector<Fo3NpcNavMeshQ240> meshes;assert(LoadFo3NpcNavigationQ240(placed.cell,placed.world,meshes,path,&cells));auto graph=std::make_shared<Q240NavigationGraph>();
   for(auto& mesh:meshes){graph->triangleOffsets.push_back(graph->triangleCount);graph->triangleCount+=mesh.triangles.size();graph->byForm[mesh.formId]=graph->meshes.size();graph->meshes.push_back(std::make_shared<Fo3NpcNavMeshQ240>(std::move(mesh)));}
   auto scene=fo3furniture::BuildScene(d,placed.cell,placed.world,[&](std::string name,auto& bytes){for(auto& c:name){if(c=='\\')c='/';else c=char(std::tolower(static_cast<unsigned char>(c)));}std::ifstream file(std::string(root)+"/"+name,std::ios::binary);bytes.assign(std::istreambuf_iterator<char>(file),{});return !bytes.empty();},true,&cells);
   Q230ActorVisual actor;actor.source=*found;actor.runtime.reference=found->refFormId;actor.runtime.position=Q240ScenePosition({found->x,found->y,found->z});actor.navigationGraph=graph;actor.runtime.furniture.scene=scene;
   for(int i=0;i<1000&&actor.runtime.furniture.phase!=fo3furniture::Phase::Loop;++i)Q240UpdateNpcPackage(actor,i*.1);
-  assert(actor.aiPackage==0xc6e8e&&actor.runtime.furniture.phase==fo3furniture::Phase::Loop);
-  assert(actor.runtime.furniture.Selected()->reference==0xc6e92&&actor.runtime.furniture.Selected()->marker.reference==17);
-  std::cout<<"Original Micky PACK, linked floor furniture, original NAVM and original entry/loop clips reach seated state\n";
+  assert(actor.aiPackage==packageId&&actor.runtime.furniture.phase==fo3furniture::Phase::Loop);
+  assert(actor.runtime.furniture.Selected()->reference==chair&&actor.runtime.furniture.Selected()->marker.reference==(pod?16:17));
+  std::cout<<"Original PACK, target chair, NAVM and original entry/loop clips reach seated state\n";
 }
-int main(int argc,char** argv){if(argc>3&&std::string(argv[3])=="--floor"){meshRoot=argv[2];OriginalFloorSit(argv[1],argv[2]);return 0;}AccompanyTests();SyntheticUseItemAt();AccompanyRecoveryTests();SandboxActivities();SyntheticFurniture();if(argc>2){meshRoot=argv[2];OriginalUseItemAt(argv[1]);OriginalFurniture(argv[1]);OriginalFurniture(argv[1],true);Coverage(argv[1]);SandboxCoverage(argv[1]);OriginalAccompany(argv[1]);}std::cout<<"Furniture package runtime tests passed\n";}
+int main(int argc,char** argv){if(argc>3&&(std::string(argv[3])=="--floor"||std::string(argv[3])=="--pod")){meshRoot=argv[2];OriginalSeatedPackage(argv[1],argv[2],std::string(argv[3])=="--pod");return 0;}AccompanyTests();SyntheticUseItemAt();SyntheticUseItemAt(true);AccompanyRecoveryTests();SandboxActivities();SyntheticFurniture();if(argc>2){meshRoot=argv[2];OriginalUseItemAt(argv[1]);OriginalFurniture(argv[1]);OriginalFurniture(argv[1],true);Coverage(argv[1]);SandboxCoverage(argv[1]);OriginalAccompany(argv[1]);}std::cout<<"Furniture package runtime tests passed\n";}

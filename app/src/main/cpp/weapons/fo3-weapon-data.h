@@ -39,6 +39,7 @@ struct Projectile {
   uint32_t explosion=0;
   std::string model,flashModel;
   bool DirectFire() const {return (type==1||type==4)&&!explosion&&range>0;}
+  bool ImpactMissile() const {return type==1 && flags==2 && explosion && speed>0 && range>0;}
   bool Hitscan() const {return (flags&1)!=0;}
 };
 struct BodyPart {

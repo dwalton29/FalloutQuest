@@ -1,5 +1,6 @@
 #pragma once
 // Shared CPU rendering contract. No GLES, EGL, Vulkan or OpenXR dependency.
+#include "quest-render-policy.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -44,7 +45,16 @@ struct DetailScope {
     ~DetailScope(){detailTier=previous;}
 };
 inline uint64_t actorMotionIdentity=0;
+// Set only while recording a sampled main-scene scenery draw.
+inline const questrender::Bounds* probeBounds=nullptr;
+struct ProbeBoundsScope {
+    const questrender::Bounds* previous=probeBounds;
+    explicit ProbeBoundsScope(const questrender::Bounds* b){probeBounds=b;}
+    ~ProbeBoundsScope(){probeBounds=previous;}
+};
 struct DrawCommand {
+    bool hasProbeBounds=probeBounds!=nullptr;
+    questrender::Bounds bounds=probeBounds?*probeBounds:questrender::Bounds{};
     uint64_t actorMotion=fqrender::actorMotionIdentity;
     int detailTier=fqrender::detailTier;
     Handle program=0,mesh=0;

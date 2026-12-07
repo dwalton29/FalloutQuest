@@ -4,6 +4,7 @@
 #include "fo3-vulkan-shaders.h"
 #include "rendering/spacewarp/fo3-motion-vectors.h"
 #include "rendering/performance-capture.h"
+#include "rendering/stereo-depth-probe.h"
 #include "fo3-vulkan-foveation.h"
 #include <GLES3/gl3.h> // Legacy numeric material enums only; no GLES calls.
 #include <algorithm>
@@ -337,6 +338,9 @@ public:
     struct FrameSlot {
         VkCommandBuffer poseCommands{};VkDescriptorPool poseDescriptors{};unsigned poseSets=0;
         VkCommandPool pool{};VkCommandBuffer command{};VkFence fence{};VkQueryPool queries{};
+        Buffer depthReadback;
+        std::vector<fqprobe::Candidate> probeCandidates;
+        unsigned probeWidth=0,probeHeight=0;
         Buffer arena,stereo;VkDescriptorPool descriptors{};
         std::unordered_map<DescriptorKey,VkDescriptorSet,DescriptorHash> cache;
         uint64_t descriptorRevision=0,serial=0;bool pending=false;FrameSample sample;
@@ -384,7 +388,7 @@ public:
     }
     void DestroySlot(FrameSlot& slot) {
         if(slot.poseDescriptors)vkDestroyDescriptorPool(device,slot.poseDescriptors,nullptr);
-        Destroy(slot.arena);Destroy(slot.stereo);
+        Destroy(slot.depthReadback);Destroy(slot.arena);Destroy(slot.stereo);
         if(slot.descriptors)vkDestroyDescriptorPool(device,slot.descriptors,nullptr);
         if(slot.queries)vkDestroyQueryPool(device,slot.queries,nullptr);
         if(slot.fence)vkDestroyFence(device,slot.fence,nullptr);
@@ -398,7 +402,7 @@ public:
             if(oldest==frameSlots.size())return;
             const auto status=vkGetFenceStatus(device,SlotFence(oldest));if(status==VK_NOT_READY)return;
             Check(status,"poll frame fence");auto& slot=frameSlots[oldest];slot.pending=false;
-            graphicsCompleted=slot.serial;ReportFrame(slot.sample,SlotQueries(oldest));
+            graphicsCompleted=slot.serial;FinishDepthProbe(slot);ReportFrame(slot.sample,SlotQueries(oldest));
         }
     }
     void WaitSlot(size_t index) {
@@ -1282,6 +1286,15 @@ public:
         else if(type){vkCmdBindIndexBuffer(command,m.indices.buffer,0,VK_INDEX_TYPE_UINT32);vkCmdDrawIndexed(command,count,instances,indexFirst,0,0);}
         else vkCmdDraw(command,count,instances,first,0);
         const uint64_t corners=uint64_t(detail.count?detail.count:count)*instances;
+        if(draw.hasProbeBounds && opaqueNif && splitFrame && !worldDepthReady && !key.offset && !skinned && !key.ui &&
+            !key.sky && !key.water && (s.depthFunc==GL_LESS || s.depthFunc==GL_LEQUAL)){
+            fqprobe::Candidate candidate{};
+            candidate.corners=corners;
+            const auto* matrices=static_cast<const float*>(stereo.mapped);
+            candidate.projected=fo3occ::ProjectBounds(matrices,draw.bounds,candidate.eyes[0]) &&
+                fo3occ::ProjectBounds(matrices+16,draw.bounds,candidate.eyes[1]);
+            frameSlots[activeSlot].probeCandidates.push_back(candidate);
+        }
         if(posed&&fqperf::capture.recording)fqperf::capture.current.bodyPoseCorners+=corners;
         ++draws;vertices+=corners;
         if(key.inlineActor)integratedActors.insert(draw.actorMotion);
@@ -1724,6 +1737,17 @@ public:
             SavePipelineCache();
             VKLOG("FQVK UNIFORMS calls=%llu unchanged=%llu",(unsigned long long)uniformCalls,(unsigned long long)uniformUnchanged);
         }
+    }
+    void FinishDepthProbe(FrameSlot& slot) {
+        if(slot.probeWidth){
+            if(auto* frame=fqperf::capture.Find(slot.sample.captureId,slot.sample.captureFrame)){
+                fqprobe::Measure(static_cast<const float*>(slot.depthReadback.mapped),slot.probeWidth,slot.probeHeight,
+                                 slot.probeCandidates,*frame);
+            }
+            slot.probeWidth=0;
+            Destroy(slot.depthReadback);
+        }
+        slot.probeCandidates.clear();
     }
     void ReportFrame(const FrameSample& sample,VkQueryPool queryPool) {
         if(sample.profile||sample.logFrame)VKLOG("FQVK MATERIAL submission=%llu worldDraws=%llu landDraws=%llu fusedLandDraws=%llu noDiscardDraws=%llu genericDraws=%llu genericForced=%d hdrColorSurfaceMiB=%.2f depthSurfaceMiB=%.2f stagingCacheLimit=%zu foveatedDraws=%llu lightingSpecializedDraws=%llu compactFilm=%d",

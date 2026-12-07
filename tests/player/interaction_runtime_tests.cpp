@@ -28,12 +28,23 @@ void Open(uint32_t) { ++opens; }
 void Close(uint32_t) { ++closes; }
 void Scroll() { ++scrolls; }
 } // namespace fo3audio
+#include "world/interaction/fo3-door-activation.h"
 using fo3player::Reference;
+constexpr float FO3_UNITS_PER_METRE=70;
+bool Q2016InvertAffine(const float* matrix,float* out) {
+  // The synthetic scene uses identity placements.
+  std::copy_n(matrix,16,out);
+  return true;
+}
 struct Vec3 {
   float x, y, z;
 };
 struct GpuObject {
-  bool nonvisualResident=false;
+  bool nonvisualResident=false,scriptVisible=true,scriptAnimated=false;
+  float q2400DoorTransform[16]{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+  std::shared_ptr<const std::vector<fo3interaction::Point>> interactionTriangles;
+  std::shared_ptr<const fo3doorpick::Bounds> doorActivation;
+  float q2016PlacementMatrix[16]{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
   bool q220LooseObject = true;
   bool q2400SwingDoor = false;
   std::string baseRecordType;
@@ -148,7 +159,7 @@ struct {bool active=false;} gSceneLoad;
 uint32_t gExteriorWorldspaceQ1890=0;
 std::unordered_map<uint32_t,int> gQ2400InteriorDoors;
 std::unordered_set<uint32_t> gFo3RetainedSwitches;
-fo3shoulder::Gesture gShoulderGesture;
+std::array<fo3shoulder::Gesture,2> gShoulderGesture;
 namespace weaponruntime {bool held=false,support=false,magazine=false,charging=false;}
 #include "world/fo3-resident-interaction-runtime.inc"
 void Check(bool ok, const char *why) {
@@ -175,6 +186,13 @@ int main() {
     gPlayerSession = std::make_unique<fo3player::Session>(c);
     gObjects.push_back({});
     fo3notify::Notifications().Clear();
+    fo3shoulder::MouthHold mouth;
+    Check(!mouth.Update(true,0) && !mouth.Update(true,.10) && !mouth.Update(false,.11),
+          "passing the mouth does not consume food");
+    for (double now : {1., 1.1, 1.2, 1.3})
+        Check(!mouth.Update(true,now), "mouth hold waits for continuous contact");
+    Check(mouth.Update(true,1.36) && !mouth.Update(true,1.4), "one consumption per hold");
+    Check(!mouth.Update(true,2.), "tracking interruption restarts the hold");
     // The physical gesture calls the very same runtime transaction as A.
     fo3shoulder::Zone zone;zone.ready=true;zone.shoulder={.2f,1.4f,0};
     fo3shoulder::Gesture gesture;
@@ -184,14 +202,14 @@ int main() {
             gPlayerSession->player.CanPickup(10),grip,zone,p,now);
         return intent && CollectFo3WorldReference(10);
     };
-    Check(!step(0,true,inside,1,1) && !step(0,true,inside,0,2),"left shoulder cannot stow");
+    Check(!gesture.Update(0,10,true,true,1,zone,inside,1) && gesture.Update(0,10,false,true,0,zone,inside,1.2),"left shoulder release survives brief tracking loss");
     Check(!step(1,true,outside,1,3) && !step(1,true,outside,0,4),"outside release preserves drop path");
     Check(!step(1,true,inside,1,5) && !step(1,true,outside,1,5.1) && !step(1,true,inside,0,5.2),"leave before release cancels intent");
     gesture.Reset();
     Check(!step(1,true,inside,0,6) && !gesture.armed,
           "entering shoulder volume with released grip cannot arm");
     gesture.Reset();step(1,true,inside,1,7);
-    Check(!step(1,false,inside,0,7.2) && !step(1,true,inside,0,7.3),"tracking loss disarms before reacquisition");
+    Check(!step(1,false,inside,0,7.4) && !step(1,true,inside,0,7.5),"tracking loss disarms before reacquisition");
     gesture.Reset();gPlayerSession->saveBlocked=true;
     Check(!step(1,true,inside,1,8) && !step(1,true,inside,0,9),"blocked save prevents physical stow");
     gPlayerSession->saveBlocked=false;
@@ -498,6 +516,13 @@ int main() {
     Check(!QueryFo3Interaction(0,0,0,0,0,-1,restoredTarget),"disabled ACTI is not a target");
     Check(gPlayerSession->player.StageReferenceEnable(10,true,worldError),"stage original reference enable state");
     Check(QueryFo3Interaction(0,0,0,0,0,-1,restoredTarget)&&restoredTarget.scripted&&restoredTarget.allowed,"enabled ACTI uses saved state for interaction");
+    gObjects[0].nonvisualResident=true;
+    gObjects[0].scriptVisible=false;
+    Check(!query(),"nonvisual activator without an authored volume cannot be picked");
+    gObjects[0].doorActivation=std::make_shared<fo3doorpick::Bounds>(
+        fo3doorpick::Bounds{{-15,-15,-85},{15,15,-65},true});
+    Check(query() && t.reference==10 && t.scripted && t.allowed,"aim hits enabled effect activator's authored volume");
+    Check(!QueryFo3Interaction(1,0,0,0,0,-1,restoredTarget),"ray outside effect volume misses");
     Check(gPlayerSession->player.StageReferenceEnable(10,false,worldError),"restore disabled state");
     Check(!QueryFo3Interaction(0,0,0,0,0,-1,restoredTarget),"disabled state prevents stale object targeting");
     // Real runtime preflight reads these UI/physics registries without clearing
@@ -558,7 +583,7 @@ int main() {
     flagReject(weaponruntime::magazine);flagReject(weaponruntime::charging);
     flagReject(gSceneLoad.active);flagReject(loading);
     gLootPanel.reference=1000;Check(!CaptureFo3ResidentInteractionActivity().Idle()&&gLootPanel.reference==1000,"loot panel is not dismissed by preflight");gLootPanel.reference=0;
-    gShoulderGesture.reference=1006;Check(!CaptureFo3ResidentInteractionActivity().Idle()&&gShoulderGesture.reference==1006,"shoulder transfer remains armed");gShoulderGesture.Reset();
+    gShoulderGesture[1].reference=1006;Check(!CaptureFo3ResidentInteractionActivity().Idle()&&gShoulderGesture[1].reference==1006,"shoulder transfer remains armed");gShoulderGesture={};
     gExteriorWorldspaceQ1890=1;Check(!CaptureFo3ResidentInteractionActivity().Idle(),"exterior interaction admission stays unsupported");gExteriorWorldspaceQ1890=0;
     gSceneReady=false;Check(!CaptureFo3ResidentInteractionActivity().Idle(),"unready scene rejects without starting work");gSceneReady=true;
     auto guard=fo3scene::ResidentInteractionAdmission::Prepare(1,{1000},CaptureFo3ResidentInteractionActivity(),Fo3ResidentInteractionHazard);
@@ -590,6 +615,14 @@ int main() {
     seats.pipboy.messages[702]={"Question","First question",{"One","Two"},1};seats.pipboy.messages[703]={"Question","Another question",{"One","Two"},1};
     gPlayerSession=std::make_unique<fo3player::Session>(seats);gObjects.push_back({});auto& seatObject=gObjects.back();seatObject.baseRecordType="FURN";seatObject.baseFormId=701;seatObject.refFormId=700;seatObject.minX=seatObject.minY=-.5f;seatObject.maxX=seatObject.maxY=.5f;seatObject.minZ=-2;seatObject.maxZ=-1;
     Check(query()&&t.furniture&&!t.pickup&&t.allowed&&std::string(t.prompt.data())=="Sit Office Chair","original FURN is a Sit target rather than an inventory item");
+    seatObject.scriptAnimated=true;
+    seatObject.interactionTriangles=std::make_shared<const std::vector<fo3interaction::Point>>(
+        std::initializer_list<fo3interaction::Point>{{.2f,-.5f,-1},{.5f,-.5f,-1},{.5f,.5f,-1}});
+    Check(!query(),"ray through hollow animated bounds misses the shell");
+    seatObject.q2400DoorTransform[12]=-.4f;
+    Check(query()&&t.reference==700,"ray hits the moved surface");
+    seatObject.scriptVisible=false;Check(!query(),"invisible animated shape cannot intercept activation");
+    seatObject.scriptVisible=true;
     activate();Check(seatRequests==1,"A dispatches seating through the actual interaction path");seatAllowed=false;Check(query()&&!t.allowed,"occupied furniture cannot sit");activate();Check(seatRequests==1,"blocked seat cannot activate");
     seatAllowed=true;testSeated=700;gObjects.clear();Check(query()&&t.furniture&&std::string(t.prompt.data())=="Stand Office Chair","seated empty ray exposes stand action");seatBlocked=true;Check(!query(),"blink transition blocks double activation");seatBlocked=false;testSeat=testSeated=0;
     auto& named=gPlayerSession->player;

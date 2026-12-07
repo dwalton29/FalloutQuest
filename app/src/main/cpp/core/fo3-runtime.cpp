@@ -420,8 +420,7 @@ std::shared_ptr<const fo3dooranim::Asset> LoadFo3ObjectAnimation(const std::stri
 }
 
 // Q24.1: decode embedded Open/Close controller sequences once per unique DOOR
-// model. The existing Gamebryo UI-animation decoder already understands FO3's
-// NiControllerSequence / NiTransformInterpolator / NiTransformData hierarchy.
+// model. World doors may also contain visibility and optional effect tracks.
 std::shared_ptr<const fo3dooranim::Asset>
 Q2401LoadDoorNifAnimation(const std::string& modelPath) {
     using AssetPtr=std::shared_ptr<const fo3dooranim::Asset>;
@@ -440,7 +439,7 @@ Q2401LoadDoorNifAnimation(const std::string& modelPath) {
         fo3anim::Skeleton hierarchy;
         std::vector<int> blockBones;
         std::vector<fo3anim::Clip> clips;
-        if(fo3anim::DecodeUiAnimation(bytes,hierarchy,blockBones,clips)) {
+        if(fo3anim::DecodeObjectAnimation(bytes,hierarchy,blockBones,clips,true)) {
             fo3dooranim::Asset asset;
             if(fo3dooranim::Configure(
                     std::move(hierarchy),std::move(blockBones),
@@ -565,6 +564,7 @@ struct CpuObject {
 };
 
 struct GpuObject {
+    std::shared_ptr<const std::vector<fo3interaction::Point>> interactionTriangles;
     unsigned sceneryProbeGroup=0;
     mutable int geometryTier=-1;
     float geometryScale=1.f;
@@ -2291,6 +2291,8 @@ bool BuildCpuObjects(const Fo3WorldPlacement& placement, std::vector<CpuObject>&
             ? Q2401LoadDoorNifAnimation(placement.modelPath)
             : (placement.baseRecordType=="ACTI"||placement.baseRecordType=="MSTT"||placement.baseRecordType=="FURN"||placement.baseRecordType=="LIGH"?LoadFo3ObjectAnimation(placement.modelPath):std::shared_ptr<const fo3dooranim::Asset>{});
 
+    const bool effectVolume = placement.activator.scripted && Fo3EffectModel(placement.modelPath) &&
+        placement.activator.HasVolume();
     const bool animatedVisibility=bool(q2401DoorAnimation)&&placement.baseRecordType!="DOOR";
 
     // Q20.12: detailed CELLs can build in parallel. Keep parsed NIFs immutable
@@ -2313,10 +2315,19 @@ bool BuildCpuObjects(const Fo3WorldPlacement& placement, std::vector<CpuObject>&
         if (cached != modelCache.end()) cachedMeshes = cached->second;
     }
 
+    if (effectVolume) {
+        // The controller may still point at the exit between visible FX frames.
+        // Publish one stable volume per reference alongside any drawable parts.
+        CpuObject part;
+        part.placement=placement;
+        part.nonvisualResident=true;
+        part.q2401DoorAnimation=q2401DoorAnimation;
+        outs.push_back(std::move(part));
+    }
     if (!cachedMeshes) {
         std::vector<Fo3StaticNifMesh> meshes;
-        if (!LoadFo3StaticNifMeshes(placement.modelPath, meshes, requireComplete, referenceRoot, animatedVisibility,false,placement.modelStage)&&
-            !(placement.baseRecordType=="LIGH"&&q2401DoorAnimation))return false;
+        if (!LoadFo3StaticNifMeshes(placement.modelPath, meshes, requireComplete, referenceRoot, animatedVisibility,false,placement.modelStage) &&
+            !(placement.baseRecordType=="LIGH" && q2401DoorAnimation))return effectVolume;
         auto candidate = std::make_shared<const std::vector<Fo3StaticNifMesh>>(
             std::move(meshes));
         bool inserted = false;
@@ -2338,6 +2349,7 @@ bool BuildCpuObjects(const Fo3WorldPlacement& placement, std::vector<CpuObject>&
 
 
     if(cachedMeshes->empty()) {
+        if(effectVolume)return true;
         CpuObject part;part.placement=placement;part.nonvisualResident=true;part.doorActivation=doorActivation;
         if(placement.baseRecordType=="LIGH")part.q2401DoorAnimation=q2401DoorAnimation;
         outs.push_back(std::move(part));return true;
@@ -2677,6 +2689,16 @@ bool UploadCpuObject(CpuObject& cpu, float centerX, float centerY, float floorZ,
         gpu.q1970GridY=cpu.placement.hasExteriorGrid?cpu.placement.gridY:static_cast<int32_t>(std::floor(cpu.placement.y/Q1890_EXTERIOR_CELL_SIZE));
         Q2016BuildPlacementMatrix(cpu.placement,centerX,centerY,floorZ,gpu.q2016PlacementMatrix);
         gpu.doorActivation=cpu.doorActivation;
+        const auto& activator=cpu.placement.activator;
+        if (activator.scripted && activator.HasVolume() && Fo3EffectModel(cpu.placement.modelPath)) {
+            fo3doorpick::Bounds local;
+            local.valid=true;
+            for (size_t i=0;i<3;++i) {
+                local.lo[i]=activator.bounds[i];
+                local.hi[i]=activator.bounds[i+3];
+            }
+            gpu.doorActivation=std::make_shared<const fo3doorpick::Bounds>(local);
+        }
         if(gpu.baseRecordType=="DOOR"){
             ResolveDoorTeleportCachedQ1698(gpu.refFormId,gExteriorWorldspaceQ1890==0x3cu,gpu.teleport);
             if(gpu.teleport.valid&&!gFo3ResidentTextureUpload)CacheFo3DoorPromptQ1840(gpu.refFormId,gpu.baseFormId,gpu.teleport);
@@ -2816,6 +2838,18 @@ bool UploadCpuObject(CpuObject& cpu, float centerX, float centerY, float floorZ,
             if (q1380.regionDriven) ++gQ1380ExternalRegionShapes;
             else ++gQ1380ExternalFixedShapes;
         }
+    }
+    // An open, hollow activator can surround a second usable reference.
+    // Keep the rendered surface for picking in its current animated pose.
+    if(cpu.q2401DoorAnimation && (cpu.placement.baseRecordType=="ACTI" || cpu.placement.baseRecordType=="FURN")){
+        auto triangles=std::make_shared<std::vector<fo3interaction::Point>>();
+        triangles->reserve(cpu.mesh.indices.size());
+        for(auto index:cpu.mesh.indices){
+            const auto& p=cpu.positionsGame[index];
+            triangles->push_back({(p.x-centerX)/FO3_UNITS_PER_METRE,FLOOR_Y+(p.z-floorZ)/FO3_UNITS_PER_METRE,
+                                  SCENE_FORWARD-(p.y-centerY)/FO3_UNITS_PER_METRE});
+        }
+        gpu.interactionTriangles=std::move(triangles);
     }
     if(cpu.placement.baseRecordType=="TERM"){
       const auto texture=TextureCacheKey(cpu.mesh.diffuseTexturePath,"");
@@ -3665,14 +3699,9 @@ bool InitializeScene() {
 
 bool Q74ShouldSkipPlacement(const Fo3WorldPlacement& placement) {
     std::string edid = placement.editorId;
-    std::string model = placement.modelPath;
     for (char& ch : edid) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-    for (char& ch : model) {
-        if (ch == '/') ch = '\\';
-        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-    }
     if (placement.baseRecordType == "IDLM") return true;
-    if (model.rfind("effects\\", 0) == 0) return true;
+    if (!placement.activator.scripted && Fo3EffectModel(placement.modelPath)) return true;
     if (edid == "xmarker" || edid == "xmarkerheading") return true;
     if (edid.find("marker") != std::string::npos) return true;
     if (edid == "counterlean" || edid == "barkeep") return true;
@@ -4624,7 +4653,7 @@ void Q230ResetNpcArrivals() {
 }
 void Q230PumpNpcArrivals();
 
-void WeaponUpdate(double now,bool back);
+void WeaponUpdate(double now,bool back,bool modal);
 void WeaponRender(bool alpha);
 void WeaponShutdown();
 void WeaponPersistWorld();
@@ -7836,6 +7865,12 @@ int SceneryGeometryTier(const GpuObject& object) {
     return object.geometryTier=fqdetail::Tier(d/std::max(1.f,object.geometryScale),object.geometryTier);
 }
 #endif
+const questrender::Bounds* gInstanceProbeBounds=nullptr;
+bool ProbeStatic(const GpuObject& o) {
+    return !o.alphaBlend&&!o.alphaTest&&!o.decalQ1170&&!o.scriptAnimated&&!o.q2400SwingDoor&&
+        !o.q220LooseObject&&!o.physicalWeapon&&!o.q210PlayerBody&&!o.q230NpcActor&&!o.skinMode&&
+        (o.baseRecordType=="STAT"||o.baseRecordType=="SCOL"||o.baseRecordType=="TREE"||o.q1990NativeLod);
+}
 void DrawSceneObject(const GpuObject& object, bool environmentPassQ2050 = false, fqspacewarp::Placement placement = {},
                      const std::array<float,4>* headClearance = nullptr) {
     if(object.nonvisualResident||!object.scriptVisible)return;
@@ -7857,6 +7892,10 @@ void DrawSceneObject(const GpuObject& object, bool environmentPassQ2050 = false,
     if (environmentPassQ2050 && !object.environmentEnabledQ2050) return;
     if(!gInstancedDrawActiveQ2016 && Q241Hidden(object))return;
 #ifdef FQ_ENABLE_VULKAN
+    const questrender::Bounds ownBounds{object.minX,object.maxX,object.minY,object.maxY,object.minZ,object.maxZ};
+    const bool probe=fqperf::capture.recording && fqperf::capture.serial%64==4 &&
+        !environmentPassQ2050 && !gWaterReflectionPassQ2090 && ProbeStatic(object);
+    fqrender::ProbeBoundsScope probeScope(probe?(gInstancedDrawActiveQ2016?gInstanceProbeBounds:&ownBounds):nullptr);
     if(object.sceneryProbeGroup && fqperf::capture.recording && !gWaterReflectionPassQ2090){
         auto& frame=fqperf::capture.current;
         if(frame.sceneryProbePhase>=0){
@@ -8162,6 +8201,8 @@ struct Q2017InstanceBatch {
     size_t matrixBaseFloat = 0u;
     GLsizei count = 0;
     int detailTier=2;
+    questrender::Bounds probeBounds{};
+    bool hasProbeBounds=false;
 };
 
 // Frame-local pointers are valid only until the next scene preparation boundary.
@@ -8276,7 +8317,9 @@ void DrawInstanceBatch(const Q2017FrameBatches& cache,const Q2017InstanceBatch& 
     fqvk::instanceMatrices=cache.matrices.data()+batch.matrixBaseFloat;
     fqvk::instanceMatrixCount=batch.count;
 #endif
+    gInstanceProbeBounds=batch.hasProbeBounds?&batch.probeBounds:nullptr;
     DrawSceneObject(*batch.representative,environment);
+    gInstanceProbeBounds=nullptr;
 #ifdef FQ_ENABLE_VULKAN
     fqvk::instanceMatrices=nullptr;fqvk::instanceMatrixCount=0;
 #endif
@@ -8376,6 +8419,8 @@ void Q2017RenderOpaqueDetailedInstanced() {
                    cache.candidates[end]->q2016BatchKey == representative->q2016BatchKey) ++end;
             const size_t matrixStart = cache.matrices.size();
             size_t validCount = 0;
+            bool probe=fqperf::capture.recording && fqperf::capture.serial%64==4 && !gWaterReflectionPassQ2090;
+            questrender::Bounds bounds{};
             int detailTier=2;
             bool reflectiveBatch=!gWaterReflectionPassQ2090 && representative->environmentEnabledQ2050 &&
                 representative->zBufferWriteQ1200 && !representative->alphaTest;
@@ -8401,6 +8446,16 @@ void Q2017RenderOpaqueDetailedInstanced() {
                     target->environmentMapScaleQ2050==representative->environmentMapScaleQ2050 &&
                     target->q2025VisibleWhenDistant==representative->q2025VisibleWhenDistant &&
                     !std::memcmp(target->scriptDiffuseRows,representative->scriptDiffuseRows,sizeof(target->scriptDiffuseRows));
+                if(probe){
+                    probe=ProbeStatic(*target);
+                    const questrender::Bounds b{target->minX,target->maxX,target->minY,target->maxY,target->minZ,target->maxZ};
+                    probe=probe && std::isfinite(b.minX)&&std::isfinite(b.maxX)&&std::isfinite(b.minY)&&std::isfinite(b.maxY)&&
+                        std::isfinite(b.minZ)&&std::isfinite(b.maxZ)&&b.minX<=b.maxX&&b.minY<=b.maxY&&b.minZ<=b.maxZ;
+                    if(!validCount)bounds=b;
+                    else bounds={std::min(bounds.minX,b.minX),std::max(bounds.maxX,b.maxX),
+                        std::min(bounds.minY,b.minY),std::max(bounds.maxY,b.maxY),
+                        std::min(bounds.minZ,b.minZ),std::max(bounds.maxZ,b.maxZ)};
+                }
                 onlyValid = target; ++validCount;
             }
             if (validCount < 2) {
@@ -8411,7 +8466,7 @@ void Q2017RenderOpaqueDetailedInstanced() {
                     for(size_t i=first;i<end;++i)
                         cache.reflectiveBatchByObject[cache.candidates[i]-gObjects.data()]=int(cache.batches.size());
                 }
-                cache.batches.push_back({representative, matrixStart, static_cast<GLsizei>(validCount),detailTier});
+                cache.batches.push_back({representative, matrixStart, static_cast<GLsizei>(validCount),detailTier,bounds,probe});
                 cache.instancedObjects += validCount;
                 cache.largestBatch = std::max(cache.largestBatch, validCount);
             }
@@ -10762,6 +10817,7 @@ void RetireFo3LooseBody(uint32_t reference){fo3rigid::Live().Remove(reference);g
 struct Q220GrabState {
     bool active = false;
     uint32_t refFormId = 0u;
+    fo3shoulder::MouthHold mouth;
     Vec3 startPalm{},startTracked{};
     float startQuat[4]{0,0,0,1};
     float baseTransform[16]{
@@ -10775,14 +10831,16 @@ struct Q220GrabState {
 };
 
 Q220GrabState gQ220Grab[2];
-fo3shoulder::Gesture gShoulderGesture;
+std::array<fo3shoulder::Gesture,2> gShoulderGesture;
+fo3shoulder::Zone gLeftShoulderZone;
+bool gGripButtonActive[2]{},gGripPositionTracked[2]{};
 fo3shoulder::Zone gShoulderZone;
 bool gShoulderFocused=false;
 
 
 void Q220ResetGrabState() {
-    gShoulderGesture.Reset();
-    gShoulderZone.ready=false;
+    gShoulderGesture={};
+    gLeftShoulderZone.ready=gShoulderZone.ready=false;
     gQ220Grab[0] = {};
     gQ220Grab[1] = {};
     gQ223DynamicBodies.clear();
@@ -11085,7 +11143,8 @@ void Q220UpdateLooseGrab(
         bool handValid,
         Vec3 hand,
         const float quat[4],
-        float grip) {
+        float grip,bool allowGestures=true) {
+    auto& gesture=gShoulderGesture[handIndex];
     Q220GrabState& state = gQ220Grab[handIndex];
     const Vec3 tracked=handIndex==0?Vec3{gQ210LeftHand[0],gQ210LeftHand[1],gQ210LeftHand[2]}:Vec3{gQ210RightHand[0],gQ210RightHand[1],gQ210RightHand[2]};
     if(state.active){float delta[16];Q220ControllerDeltaMatrix(state.startTracked,state.startQuat,tracked,quat,delta);hand=Q220TransformPoint(delta,state.startPalm);}
@@ -11099,15 +11158,15 @@ void Q220UpdateLooseGrab(
         const bool resident=std::any_of(gObjects.begin(),gObjects.end(),[&](const GpuObject& o){return o.q220LooseObject && o.refFormId==ref;});
         if(!resident || (Fo3WorldReferenceHidden(ref))) {
             fo3rigid::Live().Remove(ref);gQ223DynamicBodies.erase(ref);state={};
-            if(handIndex==1) gShoulderGesture.Reset();
+            gesture.Reset();
             return;
         }
     }
     if(Fo3LockpickInputBlocked()){state.grabUntil=-1;state.previousGrip=grip;return;}
     if (Fo3DialogueFocus()&&!state.active){state.grabUntil=-1;state.previousGrip=grip;return;}
-    if (!handValid) {
+    if (!handValid && !state.active) {
         state.grabUntil=-1;
-        if(handIndex==1) gShoulderGesture.Reset();
+        gesture.Reset();
         state.previousGrip = grip;
         return;
     }
@@ -11137,6 +11196,8 @@ void Q220UpdateLooseGrab(
                     if(i!=gPlayerSession->player.Definitions().items.end()&&i->second.weapon.Physical()){state.previousGrip=grip;return;}
                 }
             }
+            state.mouth = {};
+            gesture.Reset();
             state.grabUntil=-1;state.active = true;
             state.refFormId = ref;
             state.startPalm = hand;
@@ -11173,31 +11234,42 @@ void Q220UpdateLooseGrab(
         }
     }
 
-    if(handIndex==1 && !state.active) gShoulderGesture.Reset();
+    if(!state.active) gesture.Reset();
     if (state.active) {
         const auto ref=state.refFormId;
-        if(handIndex==1) {
-            const bool scriptedPickup=gPlayerSession&&gPlayerSession->player.CanActivatePlacedItem(ref);
-            const bool eligible=!Fo3LockpickFocus() && gShoulderFocused && gSceneReady && !IsFo3LoadingVisible() &&
-                gPlayerSession && !gPlayerSession->saveBlocked && (scriptedPickup||gPlayerSession->player.CanPickup(ref));
-            const bool wasInside=gShoulderGesture.inside,wasArmed=gShoulderGesture.armed;
-            const double now=std::chrono::duration<double>(Fo3GameplayNow().time_since_epoch()).count();
-            const bool commit=gShoulderGesture.Update(handIndex,ref,handValid,eligible,grip,gShoulderZone,{hand.x,hand.y,hand.z},now);
-            if(wasInside!=gShoulderGesture.inside || wasArmed!=gShoulderGesture.armed)
-                Q6H_LOGI("SHOULDER INVENTORY ZONE: rightHand=1 heldRef=%08X inside=%d armed=%d shoulder=(%.3f %.3f %.3f) hand=(%.3f %.3f %.3f) bodyYaw=%.3f",
-                    ref,gShoulderGesture.inside,gShoulderGesture.armed,gShoulderZone.shoulder[0],gShoulderZone.shoulder[1],gShoulderZone.shoulder[2],hand.x,hand.y,hand.z,gQ213TorsoYaw);
-            if(commit&&scriptedPickup){
-                // Some authored pickups disable the placed reference. Give
-                // the transaction ownership after the physical release.
-                fo3rigid::Live().Release(handIndex);
-                state.active=false;state.refFormId=0;
-            }
-            if(commit && CollectFo3WorldReference(ref)) {
-                Q6H_LOGI("SHOULDER INVENTORY COMMIT: ref=%08X notificationQueued=1",ref);
-                gShoulderGesture.Reset();state.previousGrip=grip;return;
-            }
-            if(commit&&scriptedPickup){gShoulderGesture.Reset();state.previousGrip=grip;return;}
-            if(grip<=RELEASE) gShoulderGesture.Reset();
+        const auto& zone=handIndex?gShoulderZone:gLeftShoulderZone;
+        const bool eligible=allowGestures && gGripButtonActive[handIndex] && gShoulderFocused && gSceneReady &&
+            !IsFo3LoadingVisible() && gPlayerSession && !gPlayerSession->saveBlocked && !Fo3DialogueFocus();
+        const bool trackedPose=handValid&&gGripPositionTracked[handIndex];
+        const bool canStow=eligible && (gPlayerSession->player.CanPickup(ref)||gPlayerSession->player.CanActivatePlacedItem(ref));
+        const bool wasArmed=gesture.armed;
+        const bool commit=gesture.Update(handIndex,ref,trackedPose,canStow,grip,zone,{tracked.x,tracked.y,tracked.z},grabTime);
+        if(!wasArmed&&gesture.armed)gWeaponHaptic[handIndex]=std::max(gWeaponHaptic[handIndex],.25f);
+        if(commit){
+            const bool scripted=gPlayerSession->player.CanActivatePlacedItem(ref);
+            if(scripted){fo3rigid::Live().Release(handIndex);state={};}
+            if(CollectFo3WorldReference(ref)||scripted){state.previousGrip=grip;return;}
+        }
+        bool mouthContact=false;
+        if(eligible && trackedPose && gVrHeadTracking.tracked && grip>RELEASE &&
+           gPlayerSession->player.PlacedFoodOrDrink(ref)){
+            fo3rigid::V surface,normal;
+            float distance=0;
+            const float scale=Fo3PlayerTrackingScale();
+            const fo3rigid::V mouth{gQ210Head[0]-.055f*scale*std::sin(gQ210Head[3]),
+                gQ210Head[1]-.10f*scale,gQ210Head[2]-.055f*scale*std::cos(gQ210Head[3])};
+            mouthContact=fo3rigid::Live().Closest(ref,mouth,surface,normal,distance)&&distance<=.09f;
+        }
+        if(state.mouth.Update(mouthContact,grabTime)&&gPlayerSession->player.ConsumeHeldFood(ref)){
+            const auto& defs=gPlayerSession->player.Definitions();
+            fo3audio::SoundEvent(defs.pipboy.aid.at(defs.references.at(ref).base).sound);
+            RetireFo3LooseBody(ref);RefreshFo3RemovedCollisionRefs();
+            gWeaponHaptic[handIndex]=std::max(gWeaponHaptic[handIndex],.25f);
+            state={};state.previousGrip=grip;gesture.Reset();FlushFo3PlayerState();return;
+        }
+        if(!handValid){
+            if(gGripButtonActive[handIndex]&&grip<=RELEASE){fo3rigid::Live().Release(handIndex);state={};}
+            state.previousGrip=grip;return;
         }
         if (Q223DynamicBody* body =
                 Q223EnsureDynamicBody(state.refFormId)) {
@@ -12524,6 +12596,13 @@ void Q211UpdatePlayerRig(bool finalPose=false) {
         gShoulderZone.shoulder={anchor.x,anchor.y,anchor.z};
         gShoulderZone.right={gQ210PlayerRoot[0]/Fo3PlayerTrackingScale(),0,gQ210PlayerRoot[2]/Fo3PlayerTrackingScale()};
         gShoulderZone.rear={gQ210PlayerRoot[8]/Fo3PlayerTrackingScale(),0,gQ210PlayerRoot[10]/Fo3PlayerTrackingScale()};
+    }
+    gLeftShoulderZone=gShoulderZone;
+    gLeftShoulderZone.ready=gVrArms[0].valid&&gShoulderZone.ready;
+    if(gLeftShoulderZone.ready){
+        const auto anchor=Q211TransformPoint(gQ210PlayerRoot,
+            q213LeftPose.solved?q213LeftPose.shoulder:RuntimePoint(gVrArms[0].shoulder));
+        gLeftShoulderZone.shoulder={anchor.x,anchor.y,anchor.z};
     }
     gWeaponPalmValid[0]=q221LeftPalmValid;gWeaponPalm[0]=q221LeftPalmWorld;
     gWeaponPalmValid[1]=q221RightPalmValid;gWeaponPalm[1]=q221RightPalmWorld;
@@ -16040,7 +16119,7 @@ bool Fo3DialogueResultOwnsAdmission(){
 
 void SetFo3ShoulderInteractionFocused(bool focused) {
     gShoulderFocused=focused;
-    if(!focused) gShoulderGesture.Reset();
+    if(!focused){gShoulderGesture={};for(auto& grab:gQ220Grab)grab.mouth={};}
 }
 
 fo3player::Session* GetFo3PlayerSession() { return gPlayerSession.get(); }

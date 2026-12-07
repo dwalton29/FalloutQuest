@@ -1,8 +1,37 @@
 #pragma once
 
+#include <array>
+#include <cctype>
+#include <cstring>
 #include <cstdint>
 #include <string>
 #include <vector>
+
+// Scripted effect activators can provide a usable surface even when their
+// particle system has no renderable triangles.
+struct Fo3ActivatorPlacementData {
+    bool scripted = false;
+    std::array<int16_t,6> bounds{};
+    void Read(const std::string& record, const char* field, const uint8_t* data, uint32_t size) {
+        if (record != "ACTI") return;
+        if (!std::memcmp(field,"SCRI",4) && size == 4)
+            scripted = data[0] || data[1] || data[2] || data[3];
+        if (!std::memcmp(field,"OBND",4) && size == 12)
+            for (size_t i=0;i<bounds.size();++i)
+                bounds[i]=static_cast<int16_t>(data[2*i] | (uint16_t(data[2*i+1]) << 8));
+    }
+    bool HasVolume() const {
+        return bounds[0]<bounds[3] && bounds[1]<bounds[4] && bounds[2]<bounds[5];
+    }
+};
+
+inline bool Fo3EffectModel(const std::string& model) {
+    constexpr char prefix[]="effects";
+    if (model.size()<8 || (model[7]!='/' && model[7]!='\\')) return false;
+    for (size_t i=0;i<7;++i)
+        if (std::tolower(static_cast<unsigned char>(model[i]))!=prefix[i]) return false;
+    return true;
+}
 
 struct Fo3WorldPlacement {
     uint32_t refFormId = 0;
@@ -34,6 +63,7 @@ struct Fo3WorldPlacement {
     bool persistentExteriorRef = false;
     bool retainedSwitch = false;
     int modelStage=-1;
+    Fo3ActivatorPlacementData activator;
 };
 
 struct Fo3CellArrival {

@@ -9,7 +9,7 @@ using R=fo3vr::R;
 struct Model {
   std::shared_ptr<const Fo3PreparedRigidBody> rigidBody;
   fo3weapon::Asset asset;
-  std::vector<GpuObject> objects,flash,looseAmmo;
+  std::vector<GpuObject> objects,flash,looseAmmo,projectileParts;
   std::vector<uint8_t> magazines,slides;
   V ammoCentre{},centre{},half{},supportAxis{1,0,0};
   std::array<V,3> strikePoints{};
@@ -101,7 +101,8 @@ Model* Ensure(uint32_t form){
   const auto&item=i->second;const auto aimPath=fo3weapon::AimPath(item.weapon);
   const auto projectileDefinition=gPlayerSession->player.Definitions().weapons.projectiles.find(item.weapon.projectile);
   const bool melee=item.weapon.TwoHandMelee();
-  if(aimPath.empty()||(!melee&&(projectileDefinition==gPlayerSession->player.Definitions().weapons.projectiles.end()||!projectileDefinition->second.DirectFire())))return nullptr;
+  if(aimPath.empty()||(!melee&&(projectileDefinition==gPlayerSession->player.Definitions().weapons.projectiles.end()||(!projectileDefinition->second.DirectFire() &&
+      !(projectileDefinition->second.ImpactMissile() && gPlayerSession->player.Definitions().explosions.count(projectileDefinition->second.explosion))))))return nullptr;
   const auto group=aimPath.substr(0,aimPath.size()-6); // strip aim.kf
   std::vector<uint8_t> nif,fp,aim;
   if(!LoadFalloutMeshFile(item.model,nif,nullptr)||
@@ -155,6 +156,14 @@ Model* Ensure(uint32_t form){
     }
   }
   const auto projectile=gPlayerSession->player.Definitions().weapons.projectiles.find(item.weapon.projectile);
+  if(projectile!=gPlayerSession->player.Definitions().weapons.projectiles.end() && projectile->second.ImpactMissile()){
+    Fo3WorldPlacement missile;
+    missile.modelPath=projectile->second.model;missile.baseRecordType="PROJ";
+    if(BuildCpuObjects(missile,parts))for(auto& part:parts){
+      GpuObject gpu;
+      if(UploadCpuObject(part,0,0,0,gpu)){gpu.physicalWeapon=true;out.projectileParts.push_back(std::move(gpu));}
+    }
+  }
   if(projectile!=gPlayerSession->player.Definitions().weapons.projectiles.end()&&!projectile->second.flashModel.empty()){
     placement.modelPath=projectile->second.flashModel;parts.clear();
     if(BuildCpuObjects(placement,parts))for(auto&part:parts){GpuObject gpu;if(UploadCpuObject(part,0,0,0,gpu)){gpu.physicalWeapon=true;out.flash.push_back(std::move(gpu));}}
@@ -239,7 +248,8 @@ void Zones(){
   back=fo3weapon::Back(shoulder,body);
   pouch=fo3weapon::Pouch(VrPoint(Q211TransformPoint(gQ210PlayerRoot,VrSkeletonPoint(pelvis))),body);zonesReady=true;
 }
-struct Flight {bool active=false;uint64_t instance=0;uint32_t projectile=0,base=0,attacker=0x14;V position{},velocity{},source{};float distance=0,limit=0,damage=0;};
+struct Flight {bool active=false;uint64_t instance=0;uint32_t projectile=0,base=0,attacker=0x14;V position{},velocity{},source{};float distance=0,limit=0,damage=0;uint64_t serial=0;};
+uint64_t nextFlightSerial=0;
 std::array<Flight,64> flights{};
 uint32_t randomState=0x463351;
 float Random(){randomState^=randomState<<13;randomState^=randomState>>17;randomState^=randomState<<5;return (randomState&0xffffff)/float(0x1000000);}
@@ -275,8 +285,46 @@ void HeldShotEffects(const fo3player::Player& p,const fo3weapon::Definition& d,V
   Pulse(1,std::clamp(d.rumbleRight,.15f,.65f));
   recoil=1;
 }
+// Resolve a weapon blast at the swept impact point. Route the contact and
+// area damage through a single weapon hit for each affected actor.
+void Detonate(fo3player::Player& player,uint32_t explosion,uint32_t attacker,uint32_t weapon,
+              V point,V source,uint32_t direct,float contactDamage,uint8_t region){
+  const auto& effect=player.Definitions().explosions.at(explosion);
+  fo3script::Action action;
+  action.kind=fo3script::ActionKind::Explosion;action.reference=attacker;action.form=explosion;
+  action.world=gExteriorWorldspaceQ1890;action.cell=gCurrentCellFormId;
+  action.position={gSceneCenterXQ1730+point.x*FO3_UNITS_PER_METRE,
+      gSceneCenterYQ1730-(point.z-SCENE_FORWARD)*FO3_UNITS_PER_METRE,
+      gSceneFloorZQ1730+(point.y-FLOOR_Y)*FO3_UNITS_PER_METRE};
+  player.QueueScriptAction(std::move(action));
+  auto apply=[&](uint32_t target,V nearest,V centre){
+    const float distance=target==direct?0.f:fo3vr::Length(nearest-point)*FO3_UNITS_PER_METRE;
+    float damage=effect.damage*effect.RadialFraction(distance,effect.radius);
+    if(target!=direct && damage>0 && !(effect.flags&0x10)){
+      const auto ray=fo3vr::Unit(centre-point);
+      Fo3WorldSurfaceHit obstruction;
+      if(TraceFo3WorldSurface(point.x,point.y,point.z,ray.x,ray.y,ray.z,
+          fo3vr::Length(centre-point),0,target,&obstruction))return;
+    }
+    if(target==direct)damage+=contactDamage;
+    if(damage<=0)return;
+    if(target==attacker && target==fo3player::PlayerRef)
+      player.DamageHealth(damage*(1-player.DamageResistance(target)/100.f));
+    else ActorImpact(player,attacker,target,weapon,damage,target==direct?region:0,source);
+  };
+  for(auto& actor:gQ230NpcActors){
+    const auto id=actor.source.refFormId;
+    if(actor.runtime.offScene||player.ActorGhost(id)||player.ActorHealth(id)<=0)continue;
+    std::array<float,3> lo{},hi{};
+    if(!Q230LiveBounds(actor,lo,hi))continue;
+    apply(id,{std::clamp(point.x,lo[0],hi[0]),std::clamp(point.y,lo[1],hi[1]),std::clamp(point.z,lo[2],hi[2])},
+             {(lo[0]+hi[0])*.5f,(lo[1]+hi[1])*.5f,(lo[2]+hi[2])*.5f});
+  }
+  const V head{gQ210Head[0],gQ210Head[1],gQ210Head[2]};
+  apply(fo3player::PlayerRef,head,head);
+}
 bool Hit(uint64_t instance,V origin,V direction,float limit,uint32_t base,float damage,
-         uint32_t attacker=0x14,const V* attackSource=nullptr){
+         uint32_t attacker=0x14,const V* attackSource=nullptr,uint32_t explosion=0){
   if(!gPlayerSession)return false;
   auto&p=gPlayerSession->player;uint32_t target=0;uint8_t region=0;float nearest=limit;
   for(auto&actor:gQ230NpcActors){
@@ -315,10 +363,12 @@ bool Hit(uint64_t instance,V origin,V direction,float limit,uint32_t base,float 
   Fo3WorldSurfaceHit surface;
   const bool worldHit=TraceFo3WorldSurface(origin.x,origin.y,origin.z,direction.x,direction.y,direction.z,nearest,attacker,target,&surface);
   if(target&&(!worldHit||surface.distance>=nearest)){
-    ActorImpact(p,attacker,target,base,damage,region,attackSource?*attackSource:origin);
+    if(explosion)Detonate(p,explosion,attacker,base,origin+direction*nearest,*attackSource,target,damage,region);
+    else ActorImpact(p,attacker,target,base,damage,region,attackSource?*attackSource:origin);
     return true;
   }
   if(worldHit){
+    if(explosion)Detonate(p,explosion,attacker,base,origin+direction*std::max(0.f,surface.distance-.005f),*attackSource,0,0,0);
     if(surface.reference&&!p.Definitions().actorPlacements.count(surface.reference))
       p.QueueWeaponHit(surface.reference,attacker,base);
     return true;
@@ -335,7 +385,7 @@ void EmitShot(uint64_t instance,uint32_t attacker,uint32_t base,const fo3weapon:
     const float limit=projectile.range/FO3_UNITS_PER_METRE;
     const float damage=shotDamage/d.pellets;
     if(projectile.Hitscan())Hit(instance,muzzle,direction,limit,base,damage,attacker);
-    else for(auto&f:flights)if(!f.active){f={true,instance,d.projectile,base,attacker,muzzle,direction*(projectile.speed/FO3_UNITS_PER_METRE),muzzle,0,limit,damage};break;}
+    else for(auto&f:flights)if(!f.active){f={true,instance,d.projectile,base,attacker,muzzle,direction*(projectile.speed/FO3_UNITS_PER_METRE),muzzle,0,limit,damage,++nextFlightSerial};break;}
   }
 }
 void Shoot(uint64_t instance,const fo3weapon::Definition&d,const Model&model,float shotDamage){
@@ -355,7 +405,7 @@ void AdvanceFlights(float dt){
     while(remaining>1e-5f&&f.active){const float step=std::min(remaining,.016f);remaining-=step;
       f.velocity.y-=q->second.gravity*9.80665f*step;const auto move=f.velocity*step;const float distance=fo3vr::Length(move);
       const float travel=std::min(distance,f.limit-f.distance);
-      if(travel<=0||Hit(f.instance,f.position,fo3vr::Unit(move),travel,f.base,f.damage,f.attacker,&f.source)){f.active=false;break;}
+      if(travel<=0||Hit(f.instance,f.position,fo3vr::Unit(move),travel,f.base,f.damage,f.attacker,&f.source,q->second.ImpactMissile()?q->second.explosion:0)){f.active=false;break;}
       f.position=f.position+move;f.distance+=distance;if(f.distance>=f.limit)f.active=false;
     }
   }
@@ -420,6 +470,7 @@ void DrawModel(Model&m,fqspacewarp::Placement placement,const Matrix&root,bool a
     DrawWeaponPart(o,partTransform,alpha,placement,clipAtHead?&headSphere:nullptr);
   }
 }
+#include "fo3-waist-stimpak.inc"
 void DrawFlash(Model&m,uint64_t instance,bool alpha){
   auto transform=fo3anim::Multiply(pose,GameRigid(m.asset.nodes.bindGlobal[m.asset.muzzleNode]));
   auto offset=fo3anim::Identity();offset[13]=-FLOOR_Y;offset[14]=-SCENE_FORWARD;transform=fo3anim::Multiply(transform,offset);
@@ -590,7 +641,7 @@ bool WeaponHeld(){return weaponruntime::held;}
 // switch to Pip-Boy focus and retire its reload state.
 bool WeaponReloadActive(){
   const auto* gun=gPlayerSession?gPlayerSession->player.EquippedWeapon():nullptr;
-  return weaponruntime::support||weaponruntime::handReload||weaponruntime::animatedReload||fo3weapon::ReloadOwnsLeftHand(weaponruntime::magazine,
+  return weaponruntime::stim.hand>=0||weaponruntime::support||weaponruntime::handReload||weaponruntime::animatedReload||fo3weapon::ReloadOwnsLeftHand(weaponruntime::magazine,
     weaponruntime::charging,weaponruntime::held,
     gun&&gun->needsAction&&!gPlayerSession->player.Definitions().items.at(gun->formId).weapon.CartonReload());
 }
@@ -599,14 +650,25 @@ void WeaponPersistWorld(){
   for(const auto&e:world)gPlayerSession->player.UpdateWorldWeapon(e.first,ToSave(e.second));
 }
 void WeaponShutdown(){
-  using namespace weaponruntime;WeaponPersistWorld();for(const auto&e:world)fo3rigid::Live().Remove(fo3rigid::WeaponId(e.first));if(active)fo3rigid::Live().Remove(fo3rigid::WeaponId(active));for(auto&e:models){Q74DeleteGpuObjects(e.second.objects);Q74DeleteGpuObjects(e.second.flash);Q74DeleteGpuObjects(e.second.looseAmmo);}models.clear();world.clear();
+  using namespace weaponruntime;WeaponPersistWorld();for(const auto&e:world)fo3rigid::Live().Remove(fo3rigid::WeaponId(e.first));if(active)fo3rigid::Live().Remove(fo3rigid::WeaponId(active));for(auto&e:models){Q74DeleteGpuObjects(e.second.objects);Q74DeleteGpuObjects(e.second.flash);Q74DeleteGpuObjects(e.second.looseAmmo);Q74DeleteGpuObjects(e.second.projectileParts);}models.clear();world.clear();
+  Q74DeleteGpuObjects(stim.parts);stim={};
   active=0;held=false;stowAccess.Reset();zonesReady=false;holsterSlots[0]=holsterSlots[1]=0;RetireReload();inputs={};flights={};ejectUntil=flashUntil=last=0;ammoText[0]=0;fo3ammoui::Shutdown();
 }
 void WeaponRender(bool alpha){
   using namespace weaponruntime;if(!gPlayerSession||IsFo3LoadingVisible())return;
   const auto&p=gPlayerSession->player;const auto*s=p.EquippedWeapon();
+  for(const auto& f:flights)if(f.active){
+    const auto model=models.find(f.base);
+    if(model==models.end()||model->second.projectileParts.empty())continue;
+    const auto rotation=fo3vr::FrameRotation({0,0,-1},{0,1,0},fo3vr::Unit(f.velocity),{0,1,0});
+    const auto transform=Rigid(rotation,f.position-fo3vr::Rotate(rotation,{0,FLOOR_Y,SCENE_FORWARD}));
+    for(auto& shape:model->second.projectileParts)
+      DrawWeaponPart(shape,transform,alpha,{PlacementKind::Projectile,f.serial});
+  }
+  if(stim.visible)for(auto& part:stim.parts)
+    DrawWeaponPart(part,stim.transform,alpha,{PlacementKind::WaistStimpak,stim.form});
   if(s&&s->id==active){auto m=models.find(s->formId);if(m!=models.end()&&m->second.ready){
-    DrawModel(m->second,{PlacementKind::Weapon,s->id},pose,alpha,false,!animatedReload&&((s->needsAction&&s->loadedRounds==0)||handReload.grip==fo3weapon::AmmoGrip::Seated),
+    DrawModel(m->second,{PlacementKind::Weapon,s->id},pose,alpha,false,!animatedReload&&(((s->needsAction||m->second.asset.individualAmmo)&&s->loadedRounds==0)||handReload.grip==fo3weapon::AmmoGrip::Seated),
               charging?chargeTravel:0,(animatedReload&&m->second.asset.ReloadClipSeconds()>0)||primeStarted>=0);
     if(magazine||handReload)DrawModel(m->second,{PlacementKind::SpareMagazine,s->id},magPose,alpha,true);
     else if(held&&fo3weapon::ManualReloadEnabled()&&!animatedReload&&
@@ -649,10 +711,10 @@ void WeaponRender(bool alpha){
     if(m!=models.end())DrawModel(m->second,{PlacementKind::EjectedMagazine,ejectionSerial},ejectPose,alpha,true);
   }
 }
-void WeaponUpdate(double now,bool backButton){
+void WeaponUpdate(double now,bool backButton,bool modal){
   using namespace weaponruntime;
   // Never turn masked held grips into a synthetic release/drop after pause.
-  if(gFo3GameplayInputSuppressed){cartonNearSince=-1;last=now;return;}
+  if(gFo3GameplayInputSuppressed){stim.Reset();cartonNearSince=-1;last=now;return;}
   if(!gWeaponPalmValid[0]||!gWeaponPalmValid[1]){cartonNearSince=-1;handReload={};}
   if(!fo3weapon::ManualReloadEnabled()){handReload={};magazine=charging=false;}
   else if(animatedReload){animatedReload={};reloadHandWeight=0;}
@@ -687,12 +749,15 @@ void WeaponUpdate(double now,bool backButton){
   // Run after scene-origin retirement, including during Pip-Boy and holster focus.
   if(frame.advanceProjectiles)AdvanceFlights(dt);
   if(blocked){
+    stim.Reset();
     if(held){if(active)fo3rigid::Live().Remove(fo3rigid::WeaponId(active));held=false;if(s)Log("HOLSTER FOCUS",s->id,s->formId);}
     RetireReload();inside=false;stowAccess.Reset();
     if(s&&gQ210PlayerBodyReady){Zones();const auto model=models.find(s->formId);pose=HolsterPose(p.Definitions().items.at(s->formId).weapon,model!=models.end()&&model->second.ready?&model->second:nullptr);}
     for(int hand=0;hand<2;hand++){gQ220Grab[hand].grabUntil=-1;gQ220Grab[hand].previousGrip=gQ217FingerGrip[hand];}return;
   }
   Zones();
+  UpdateWaistStimpak(p,modal);
+  s=p.EquippedWeapon(); // Aid use commits a new player snapshot.
   bool physicsAdvanced=false;
   Model*m=s?Ensure(s->formId):nullptr;
   const V accessPoint{gQ210RightHand[0],gQ210RightHand[1],gQ210RightHand[2]};
@@ -720,7 +785,7 @@ void WeaponUpdate(double now,bool backButton){
       pose=fo3anim::Multiply(raw,rawToWeapon);
       const auto rawSupport=RawSupportHand();
       const V right=Point(raw,rawPalmLocal),left=support?Point(rawSupport,rawSupportPalmLocal):VrPoint(gWeaponPalm[0]);
-      const bool tracked=gWeaponPalmValid[0]&&fo3vr::Finite(left);
+      const bool tracked=stim.hand!=0&&gWeaponPalmValid[0]&&fo3vr::Finite(left);
       const auto reloadFamily=m->asset.ReloadInteraction(d);
       if(support&&(!tracked||!inputs.left.armed)){
         support=false;Log("SUPPORT RELEASE",s->id,s->formId);
@@ -928,38 +993,14 @@ void WeaponUpdate(double now,bool backButton){
   if(!physicsAdvanced)Q223AdvanceDynamicBodies();
   {
     FQ_PERF_SCOPE(LooseGrab);
-    if(!support&&!magazine&&!handReload&&!charging&&!animatedReload)Q220UpdateLooseGrab(0,gWeaponPalmValid[0],gWeaponPalm[0],gQ218LeftHandQuat,gQ217FingerGrip[0]);
+    if(stim.hand!=0&&!support&&!magazine&&!handReload&&!charging&&!animatedReload)Q220UpdateLooseGrab(0,gWeaponPalmValid[0],gWeaponPalm[0],gQ218LeftHandQuat,gQ217FingerGrip[0],!modal);
     else {gQ220Grab[0].grabUntil=-1;gQ220Grab[0].previousGrip=gQ217FingerGrip[0];}
-    if(!held)Q220UpdateLooseGrab(1,gWeaponPalmValid[1],gWeaponPalm[1],gQ218RightHandQuat,gQ217FingerGrip[1]);
+    if(stim.hand!=1&&!held)Q220UpdateLooseGrab(1,gWeaponPalmValid[1],gWeaponPalm[1],gQ218RightHandQuat,gQ217FingerGrip[1],!modal);
     else {gQ220Grab[1].grabUntil=-1;gQ220Grab[1].previousGrip=gQ217FingerGrip[1];}
   }
   s=p.EquippedWeapon();ammoText[0]=0;if(s&&held&&p.Definitions().items.at(s->formId).weapon.Firearm()){
     const auto&d=p.Definitions().items.at(s->formId).weapon;
-    if(animatedReload)std::snprintf(ammoText,sizeof(ammoText),"RELOADING  %u / %d",s->loadedRounds,p.AmmoReserve(d.ammo));
-    else if(!fo3weapon::ManualReloadEnabled())std::snprintf(ammoText,sizeof(ammoText),"B: RELOAD  %u / %d",s->loadedRounds,p.AmmoReserve(d.ammo));
-    else if(d.CartonReload()){
-      const char* prompt=magazine?"TIP CARTON AT BARREL  ":p.CanReloadWeapon(s->id)&&!s->loadedRounds?"LEFT WAIST  GRIP  ":"";
-      std::snprintf(ammoText,sizeof(ammoText),"%s%u / %d",prompt,s->loadedRounds,p.AmmoReserve(d.ammo));
-    }
-    else if(d.LongGun()){
-      const auto* model=Ensure(s->formId);
-      const bool single=model&&model->asset.individualAmmo;
-      const char* hint="";
-      if(handReload.grip==fo3weapon::AmmoGrip::Seated)hint="MOVE AMMO CLEAR";
-      else if(handReload.grip==fo3weapon::AmmoGrip::Removed)hint="RELEASE OLD AMMO";
-      else if(handReload.grip==fo3weapon::AmmoGrip::Spare)hint=handReload.aligned?"RELEASE TO LOAD":"MOVE AMMO TO SOCKET";
-      else if(s->needsAction&&s->loadedRounds)hint="GRIP ACTION";
-      else if((s->needsAction||single)&&s->loadedRounds<d.clip)hint=p.AmmoReserve(d.ammo)?"GRIP AMMO AT LEFT WAIST":"NO SPARE AMMO";
-      else if(s->loadedRounds<d.clip)hint="GRIP AMMO OR B TO EJECT";
-      std::snprintf(ammoText,sizeof(ammoText),"%s  %u / %d",hint,s->loadedRounds,p.AmmoReserve(d.ammo));
-    }
-    else if(s->needsAction&&!s->loadedRounds)
-      std::snprintf(ammoText,sizeof(ammoText),"LEFT WAIST  GRIP  %d",p.AmmoReserve(d.ammo));
-    else if(s->needsAction)
-      std::snprintf(ammoText,sizeof(ammoText),"PULL SLIDE  %u / %d",s->loadedRounds,p.AmmoReserve(d.ammo));
-    else if(!s->loadedRounds)
-      std::snprintf(ammoText,sizeof(ammoText),"B: EJECT  %u / %d",s->loadedRounds,p.AmmoReserve(d.ammo));
-    else std::snprintf(ammoText,sizeof(ammoText),"%u / %d",s->loadedRounds,p.AmmoReserve(d.ammo));
+    std::snprintf(ammoText,sizeof(ammoText),"%u / %d",s->loadedRounds,p.AmmoReserve(d.ammo));
   }
   fo3ammoui::Prepare(ammoText);
 }

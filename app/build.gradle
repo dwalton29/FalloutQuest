@@ -22,8 +22,8 @@ android {
         applicationId 'com.falloutquest.app'
         minSdk 29
         targetSdk 35
-        versionCode 413
-        versionName '0.243.0-body-pose-cache'
+        versionCode 419
+        versionName '0.249.0-physical-looting'
 
         ndk {
             abiFilters 'arm64-v8a'

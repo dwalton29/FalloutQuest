@@ -90,6 +90,21 @@ void synthetic(const std::string& path){
 
 }
 void original(){
+ {
+   constexpr uint32_t exitRef=0x553ed;
+   const Fo3WorldspaceSelection street{0x244a7,0x244be,2268.57f,3177.50f,1};
+   std::vector<Fo3WorldPlacement> placements;
+   assert(LoadFo3WorldspacePlacements(street,placements) && !find(placements,exitRef));
+   fo3world::ReferenceStateSnapshot enabled;
+   enabled.states[exitRef]=fo3world::ReferenceEnableState::Enabled;
+   assert(LoadFo3WorldspacePlacements(street,placements,&enabled));
+   const auto* exit=find(placements,exitRef);
+   assert(exit && exit->baseRecordType=="ACTI" && exit->activator.scripted &&
+          exit->activator.HasVolume() && Fo3EffectModel(exit->modelPath));
+   const std::array<int16_t,6> expected{-42,-91,-17,42,97,220};
+   assert(exit->activator.bounds==expected);
+   std::cout<<"Original Tranquility Lane exit resolves with scripted activation bounds after enable\n";
+ }
  constexpr uint32_t refId=0x1e99f;std::vector<Fo3WorldPlacement> before,after;
  const Fo3WorldspaceSelection selection{0x3c,0x2db4,-62729.95703125f,-66686.6640625f,0};
  assert(LoadFo3WorldspacePlacements(selection,before)&&!find(before,refId));

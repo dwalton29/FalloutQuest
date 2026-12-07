@@ -217,6 +217,43 @@ float Player::AidEntryPoint(uint8_t entryPoint,float value) const {
   return std::clamp(value,0.f,100000.f);
 }
 
+bool Player::PlacedFoodOrDrink(uint32_t reference) const {
+  const auto placed=catalog_->references.find(reference);
+  if(placed==catalog_->references.end())return false;
+  const auto& data=catalog_->pipboy;
+  const auto item=data.aid.find(placed->second.base);
+  if(item==data.aid.end()||(item->second.flags&fo3pipdata::IngestibleMedicine))return false;
+  if(item->second.flags&2)return true; // ENIT Food Item
+  // Water and Nuka-Cola have no Food Item flag. Their use sound identifies
+  // the authored eating or drinking action, including variants from plugins.
+  for(const auto* name:{"npchumandrinkingnukacola","npchumandrinkingsoda",
+                        "npchumaneatingfoodchewy","npchumaneatingfoodcrunchy"}){
+    const auto sound=data.formNames.find(name);
+    if(sound!=data.formNames.end()&&sound->second==item->second.sound)return true;
+  }
+  return false;
+}
+
+bool Player::ConsumeHeldFood(uint32_t reference){
+  if(!PlacedFoodOrDrink(reference)||!CanPickup(reference))return false;
+  const auto base=catalog_->references.at(reference).base;
+  std::string error;
+  auto plan=PrepareScriptTransaction([&](Player& candidate,std::string& why){
+    if(!candidate.Pickup(reference))return false;
+    for(const auto& stack:candidate.state_.inventory){
+      if(stack.formId!=base)continue;
+      const auto old=std::find_if(state_.inventory.begin(),state_.inventory.end(),
+                                 [&](const Stack& s){return s.id==stack.id;});
+      if(old==state_.inventory.end()||stack.count>old->count){
+        const auto id=stack.id;
+        return candidate.Use(id,&why);
+      }
+    }
+    return false;
+  },error);
+  return plan&&!plan->HasReferenceChanges()&&CommitScriptTransaction(*plan);
+}
+
 bool Player::CanUse(uint64_t id,std::string* reason) const {
   if(reason)reason->clear();
   const auto reject=[&](const char* text){if(reason)*reason=text;return false;};

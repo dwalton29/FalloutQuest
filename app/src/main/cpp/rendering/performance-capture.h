@@ -77,6 +77,9 @@ struct Frame {
     int sharedHdrActive=-1;
     unsigned hdrWorldCopies=0,bodyPoseVertices=0,bodyPoseHits=0;
     uint64_t bodyPoseCorners=0;
+    int depthProbeSample=0;
+    unsigned depthProbeDraws=0,depthProbeProjected=0,depthProbeHidden=0;
+    uint64_t depthProbeCorners=0,depthProbeHiddenCorners=0;
     int sceneVelocityActive=-1;
     uint32_t motionDrawsAvoided=0;
     int distantActorEnabled=-1;
@@ -181,7 +184,7 @@ struct Session {
         for(unsigned i=0;i<current.bulletTicks.size();++i)
             for(const auto* name:{"StepMs","AwakeBodies","AwakeDebris","AwakeLimbs","ContactManifolds","ContactPoints","RagdollJoints","SupportedDebris","QuietDebris","ActiveRigs","SupportedRigs","QuietRigs"})
                 std::fprintf(f,",bulletTick%u%s",i+1,name);
-        std::fprintf(f,",exactActorCorners,exactMotionCorners,sceneryProbePhase,tireInputCorners,sandbagInputCorners,reflectiveBatchSavings,opaqueSetupDraws,opaqueTextureReuses,opaquePipelineReuses,opaqueUniformReuses,opaqueNifCorners,compactNifCorners,fallbackIneligibleDraws,fallbackUnmatchedDraws,fallbackMergedExtraShapes,decalBatchEnabled,decalBatchDraws,decalDrawsSaved,distantActorEnabled,actorBodyCorners,actorHeadCorners,actorCutoutCorners,actorOtherCorners,actorBodySaved,actorHeadSaved,actorCutoutSaved,actorOtherSaved,actorFullOrNearCorners,actorMidCorners,actorFarCorners,actorMotionSaved,sceneVelocityActive,motionDrawsAvoided,sharedHdrActive,hdrWorldCopies,bodyPoseVertices,bodyPoseHits,bodyPoseCorners,fallbackProfile\n");
+        std::fprintf(f,",exactActorCorners,exactMotionCorners,sceneryProbePhase,tireInputCorners,sandbagInputCorners,reflectiveBatchSavings,opaqueSetupDraws,opaqueTextureReuses,opaquePipelineReuses,opaqueUniformReuses,opaqueNifCorners,compactNifCorners,fallbackIneligibleDraws,fallbackUnmatchedDraws,fallbackMergedExtraShapes,decalBatchEnabled,decalBatchDraws,decalDrawsSaved,distantActorEnabled,actorBodyCorners,actorHeadCorners,actorCutoutCorners,actorOtherCorners,actorBodySaved,actorHeadSaved,actorCutoutSaved,actorOtherSaved,actorFullOrNearCorners,actorMidCorners,actorFarCorners,actorMotionSaved,sceneVelocityActive,motionDrawsAvoided,sharedHdrActive,hdrWorldCopies,bodyPoseVertices,bodyPoseHits,bodyPoseCorners,depthProbeSample,depthProbeDraws,depthProbeProjected,depthProbeHidden,depthProbeCorners,depthProbeHiddenCorners,fallbackProfile\n");
         for(size_t i=0;i<size;++i) {
             const auto& v=frames[i];
             std::fprintf(f,"%llu,%d,%d,%d,%d,%d,%u,%u,%.3f,%u,%u,%u,%u,%u,%u,%u,%u,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%.3f,%.3f,%.3f",
@@ -237,6 +240,8 @@ struct Session {
             for(auto n:v.actorDistanceCorners)std::fprintf(f,"%llu,",(unsigned long long)n);
             std::fprintf(f,"%llu,",(unsigned long long)v.actorMotionSaved);
             std::fprintf(f,"%d,%u,%d,%u,%u,%u,%llu,",v.sceneVelocityActive,v.motionDrawsAvoided,v.sharedHdrActive,v.hdrWorldCopies,v.bodyPoseVertices,v.bodyPoseHits,(unsigned long long)v.bodyPoseCorners);
+            std::fprintf(f,"%d,%u,%u,%u,%llu,%llu,",v.depthProbeSample,v.depthProbeDraws,v.depthProbeProjected,v.depthProbeHidden,
+                (unsigned long long)v.depthProbeCorners,(unsigned long long)v.depthProbeHiddenCorners);
             auto sample=fallbackProfiles.find(i);
             if(sample!=fallbackProfiles.end())sample->second.Write(f);
             std::fputc('\n',f);
