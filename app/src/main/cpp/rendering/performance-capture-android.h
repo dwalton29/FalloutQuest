@@ -47,6 +47,31 @@ inline void Status(const char* state,bool saved=false,int error=0,const char* re
     const bool ok=!std::ferror(f);
     if(std::fclose(f)==0&&ok)std::rename(temp,"/data/user/0/com.falloutquest.app/files/performance-status.txt");
 }
+inline void LogFallbackRanking() {
+    FallbackProfile totals;
+    size_t samples=0;
+    uint64_t draws=0;
+    for (const auto& [index,profile]:capture.fallbackProfiles) {
+        if (index>=capture.size) continue;
+        const auto& frame=capture.frames[index];
+        if (!frame.focused || !frame.submitted || frame.blocked || frame.loading) continue;
+        ++samples;
+        for (const auto& [model,groups]:profile.models) {
+            for (const auto& group:groups) {
+                totals.Add(group.reason.c_str(),group.type,model,group.draws);
+                draws+=group.draws;
+            }
+        }
+    }
+    const auto ranked=totals.Ranked();
+    __android_log_print(ANDROID_LOG_INFO,"FQPerf","FALLBACK_PROFILE session=%llu sampledGameplayFrames=%zu ineligibleDraws=%llu groups=%zu",
+        (unsigned long long)capture.id,samples,(unsigned long long)draws,ranked.size());
+    for (size_t i=0;i<std::min<size_t>(20,ranked.size());++i) {
+        const auto& [model,group]=ranked[i];
+        __android_log_print(ANDROID_LOG_INFO,"FQPerf","FALLBACK_RANK session=%llu rank=%zu draws=%llu reason=%s type=%s model=%s",
+            (unsigned long long)capture.id,i+1,(unsigned long long)group->draws,group->reason.c_str(),group->type.c_str(),model->c_str());
+    }
+}
 inline void Complete(const char* reason) {
     if(!capture.active)return;
     capture.recording=false;
@@ -55,6 +80,7 @@ inline void Complete(const char* reason) {
     const bool written=capture.Write(CaptureTempPath);
     const bool ok=written&&std::rename(CaptureTempPath,CapturePath)==0;
     const int error=ok?0:errno?errno:EIO;
+    LogFallbackRanking();
     Status("complete",ok,error,reason);
     capture.active=false;
     __android_log_print(ANDROID_LOG_INFO,"FQPerf","CAPTURE_END id=%llu frames=%zu saved=%d error=%d reason=%s gpuDisjoint=%llu gpuDropped=%llu",

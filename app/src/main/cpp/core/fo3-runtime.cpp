@@ -8086,20 +8086,32 @@ void DrawSceneObject(const GpuObject& object, bool environmentPassQ2050 = false,
     }
 }
 
+// nullptr means eligible. Identify the specific state blocking a static batch
+// before reporting missing geometry, which is often a consequence of that state.
+const char* Q2017InstancingRejection(const GpuObject& object) {
+    if (gFo3Environment.interior) return "interior";
+    if (!gExteriorStreamingActiveQ1890) return "exterior-streaming-inactive";
+    if (object.nonvisualResident) return "nonvisual";
+    if (object.scriptAnimated) return "script-animation";
+    if (object.q2400SwingDoor || object.baseRecordType=="DOOR") return "door";
+    if (object.q210PlayerBody || object.q230NpcActor) return "actor";
+    if (object.physicalWeapon) return "weapon";
+    if (object.q220LooseObject) return "loose-object";
+    if (object.q1990NativeLod) return "native-lod";
+    if (object.alphaBlend) return "alpha-blend";
+    if (object.decalQ1170) return "decal";
+    if (object.externalEmittanceFlagQ1380) return "external-emittance";
+    if (!object.q2017SharedGeometry) {
+        if (object.baseRecordType!="STAT" && object.baseRecordType!="SCOL" && object.baseRecordType!="TREE")
+            return "record-type-outside-static-sharing";
+        return object.q2017SharedCandidate ? "shared-mesh-unavailable" : "no-shared-candidate";
+    }
+    if (!object.q2016BatchKey) return "missing-batch-key";
+    if (!object.vao || object.vertexCount<=0) return "missing-geometry";
+    return nullptr;
+}
 bool Q2017EligibleForInstancing(const GpuObject& object) {
-    return !object.nonvisualResident && object.q2017SharedGeometry &&
-           !object.scriptAnimated && !object.q2400SwingDoor &&
-           !object.q210PlayerBody && !object.q230NpcActor && !object.physicalWeapon &&
-           !object.q220LooseObject &&
-           gExteriorStreamingActiveQ1890 &&
-           !object.q1990NativeLod &&
-           !object.alphaBlend &&
-           !object.decalQ1170 &&
-           !object.externalEmittanceFlagQ1380 &&
-           object.baseRecordType != "DOOR" &&
-           object.q2016BatchKey != 0u &&
-           object.vao != 0u &&
-           object.vertexCount > 0;
+    return Q2017InstancingRejection(object)==nullptr;
 }
 
 struct Q2017InstanceBatch {
@@ -8258,7 +8270,7 @@ void Q2017RenderOpaqueDetailedInstanced() {
                 if (!Q2017ReflectionUseful(object) || !Q2015AabbVisible(object)) continue;
             } else if (!Q2017StereoVisible(object)) continue;
             ++cache.visible;
-            if (!gFo3Environment.interior && Q2017EligibleForInstancing(object)) cache.candidates.push_back(&object);
+            if (Q2017EligibleForInstancing(object)) cache.candidates.push_back(&object);
             else cache.singles.push_back(&object);
         }
         for (size_t first = 0; first < cache.candidates.size();) {
@@ -8332,6 +8344,7 @@ void Q2017RenderOpaqueDetailedInstanced() {
     size_t fallbackDraws = 0u;
     const bool previousPrevalidation=gQ230DetailedObjectPrevalidated;
     gQ230DetailedObjectPrevalidated=true;
+    auto* profile = gWaterReflectionPassQ2090 ? nullptr : fqperf::capture.SampleFallback();
     for (const GpuObject* object : singles) {
         if (!object) continue;
         if (object->zBufferTestQ1200) glEnable(GL_DEPTH_TEST);
@@ -8342,7 +8355,11 @@ void Q2017RenderOpaqueDetailedInstanced() {
         const auto emitted = fqgl::counters.draws-before;
         fallbackDraws += emitted;
         if (fqperf::capture.recording && !gWaterReflectionPassQ2090 && emitted) {
-            ++fqperf::capture.current.fallbackIneligibleDraws;
+            fqperf::capture.current.fallbackIneligibleDraws += emitted;
+            if (profile) {
+                const char* reason=Q2017InstancingRejection(*object);
+                profile->Add(reason ? reason : "eligibility-changed",object->baseRecordType,object->modelPath,emitted);
+            }
             fqperf::capture.current.fallbackMergedExtraShapes += object->mergedExtraShapes;
         }
     }

@@ -60,9 +60,9 @@ class Scope(unittest.TestCase):
         self.assertNotIn('gExteriorStreamingActiveQ1890',sharing)
         for guard in ('"STAT"','"SCOL"','"TREE"','!gpu.alphaBlend','!gpu.decalQ1170','!gpu.externalEmittanceFlagQ1380','!gpu.q1990NativeLod'):
             self.assertIn(guard,sharing)
-        eligibility=core.split('bool Q2017EligibleForInstancing(',1)[1].split('struct Q2017InstanceBatch',1)[0]
+        eligibility=core.split('const char* Q2017InstancingRejection(',1)[1].split('struct Q2017InstanceBatch',1)[0]
         self.assertIn('gExteriorStreamingActiveQ1890',eligibility)
-        self.assertIn('!object.q220LooseObject',eligibility)
+        self.assertIn('if (object.q220LooseObject) return "loose-object"',eligibility)
     def test_runtime_limits_and_cleanup(self):
         helper=(ROOT/'rendering/actor-gpu-skin.inc').read_text()
         for limit in ('GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS','GL_MAX_TEXTURE_SIZE','GL_MAX_VERTEX_ATTRIBS'):

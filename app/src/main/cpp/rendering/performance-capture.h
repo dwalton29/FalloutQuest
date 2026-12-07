@@ -1,12 +1,13 @@
 #pragma once
 // Render-thread owned, bounded session capture. No allocation, locks or file I/O
-// during recorded frames. Parent scopes include children; never sum them blindly.
+// during normal timing. Sampled scenery diagnostics allocate on first sight of a model. Parent scopes include children; never sum them blindly.
 #include "spacewarp/fo3-history-rejection.h"
 #include <array>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <ctime>
+#include "fallback-profile.h"
 
 namespace fqperf {
 using Clock=std::chrono::steady_clock;
@@ -112,7 +113,12 @@ struct Session {
     uint64_t id=0,serial=0;
     bool active=false,recording=false,sceneryProbe=false;
     Clock::time_point started{};
-    void Start(uint64_t token,bool probe=false) {sceneryProbe=probe;configuration[0]=graphics[0]=0;size=0;id=token;active=true;recording=false;started=Clock::now();}
+    std::map<size_t,FallbackProfile> fallbackProfiles;
+    FallbackProfile* SampleFallback() {
+        // Offset from the GPU timestamp frames (serial % 8 == 0).
+        return recording && serial % 32 == 3 ? &fallbackProfiles[size] : nullptr;
+    }
+    void Start(uint64_t token,bool probe=false) {fallbackProfiles.clear();sceneryProbe=probe;configuration[0]=graphics[0]=0;size=0;id=token;active=true;recording=false;started=Clock::now();}
     void BeginFrame() {++serial;recording=active&&size<Capacity;if(recording){
         current={};current.serial=serial;
         constexpr int phases[]{0,1,0,2,0,2,0,1};
@@ -164,7 +170,7 @@ struct Session {
         for(unsigned i=0;i<current.bulletTicks.size();++i)
             for(const auto* name:{"StepMs","AwakeBodies","AwakeDebris","AwakeLimbs","ContactManifolds","ContactPoints","RagdollJoints","SupportedDebris","QuietDebris","ActiveRigs","SupportedRigs","QuietRigs"})
                 std::fprintf(f,",bulletTick%u%s",i+1,name);
-        std::fprintf(f,",exactActorCorners,exactMotionCorners,sceneryProbePhase,tireInputCorners,sandbagInputCorners,reflectiveBatchSavings,opaqueSetupDraws,opaqueTextureReuses,opaquePipelineReuses,opaqueUniformReuses,opaqueNifCorners,compactNifCorners,fallbackIneligibleDraws,fallbackUnmatchedDraws,fallbackMergedExtraShapes\n");
+        std::fprintf(f,",exactActorCorners,exactMotionCorners,sceneryProbePhase,tireInputCorners,sandbagInputCorners,reflectiveBatchSavings,opaqueSetupDraws,opaqueTextureReuses,opaquePipelineReuses,opaqueUniformReuses,opaqueNifCorners,compactNifCorners,fallbackIneligibleDraws,fallbackUnmatchedDraws,fallbackMergedExtraShapes,fallbackProfile\n");
         for(size_t i=0;i<size;++i) {
             const auto& v=frames[i];
             std::fprintf(f,"%llu,%d,%d,%d,%d,%d,%u,%u,%.3f,%u,%u,%u,%u,%u,%u,%u,%u,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%.3f,%.3f,%.3f",
@@ -209,10 +215,13 @@ struct Session {
                 std::fprintf(f,",%.4f,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u",tick.stepUs/1000,tick.awakeBodies,tick.awakeDebris,
                     tick.awakeLimbs,tick.contactManifolds,tick.contactPoints,tick.ragdollJoints,
                     tick.supportedDebris,tick.quietDebris,tick.activeRigs,tick.supportedRigs,tick.quietRigs);
-            std::fprintf(f,",%llu,%llu,%d,%llu,%llu,%u,%u,%u,%u,%u,%llu,%llu,%u,%u,%u\n",(unsigned long long)v.exactActorCorners,(unsigned long long)v.exactMotionCorners,
+            std::fprintf(f,",%llu,%llu,%d,%llu,%llu,%u,%u,%u,%u,%u,%llu,%llu,%u,%u,%u,",(unsigned long long)v.exactActorCorners,(unsigned long long)v.exactMotionCorners,
                 v.sceneryProbePhase,(unsigned long long)v.sceneryProbeInput[0],(unsigned long long)v.sceneryProbeInput[1],v.reflectiveBatchSavings,v.opaqueSetupDraws,
                 v.opaqueTextureReuses,v.opaquePipelineReuses,v.opaqueUniformReuses,(unsigned long long)v.opaqueNifCorners,(unsigned long long)v.compactNifCorners,
                 v.fallbackIneligibleDraws,v.fallbackUnmatchedDraws,v.fallbackMergedExtraShapes);
+            auto sample=fallbackProfiles.find(i);
+            if(sample!=fallbackProfiles.end())sample->second.Write(f);
+            std::fputc('\n',f);
         }
         const bool ok=std::ferror(f)==0;
         return std::fclose(f)==0&&ok;
