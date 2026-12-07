@@ -120,6 +120,15 @@ def port(pair,kind="world"):
             sampler_text+='\n'+'\n'.join('vec4 fqSample_'+name+'(vec2 uv){return texture('+name+',vec3(uv,'+
                 ('0.0' if kind=='adapt' else 'float(gl_ViewIndex)')+'));}' for name,_ in samplers)
         text=header+sampler_text+'\n'+source
+        if stage==0 and kind=='world':
+            # The native pipeline already distinguishes these vertex streams.
+            # Let the driver eliminate unused inputs, palette fetches and matrix branches.
+            prefix,main=text.split('void main()',1)
+            constants=('layout(constant_id=4) const bool fqMaySkin=true;\n'
+                       'layout(constant_id=5) const bool fqMayInstance=true;\n')
+            main=main.replace('if (uActorSkinMode != 0)', 'if (fqMaySkin && uActorSkinMode != 0)')
+            main=main.replace('if (uInstancingEnabledQ2016 > 0.5)', 'if (fqMayInstance && uInstancingEnabledQ2016 > 0.5)')
+            text=prefix+constants+'void main()'+main
         if stage==1 and kind in ('world','terrain','terrain_fused'):
             prefix,main=text.split('void main()',1)
             constants='layout(constant_id=1) const bool fqNoLocalLights=false;\n'

@@ -856,6 +856,10 @@ public:
         std::array<VkPipelineShaderStageCreateInfo,2> stages{};
         for(int i=0;i<2;++i){stages[i].sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;stages[i].stage=i?VK_SHADER_STAGE_FRAGMENT_BIT:VK_SHADER_STAGE_VERTEX_BIT;stages[i].module=modules[kind][i];stages[i].pName="main";}
         if(key.noDiscard)stages[1].module=solidModules[key.fused?2:kind];
+        const VkBool32 vertexConstants[]{key.skinned,key.instanced};
+        const VkSpecializationMapEntry vertexEntries[]{{4,0,4},{5,4,4}};
+        const VkSpecializationInfo vertexSpecialization{2,vertexEntries,sizeof(vertexConstants),vertexConstants};
+        if(kind==0&&!genericShaders)stages[0].pSpecializationInfo=&vertexSpecialization;
         const uint32_t materialConstants[]{key.lighting,uint32_t(key.noLocal),uint32_t(key.noEnvironment),key.paintCount};
         const VkSpecializationMapEntry materialEntries[]{{0,0,4},{1,4,4},{2,8,4},{3,12,4}};
         const VkSpecializationInfo materialSpecialization{4,materialEntries,sizeof(materialConstants),materialConstants};

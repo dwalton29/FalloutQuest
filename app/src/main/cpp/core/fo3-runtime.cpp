@@ -8108,6 +8108,7 @@ struct Q2017FrameBatches {
     size_t objectCount = 0;
     std::vector<const GpuObject*> candidates, singles, groupFallbacks;
     std::vector<Q2017InstanceBatch> batches;
+    std::vector<int> reflectiveBatchByObject;
     std::vector<float> matrices;
     GLuint buffer = 0;
     size_t visible = 0, instancedObjects = 0, largestBatch = 0;
@@ -8192,6 +8193,25 @@ bool Q2017ReflectionUseful(const GpuObject& object) {
     return extent*extent >= (dx*dx+dy*dy+dz*dz)*0.000016f;
 }
 
+void DrawInstanceBatch(const Q2017FrameBatches& cache,const Q2017InstanceBatch& batch,bool environment) {
+    gInstanceBufferQ2016 = cache.buffer;
+    gInstanceMatrixBaseFloatQ2017 = batch.matrixBaseFloat;
+    gInstanceCountQ2017 = batch.count;
+    gInstancedDrawActiveQ2016 = true;
+#ifdef FQ_ENABLE_VULKAN
+    fqrender::DetailScope detailGroup(batch.detailTier);
+    fqvk::instanceMatrices=cache.matrices.data()+batch.matrixBaseFloat;
+    fqvk::instanceMatrixCount=batch.count;
+#endif
+    DrawSceneObject(*batch.representative,environment);
+#ifdef FQ_ENABLE_VULKAN
+    fqvk::instanceMatrices=nullptr;fqvk::instanceMatrixCount=0;
+#endif
+    gInstancedDrawActiveQ2016 = false;
+    gInstanceMatrixBaseFloatQ2017=0;
+    gInstanceCountQ2017=0;
+}
+
 void Q2017RenderOpaqueDetailedInstanced() {
     const auto prepareStarted = fqopaque::Clock::now();
     auto& cache = gWaterReflectionPassQ2090 ? gMirrorBatches : gMainBatches;
@@ -8208,6 +8228,7 @@ void Q2017RenderOpaqueDetailedInstanced() {
         cache.storage = gObjects.data(); cache.objectCount = gObjects.size();
         cache.candidates.clear(); cache.singles.clear(); cache.groupFallbacks.clear();
         cache.batches.clear(); cache.matrices.clear();
+        if(!gWaterReflectionPassQ2090)cache.reflectiveBatchByObject.assign(gObjects.size(),-1);
         cache.candidates.reserve(gObjects.size()); cache.singles.reserve(gObjects.size());
         cache.groupFallbacks.reserve(gObjects.size()); cache.batches.reserve(gObjects.size());
         cache.matrices.reserve(gObjects.size()*16u);
@@ -8232,6 +8253,8 @@ void Q2017RenderOpaqueDetailedInstanced() {
             const size_t matrixStart = cache.matrices.size();
             size_t validCount = 0;
             int detailTier=2;
+            bool reflectiveBatch=!gWaterReflectionPassQ2090 && representative->environmentEnabledQ2050 &&
+                representative->zBufferWriteQ1200 && !representative->alphaTest;
             const GpuObject* onlyValid = nullptr;
             for (size_t i = first; i < end; ++i) {
                 const auto* target = cache.candidates[i];
@@ -8249,12 +8272,21 @@ void Q2017RenderOpaqueDetailedInstanced() {
 #ifdef FQ_ENABLE_VULKAN
                 detailTier=std::min(detailTier,SceneryGeometryTier(*target));
 #endif
+                reflectiveBatch=reflectiveBatch && target->environmentEnabledQ2050 && target->scriptVisible &&
+                    !target->geneScreen && !target->pipScreen && target->realEnvironmentMask==representative->realEnvironmentMask &&
+                    target->environmentMapScaleQ2050==representative->environmentMapScaleQ2050 &&
+                    target->q2025VisibleWhenDistant==representative->q2025VisibleWhenDistant &&
+                    !std::memcmp(target->scriptDiffuseRows,representative->scriptDiffuseRows,sizeof(target->scriptDiffuseRows));
                 onlyValid = target; ++validCount;
             }
             if (validCount < 2) {
                 cache.matrices.resize(matrixStart);
                 if (onlyValid) cache.groupFallbacks.push_back(onlyValid);
             } else {
+                if(reflectiveBatch && validCount==end-first){
+                    for(size_t i=first;i<end;++i)
+                        cache.reflectiveBatchByObject[cache.candidates[i]-gObjects.data()]=int(cache.batches.size());
+                }
                 cache.batches.push_back({representative, matrixStart, static_cast<GLsizei>(validCount),detailTier});
                 cache.instancedObjects += validCount;
                 cache.largestBatch = std::max(cache.largestBatch, validCount);
@@ -8314,21 +8346,9 @@ void Q2017RenderOpaqueDetailedInstanced() {
             batch.representative->zBufferWriteQ1200
                 ? GL_TRUE : GL_FALSE);
 
-        gInstanceMatrixBaseFloatQ2017 = batch.matrixBaseFloat;
-        gInstanceCountQ2017 = batch.count;
-        gInstancedDrawActiveQ2016 = true;
         const auto before=fqgl::counters.draws;
-#ifdef FQ_ENABLE_VULKAN
-        fqrender::DetailScope detailGroup(batch.detailTier);
-        fqvk::instanceMatrices=cache.matrices.data()+batch.matrixBaseFloat;
-        fqvk::instanceMatrixCount=batch.count;
-#endif
-        DrawSceneObject(*batch.representative);
-#ifdef FQ_ENABLE_VULKAN
-        fqvk::instanceMatrices=nullptr;fqvk::instanceMatrixCount=0;
-#endif
+        DrawInstanceBatch(cache,batch,false);
         actualInstancedDraws += fqgl::counters.draws-before;
-        gInstancedDrawActiveQ2016 = false;
     }
 
     if (fqopaque::measuring && !gWaterReflectionPassQ2090) {
@@ -14180,7 +14200,14 @@ void RenderScene(const float* mvp) {
     if (gEnvironmentPassEnabledQ205A) {
         for (const GpuObject* reflective : gEnvironmentFrameOrder) {
             const GpuObject& object = *reflective;
-            DrawSceneObject(object, true);
+            const int batchIndex=gMainBatches.reflectiveBatchByObject[reflective-gObjects.data()];
+            if(batchIndex>=0){
+                const auto& batch=gMainBatches.batches[size_t(batchIndex)];
+                if(batch.representative!=reflective)continue;
+                DrawInstanceBatch(gMainBatches,batch,true);
+                if(fqperf::capture.recording)
+                    fqperf::capture.current.reflectiveBatchSavings+=batch.count-1;
+            }else DrawSceneObject(object, true);
             ++q2050EnvironmentDraws;
         }
     }

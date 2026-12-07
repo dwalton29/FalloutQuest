@@ -1103,12 +1103,53 @@ void GameplayPresentation(bool withDepth) {
     std::cout<<"Vulkan compositor software test: layered UNORM output, image rotation, upright stereo, film output, submit-before-release, independent depth indices, D32 copies/metadata, projection views, recreation, timeout and format rejection passed\n";
 }
 
+// Depth-equal material replay must agree with one draw per placement in both eyes.
+void ReflectiveInstanceParity() {
+    assert(fqvk::InitializeWorldProbe(reinterpret_cast<XrInstance>(uintptr_t(1)),1,64,64));
+    Scene(false);
+    Fo3RgbaCubeTexture cube;cube.width=cube.height=cube.mipLevels=1;
+    for(auto& face:cube.rgbaLevels)face.push_back({0,255,0,255});
+    fqvk::Cube(11,cube);fqgl::state.textureCube[4].Change(11);
+    Set(1,"uEnvironmentScaleQ2050",{1});
+    const auto identity=fqskin::Identity();
+    auto right=identity;right[12]=-.12f;
+    float transforms[32];std::copy(identity.begin(),identity.end(),transforms);
+    std::copy(identity.begin(),identity.end(),transforms+16);transforms[28]=1.2f;
+    const float eye[]{0,0,2};
+    std::vector<uint16_t> reference;
+    for(bool batched:{false,true}){
+        assert(fqvk::BeginWorldProbe(identity.data(),right.data(),eye,eye));
+        Set(1,"uInstancingEnabledQ2016",{1});Set(1,"uEnvironmentPassQ2050",{0});
+        fqgl::state.blend.Change(false);fqgl::state.depthWrite.Change(true);fqgl::state.depthFunc.Change(GL_LEQUAL);
+        fqvk::instanceMatrices=transforms;fqvk::instanceMatrixCount=2;
+        Submit(1,9,GL_TRIANGLES,0,6,GL_UNSIGNED_INT,0,2);
+        Set(1,"uEnvironmentPassQ2050",{1});
+        fqgl::state.blend.Change(true);fqgl::state.depthWrite.Change(false);fqgl::state.depthFunc.Change(GL_EQUAL);
+        fqgl::state.srcRgb.Change(GL_ONE);fqgl::state.dstRgb.Change(GL_ONE);
+        fqgl::state.srcAlpha.Change(GL_ONE);fqgl::state.dstAlpha.Change(GL_ONE);
+        if(batched)Submit(1,9,GL_TRIANGLES,0,6,GL_UNSIGNED_INT,0,2);
+        else{
+            Set(1,"uInstancingEnabledQ2016",{0});Set(1,"uObjectTransformEnabledQ2017",{1});
+            for(float x:{0.f,1.2f}){
+                Set(1,"uObjectTransformQ2017",{1,0,0,0,0,1,0,0,0,0,1,0,x,0,0,1});
+                Submit(1,9,GL_TRIANGLES,0,6,GL_UNSIGNED_INT,0,1);
+            }
+        }
+        fqvk::instanceMatrices=nullptr;fqvk::instanceMatrixCount=0;
+        fqvk::EndWorldProbe();
+        auto pixels=fqvk::renderer->Readback();
+        Near(Pixel(pixels,0,32,32,1),1);Near(Pixel(pixels,1,60,32,1),1);
+        if(batched)assert(pixels==reference);else reference=std::move(pixels);
+    }
+    fqvk::ShutdownWorldProbe();
+}
+
 #include "vulkan_motion_gpu_tests.inc"
 #include "vulkan_terrain_fusion_gpu_tests.inc"
 #include "vulkan_pipeline_cache_tests.inc"
 #include "vulkan_tiled_occlusion_tests.inc"
 int main() {
-    TiledOcclusionGpu();PipelineCacheReuse();StereoWaterVisibility();
+    ReflectiveInstanceParity();TiledOcclusionGpu();PipelineCacheReuse();StereoWaterVisibility();
     TerrainFusionGpu(false);TerrainFusionGpu(true);TerrainFusionGpu(true,true);
     NativeMotion();NativeMotion(true);NativeMotion(true,true);
     for(auto format:{VK_FORMAT_R8G8B8A8_UNORM,VK_FORMAT_B8G8R8A8_UNORM,VK_FORMAT_B8G8R8A8_SRGB})HdrPresentation(format,false);
