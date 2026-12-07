@@ -4,7 +4,11 @@
 bool independentBlendAvailable=false,splitFrame=false,compositionPresented=false;
 VkRenderPass splitPass{},splitResumePass{},compositionPass{};
 VkFramebuffer splitFramebuffer{};
-Image splitColour,worldDepthSnapshot;
+Image splitColour,worldDepthSnapshot,actorVelocity;
+bool velocityRequested=false;
+std::unordered_set<uint64_t> integratedActors;
+VkShaderModule actorVertex{},actorFragments[2]{};
+
 bool worldDepthReady=false,worldDepthInitialized=false,lateWorldDepthWrite=false;
 VkShaderModule splitModules[8]{},compositionModule{};
 VkPipeline compositionPipeline{};
@@ -52,6 +56,11 @@ void DestroyComposition() {
     splitPass={};
     if(splitResumePass)vkDestroyRenderPass(device,splitResumePass,nullptr);
     splitResumePass={};
+    for(auto* m:{&actorVertex,&actorFragments[0],&actorFragments[1]}) {
+        if(*m)vkDestroyShaderModule(device,*m,nullptr);
+        *m={};
+    }
+    Destroy(actorVelocity);
     Destroy(splitColour);Destroy(worldDepthSnapshot);worldDepthReady=worldDepthInitialized=false;
     for(auto& module:splitModules){if(module)vkDestroyShaderModule(device,module,nullptr);module={};}
     if(compositionModule)vkDestroyShaderModule(device,compositionModule,nullptr);
@@ -92,22 +101,37 @@ void CreateCompositionSwapchain() {
 void CreateComposition() {
     if(!independentBlendAvailable)throw std::runtime_error("independent attachment writes unavailable");
     splitColour=MakeImage(width,height,VK_FORMAT_R16G16B16A16_SFLOAT,VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT,VK_IMAGE_ASPECT_COLOR_BIT);
-    std::array<VkAttachmentDescription,3> a{};
-    a[0].format=a[2].format=VK_FORMAT_R16G16B16A16_SFLOAT;a[1].format=VK_FORMAT_D32_SFLOAT;
-    for(unsigned i=0;i<3;++i){a[i].samples=VK_SAMPLE_COUNT_1_BIT;a[i].loadOp=VK_ATTACHMENT_LOAD_OP_CLEAR;a[i].storeOp=VK_ATTACHMENT_STORE_OP_STORE;a[i].stencilLoadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;a[i].stencilStoreOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;a[i].initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;a[i].finalLayout=i==1?VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL:VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;}
-    const VkAttachmentReference refs[]{{0,a[0].finalLayout},{2,a[2].finalLayout}},d{1,a[1].finalLayout};
-    VkSubpassDescription sub{};sub.pipelineBindPoint=VK_PIPELINE_BIND_POINT_GRAPHICS;sub.colorAttachmentCount=2;sub.pColorAttachments=refs;sub.pDepthStencilAttachment=&d;
+    if(velocityRequested)actorVelocity=MakeImage(width,height,VK_FORMAT_R16G16B16A16_SFLOAT,
+        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT,VK_IMAGE_ASPECT_COLOR_BIT);
+    const uint32_t count=actorVelocity.image?4:3;
+    std::array<VkAttachmentDescription,4> a{};
+    a[0].format=a[2].format=a[3].format=VK_FORMAT_R16G16B16A16_SFLOAT;a[1].format=VK_FORMAT_D32_SFLOAT;
+    for(unsigned i=0;i<count;++i){a[i].samples=VK_SAMPLE_COUNT_1_BIT;a[i].loadOp=VK_ATTACHMENT_LOAD_OP_CLEAR;a[i].storeOp=VK_ATTACHMENT_STORE_OP_STORE;a[i].stencilLoadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;a[i].stencilStoreOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;a[i].initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;a[i].finalLayout=i==1?VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL:VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;}
+    const VkAttachmentReference refs[]{{0,a[0].finalLayout},{2,a[2].finalLayout},{3,a[3].finalLayout}},d{1,a[1].finalLayout};
+    VkSubpassDescription sub{};sub.pipelineBindPoint=VK_PIPELINE_BIND_POINT_GRAPHICS;sub.colorAttachmentCount=count-1;sub.pColorAttachments=refs;sub.pDepthStencilAttachment=&d;
     const uint32_t mask=3;VkRenderPassMultiviewCreateInfo mv{VK_STRUCTURE_TYPE_RENDER_PASS_MULTIVIEW_CREATE_INFO};mv.subpassCount=1;mv.pViewMasks=&mask;mv.correlationMaskCount=1;mv.pCorrelationMasks=&mask;
     VkSubpassDependency dep{};dep.srcSubpass=VK_SUBPASS_EXTERNAL;dep.dstSubpass=0;dep.srcStageMask=dep.dstStageMask=VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT|VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;dep.srcAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT|VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;dep.dstAccessMask=VK_ACCESS_COLOR_ATTACHMENT_READ_BIT|VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT|VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT|VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-    VkRenderPassCreateInfo pi{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};pi.pNext=&mv;pi.attachmentCount=3;pi.pAttachments=a.data();pi.subpassCount=1;pi.pSubpasses=&sub;pi.dependencyCount=1;pi.pDependencies=&dep;
+    VkRenderPassCreateInfo pi{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};pi.pNext=&mv;pi.attachmentCount=count;pi.pAttachments=a.data();pi.subpassCount=1;pi.pSubpasses=&sub;pi.dependencyCount=1;pi.pDependencies=&dep;
     Check(vkCreateRenderPass(device,&pi,nullptr,&splitPass),"world colour sidecar render pass");
     for(auto& attachment:a){attachment.loadOp=VK_ATTACHMENT_LOAD_OP_LOAD;attachment.initialLayout=attachment.finalLayout;}
     Check(vkCreateRenderPass(device,&pi,nullptr,&splitResumePass),"world colour sidecar continuation");
-    const VkImageView views[]{color.view,depth.view,splitColour.view};VkFramebufferCreateInfo fi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};fi.renderPass=splitPass;fi.attachmentCount=3;fi.pAttachments=views;fi.width=width;fi.height=height;fi.layers=1;
+    const VkImageView views[]{color.view,depth.view,splitColour.view,actorVelocity.view};VkFramebufferCreateInfo fi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};fi.renderPass=splitPass;fi.attachmentCount=count;fi.pAttachments=views;fi.width=width;fi.height=height;fi.layers=1;
     Check(vkCreateFramebuffer(device,&fi,nullptr,&splitFramebuffer),"world colour sidecar framebuffer");
     const uint32_t* code[]{shaders::world_split_frag,shaders::terrain_split_frag,shaders::sky_split_frag,shaders::world_solid_split_frag,shaders::terrain_solid_split_frag,shaders::water_split_frag,shaders::terrain_fused_split_frag,shaders::terrain_fused_solid_split_frag,shaders::composition_split_frag};
     const size_t bytes[]{sizeof(shaders::world_split_frag),sizeof(shaders::terrain_split_frag),sizeof(shaders::sky_split_frag),sizeof(shaders::world_solid_split_frag),sizeof(shaders::terrain_solid_split_frag),sizeof(shaders::water_split_frag),sizeof(shaders::terrain_fused_split_frag),sizeof(shaders::terrain_fused_solid_split_frag),sizeof(shaders::composition_split_frag)};
-    for(unsigned i=0;i<9;++i){VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};mi.pCode=code[i];mi.codeSize=bytes[i];Check(vkCreateShaderModule(device,&mi,nullptr,i<8?&splitModules[i]:&compositionModule),"sidecar shader");}
+    const uint32_t* velocityCode[]{shaders::world_split_velocity_frag,shaders::terrain_split_velocity_frag,shaders::sky_split_velocity_frag,shaders::world_solid_split_velocity_frag,shaders::terrain_solid_split_velocity_frag,shaders::water_split_velocity_frag,shaders::terrain_fused_split_velocity_frag,shaders::terrain_fused_solid_split_velocity_frag,shaders::composition_split_frag};
+    const size_t velocityBytes[]{sizeof(shaders::world_split_velocity_frag),sizeof(shaders::terrain_split_velocity_frag),sizeof(shaders::sky_split_velocity_frag),sizeof(shaders::world_solid_split_velocity_frag),sizeof(shaders::terrain_solid_split_velocity_frag),sizeof(shaders::water_split_velocity_frag),sizeof(shaders::terrain_fused_split_velocity_frag),sizeof(shaders::terrain_fused_solid_split_velocity_frag),sizeof(shaders::composition_split_frag)};
+    for(unsigned i=0;i<9;++i){VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};mi.pCode=actorVelocity.image?velocityCode[i]:code[i];mi.codeSize=actorVelocity.image?velocityBytes[i]:bytes[i];Check(vkCreateShaderModule(device,&mi,nullptr,i<8?&splitModules[i]:&compositionModule),"sidecar shader");}
+    if(actorVelocity.image){
+        const auto load=[&](const auto& words,VkShaderModule& out){
+            VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+            mi.pCode=words;mi.codeSize=sizeof(words);
+            Check(vkCreateShaderModule(device,&mi,nullptr,&out),"scene velocity shader");
+        };
+        load(shaders::world_actor_velocity_vert,actorVertex);
+        load(shaders::world_split_actor_frag,actorFragments[0]);
+        load(shaders::world_solid_split_actor_frag,actorFragments[1]);
+    }
     CreateDensityPasses(true);
     CreateCompositionSwapchain();
 }

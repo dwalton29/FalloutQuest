@@ -10,6 +10,7 @@ inline constexpr const char* static_frag=R"FQMV(#version 450
 layout(std140,set=0,binding=0) uniform Motion {mat4 currentVP[2];mat4 previousVP[2];mat4 clipReprojection;mat4 model;mat4 previousModel;vec4 scaleEye;vec4 flags;vec4 target;vec4 headClearance;};
 layout(set=0,binding=2) uniform sampler2DArray sceneDepth;
 layout(set=0,binding=3) uniform sampler2DArray dynamicMotion;
+layout(set=0,binding=4) uniform sampler2DArray sceneVelocity;
 layout(location=0) in vec2 uv;
 layout(location=0) out vec4 velocity;
 void main(){
@@ -23,6 +24,10 @@ void main(){
  if(flags.x>0){
   vec4 objectMotion=texelFetch(dynamicMotion,ivec3(pixel,int(scaleEye.w)),0);
   if(objectMotion.w>.5)velocity.xyz=objectMotion.xyz;
+ }
+ if(flags.y>0){
+  vec4 actor=texelFetch(sceneVelocity,ivec3(pixel,int(scaleEye.w)),0);
+  if(actor.w>.5)velocity.xyz=actor.xyz;
  }
 }
 )FQMV";

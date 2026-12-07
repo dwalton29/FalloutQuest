@@ -241,6 +241,35 @@ def build(output,compiler):
             colour=re.search(r'layout\(location=0\) out vec4 (\w+)',text)[1]
             text=text.replace('void main()', 'void fqOriginalMain()',1)
             variants[name+('_solid' if solid else '')+'_split']=text+f'\nlayout(location=1) out vec4 fqOpaque;void main(){{fqOriginalMain();fqOpaque={colour};}}'
+    # Static depth writers clear velocity at the same covered samples. Opaque
+    # actors reuse the current clip position already computed for colour.
+    for name,text in list(variants.items()):
+        variants[name+'_velocity']=text.replace('layout(location=1) out vec4 fqOpaque;',
+            'layout(location=2) out vec4 fqVelocity; layout(location=1) out vec4 fqOpaque;').replace(
+            'fqOriginalMain();fqOpaque=', 'fqOriginalMain();fqVelocity=vec4(0);fqOpaque=')
+    for name in ('world_split','world_solid_split'):
+        variants[name+'_actor']=variants[name+'_velocity'].replace('layout(location=2) out',
+            'layout(location=10) in vec4 fqCurrent; layout(location=11) in vec4 fqPrevious; layout(location=2) out').replace(
+            'fqVelocity=vec4(0);', 'fqVelocity=vec4(0,0,0,1);if(fqCurrent.w>1e-6 && fqPrevious.w>1e-6) fqVelocity.xyz=(fqCurrent.xyz/fqCurrent.w-fqPrevious.xyz/fqPrevious.w)*vec3(1,-1,.5);')
+    vertex=port(sources()['world'],'world')[0][0]
+    materialSize=port(sources()['world'],'world')[3]
+    vertex=vertex.replace('};',f'layout(offset={materialSize}) mat4 fqPriorVP[2]; mat4 fqPriorModel; mat4 fqPriorBones[64];'+'};',1)
+    vertex=vertex.replace('void main()', 'layout(location=10) out vec4 fqCurrent; layout(location=11) out vec4 fqPrevious; void main()',1)
+    vertex=vertex.replace('gl_Position = vec4(q1532Clip', """
+            mat4 prevSkin=mat4(0);
+            float prevWeight=0;
+            for(int i=0;i<4;++i)if(aBoneWeights[i]>0){
+                prevSkin+=fqPriorBones[int(aBoneIndices[i])]*aBoneWeights[i];
+                prevWeight+=aBoneWeights[i];
+            }
+            if(uActorSkinMode==1) {
+                if(prevWeight<.999)prevSkin+=mat4(1)*max(0,1-prevWeight);
+            } else if(prevWeight>1e-8)prevSkin/=prevWeight;
+            else prevSkin=mat4(1);
+            fqPrevious=fqPriorVP[gl_ViewIndex]*(fqPriorModel*vec4((prevSkin*vec4(aPosition,1)).xyz,1));
+            fqCurrent=q1532Clip;
+            gl_Position = vec4(q1532Clip""")
+    variants['world_actor_velocity']=vertex
     text=port(sources()['post'],'post')[0][1]
     colour=re.search(r'layout\(location=0\) out vec4 (\w+)',text)[1]
     uv=re.search(r'layout\(location=0\) in vec2 (\w+)',text)[1]
@@ -258,11 +287,12 @@ void main(){{fqOriginalMain();
  {colour}=vec4(base,1);fqNativeOverlay=changed?vec4(full,1):vec4(0);
 }}'''
     for name,text in variants.items():
-        path=output/f'{name}.frag';path.write_text(text);spv=path.with_suffix('.frag.spv')
+        stage='vert' if name=='world_actor_velocity' else 'frag'
+        path=output/f'{name}.{stage}';path.write_text(text);spv=path.with_suffix('.'+stage+'.spv')
         command=([compiler,'-V','--target-env','vulkan1.1',str(path),'-o',str(spv)] if 'glslang' in Path(compiler).name else [compiler,'--target-env=vulkan1.1',str(path),'-o',str(spv)])
         subprocess.run(command,check=True)
         data=spv.read_bytes();words=struct.unpack('<'+'I'*(len(data)//4),data)
-        cpp.append(f'inline constexpr uint32_t {name}_frag[]={{'+','.join(hex(x) for x in words)+'};')
+        cpp.append(f'inline constexpr uint32_t {name}_{stage}[]={{'+','.join(hex(x) for x in words)+'};')
     cpp.append('}')
     (output/'fo3-vulkan-shaders.h').write_text('\n'.join(cpp)+'\n')
 

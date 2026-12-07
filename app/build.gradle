@@ -22,8 +22,8 @@ android {
         applicationId 'com.falloutquest.app'
         minSdk 29
         targetSdk 35
-        versionCode 410
-        versionName '0.240.0-distant-actors'
+        versionCode 411
+        versionName '0.241.0-scene-velocity'
 
         ndk {
             abiFilters 'arm64-v8a'

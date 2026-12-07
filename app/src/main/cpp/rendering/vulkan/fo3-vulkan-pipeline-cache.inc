@@ -31,7 +31,7 @@ void CreatePipelineCache(){
     uint64_t fingerprint=1469598103934665603ull;
     const auto hash=[&](const void* data,size_t bytes){const auto* p=static_cast<const uint8_t*>(data);for(size_t i=0;i<bytes;++i)fingerprint=(fingerprint^p[i])*1099511628211ull;};
     // Explicit recipe schema version plus shaders, driver and cache UUID.
-    const uint32_t schema=1;hash(&schema,sizeof(schema));
+    const uint32_t schema=2;hash(&schema,sizeof(schema));
     for(const auto& program:shaders::programs){hash(program.vertex,program.vertexBytes);hash(program.fragment,program.fragmentBytes);}
     for(const auto& fragment:shaders::solidFragments)hash(fragment.code,fragment.bytes);
     hash(&properties.vendorID,4);hash(&properties.deviceID,4);hash(&properties.driverVersion,4);
@@ -60,6 +60,7 @@ void CreatePipelineCache(){
     else VKLOG("FQVK PIPELINE CACHE loadedBytes=%zu schema=%u",bytes.size(),schema);
 }
 bool PrewarmCompatible(const PipelineKey& key)const{
+    if(key.inlineActor&&(!actorVertex||!key.split||!key.skinned||key.ui||key.sky||key.terrain||key.water))return false;
     if(key.compact&&(!compactNifs||key.stride!=18||key.ui||key.sky||key.water||key.terrain))return false;
     if(key.ui&&key.ui!=9&&key.ui!=10&&key.ui!=11)return false;
     if(key.lighting>2||key.paintCount>3||!key.stride||key.stride>64)return false;

@@ -1,11 +1,12 @@
 // Exercises the actual native producer, shader modules, resource staging and
 // borrowed runtime targets. Only OpenXR image acquisition/release is simulated.
-void NativeMotion(bool srgb=false,bool densityEmulation=false) {
+void NativeMotion(bool srgb=false,bool densityEmulation=false,bool sceneVelocity=false) {
     emulateDensity=densityEmulation;const auto descriptions=densityDescriptions;
     offerSrgb=srgb;
     fqrender::nativeOnly=true;fqgl::Reset();
     assert(fqvk::InitializeWorldProbe(reinterpret_cast<XrInstance>(uintptr_t(1)),1,64,64));
     auto& r=*fqvk::renderer;
+    r.velocityRequested=sceneVelocity;
     if(densityEmulation){
         const auto pixels=fqvk::DensityPixels(64,64);assert(pixels.size()==64*64*4&&pixels[0]==63&&pixels[(32*64+32)*2]==255);
         assert(std::equal(pixels.begin(),pixels.begin()+64*64*2,pixels.begin()+64*64*2));
@@ -177,14 +178,17 @@ void NativeMotion(bool srgb=false,bool densityEmulation=false) {
     for(unsigned i=1;i<=2;++i){bodyFrame.serial=i;bodyFrame.displayTime=i*27777778;assert(bodyHistory.Begin(bodyFrame));assert(bodyHistory.Record(71,oldBody));bodyHistory.EyeRendered(0);bodyHistory.EyeRendered(1);assert(bodyHistory.Finish(true));}
     auto currentBody=oldBody;currentBody.model[12]+=4.84f/36;
     bodyFrame.serial=3;bodyFrame.displayTime=3*27777778;bodyFrame.viewProjection={vp(currentBody.model[12]-halfIpd),vp(currentBody.model[12]+halfIpd)};
-    assert(bodyHistory.Begin(bodyFrame));fqmotion::Capture bodyCapture;bodyCapture.Begin(bodyHistory);bodyCapture.Main();
+    assert(bodyHistory.Begin(bodyFrame));auto& bodyCapture=fqmotion::eye;bodyCapture.Begin(bodyHistory);bodyCapture.Main();
     fqmotion::Draw bodyDraw;bodyDraw.identity=71;bodyDraw.mesh=71;bodyDraw.vbo=71;bodyDraw.vertices=int(bodyQuad.size()/18);bodyDraw.count=int(bodyIndices.size());bodyDraw.indexed=true;bodyDraw.cull=false;bodyDraw.skinMode=1;bodyDraw.paletteTexture=72;assert(bodyCapture.Record(bodyDraw,currentBody));
     Set(70,"uObjectTransformQ2017",{1,0,0,0,0,1,0,0,0,0,1,0,currentBody.model[12],0,0,1});
     assert(fqvk::BeginWorldProbe(bodyFrame.viewProjection[0].data(),bodyFrame.viewProjection[1].data(),eye,eye,false,nullptr,true));
+    fqrender::actorMotionIdentity=71;
     Submit(70,71,GL_TRIANGLES,0,int(bodyIndices.size()),GL_UNSIGNED_INT,0,1);
+    fqrender::actorMotionIdentity=0;
     std::array<fqspacewarp::Coverage,2> bodyCoverage{};fqvk::PostProcess({});fqvk::QueueSpacewarp(bodyCapture,bodyCoverage);
     std::array<XrView,2> bodyViews{};std::array<XrCompositionLayerProjectionView,2> bodyOutput{};
     assert(fqvk::PresentGameplay(bodyViews.data(),bodyOutput.data(),near,far));
+    assert(r.inlineMotionCount==size_t(sceneVelocity));
     for(unsigned e=0;e<2;++e){assert(bodyCoverage[e].Complete(3));
         const auto pixels=read(motionImages[e][r.motionTargets[e].motionIndex],false),depths=read(depthImages[e][r.motionTargets[e].depthIndex],true);
         unsigned interior=0,bad=0;float maximum=0;
@@ -197,6 +201,55 @@ void NativeMotion(bool srgb=false,bool densityEmulation=false) {
         assert(interior>200&&bad==0);
     }
     ++motionCycles;
+    // Opposing motion from previous bone poses, with two overlapping skinned
+    // pieces and a nearer static wall. Check interior pixels in both eyes.
+    fqspacewarp::History crossing;
+    bodyFrame.viewProjection={vp(-halfIpd),vp(halfIpd)};
+    std::array<fqspacewarp::Drawable,2> actors{};
+    for(unsigned a=0;a<2;++a){
+        auto& actor=actors[a];
+        actor.geometry=81+a;
+        actor.model[12]=a?.20f:-.20f;
+        actor.model[14]=a?.10f:0;
+        actor.palette={identity};
+        actor.palette[0][12]=a?.08f:-.08f;
+    }
+    for(unsigned frame=1;frame<=2;++frame){
+        bodyFrame.serial=frame;bodyFrame.displayTime=frame*27777778;
+        assert(crossing.Begin(bodyFrame));
+        for(auto& actor:actors)assert(crossing.Record(actor.geometry,actor));
+        crossing.EyeRendered(0);crossing.EyeRendered(1);assert(crossing.Finish(true));
+    }
+    bodyFrame.serial=3;bodyFrame.displayTime=3*27777778;
+    assert(crossing.Begin(bodyFrame));bodyCapture.Begin(crossing);bodyCapture.Main();
+    assert(fqvk::BeginWorldProbe(bodyFrame.viewProjection[0].data(),bodyFrame.viewProjection[1].data(),eye,eye,false,nullptr,true));
+    for(auto& actor:actors){
+        actor.palette[0]=identity;
+        bodyDraw.identity=actor.geometry;
+        assert(bodyCapture.Record(bodyDraw,actor));
+        Set(70,"uObjectTransformQ2017",{1,0,0,0,0,1,0,0,0,0,1,0,actor.model[12],0,actor.model[14],1});
+        fqrender::actorMotionIdentity=actor.geometry;
+        Submit(70,71,GL_TRIANGLES,0,int(bodyIndices.size()),GL_UNSIGNED_INT,0,1);
+    }
+    fqrender::actorMotionIdentity=0;
+    Set(70,"uObjectTransformQ2017",{.12f,0,0,0,0,1,0,0,0,0,1,0,0,0,.3f,1});
+    Submit(70,71,GL_TRIANGLES,0,int(bodyIndices.size()),GL_UNSIGNED_INT,0,1);
+    fqvk::PostProcess({});fqvk::QueueSpacewarp(bodyCapture,bodyCoverage);
+    assert(fqvk::PresentGameplay(bodyViews.data(),bodyOutput.data(),near,far));
+    assert(r.inlineMotionCount==(sceneVelocity?2u:0u));
+    for(unsigned e=0;e<2;++e){
+        assert(bodyCoverage[e].Complete(3));
+        const auto pixels=read(motionImages[e][r.motionTargets[e].motionIndex],false);
+        const unsigned row=16*32;
+        assert(pixels[(row+6)*4]>.08f);
+        assert(pixels[(row+23)*4]<-.08f);
+        const unsigned wall=e?14:17;
+        assert(std::abs(pixels[(row+wall)*4])<.001f);
+        const unsigned overlap=e?18:20;
+        assert(pixels[(row+overlap)*4]<-.08f);
+    }
+    ++motionCycles;
+    bodyCapture={};
     // Reproduce all three blockers from the headset log in ONE real GPU frame.
     // Original water/refraction, blended world material and post-film HUD must
     // remain pixel-equivalent while the opaque motion/depth coverage succeeds.

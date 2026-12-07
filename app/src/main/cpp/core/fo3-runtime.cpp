@@ -8068,6 +8068,15 @@ void DrawSceneObject(const GpuObject& object, bool environmentPassQ2050 = false,
             std::snprintf(frame.largestWorldModel.data(),frame.largestWorldModel.size(),"%s",object.modelPath.c_str());
         }
     }
+#ifdef FQ_ENABLE_VULKAN
+    if(fqmotion::eye.collecting && object.q230NpcActor && object.skinMode &&
+       !object.physicalWeapon && !object.alphaBlend && !object.alphaTest && !object.decalQ1170 &&
+       !environmentPassQ2050 && !gWaterReflectionPassQ2090 && placement.kind==fqspacewarp::PlacementKind::Scene &&
+       !headClearance && object.motionShape && object.motionShape->deformedPositions.empty()) {
+        if(!object.motionIdentity)object.motionIdentity=++fqmotion::nextIdentity;
+        fqrender::actorMotionIdentity=object.motionIdentity;
+    }
+#endif
     if (gInstancedDrawActiveQ2016 &&
         gInstanceCountQ2017 > 0) {
         if(object.q236Indexed)glDrawElementsInstanced(GL_TRIANGLES,object.vertexCount,GL_UNSIGNED_INT,nullptr,gInstanceCountQ2017);
@@ -8083,6 +8092,9 @@ void DrawSceneObject(const GpuObject& object, bool environmentPassQ2050 = false,
         if(object.q236Indexed)glDrawElements(GL_TRIANGLES,object.vertexCount,GL_UNSIGNED_INT,nullptr);
         else glDrawArrays(GL_TRIANGLES, 0, object.vertexCount);
     }
+#ifdef FQ_ENABLE_VULKAN
+    fqrender::actorMotionIdentity=0;
+#endif
     if(fqmotion::eye.collecting&&!environmentPassQ2050&&!gWaterReflectionPassQ2090){
         const bool colourOnly=object.alphaBlend||!object.zBufferTestQ1200||!object.zBufferWriteQ1200;
         if(colourOnly)fqmotion::eye.Block(fqmotion::Transparency);

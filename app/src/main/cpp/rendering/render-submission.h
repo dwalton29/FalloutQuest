@@ -43,7 +43,9 @@ struct DetailScope {
     explicit DetailScope(int tier):previous(detailTier){detailTier=tier;}
     ~DetailScope(){detailTier=previous;}
 };
+inline uint64_t actorMotionIdentity=0;
 struct DrawCommand {
+    uint64_t actorMotion=fqrender::actorMotionIdentity;
     int detailTier=fqrender::detailTier;
     Handle program=0,mesh=0;
     uint32_t topology=0,indexType=0;

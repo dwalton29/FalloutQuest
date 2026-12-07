@@ -1210,7 +1210,7 @@ void ReflectiveInstanceParity() {
 int main() {
     ReflectiveInstanceParity();TiledOcclusionGpu();PipelineCacheReuse();StereoWaterVisibility();
     TerrainFusionGpu(false);TerrainFusionGpu(true);TerrainFusionGpu(true,true);
-    NativeMotion();NativeMotion(true);NativeMotion(true,true);
+    NativeMotion();NativeMotion(true,false,true);NativeMotion(true,true,true);
     for(auto format:{VK_FORMAT_R8G8B8A8_UNORM,VK_FORMAT_B8G8R8A8_UNORM,VK_FORMAT_B8G8R8A8_SRGB})HdrPresentation(format,false);
     HdrPresentation(VK_FORMAT_R8G8B8A8_UNORM,true);
     BufferedOwnership();DirectPresentation();EarlyAcquireFailure();TimingCapacity();PerformanceCapture();

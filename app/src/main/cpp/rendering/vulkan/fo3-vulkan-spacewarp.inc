@@ -25,6 +25,7 @@ size_t motionPoseBytes=0;
 const fqmotion::Capture* motionCapture=nullptr;
 std::array<fqspacewarp::Coverage,2>* motionCoverage=nullptr;
 uint64_t motionUploads=0,motionDraws=0;
+size_t inlineMotionCount=0;
 
 void DestroyMotion() {
     if(!device)return;
@@ -151,6 +152,7 @@ bool MotionBind(const MotionConstants& constants,const std::vector<VkDescriptorI
 }
 struct PreparedMotion {const fqmotion::Draw* draw;const fqspacewarp::Drawable* shape;const fqspacewarp::Drawable* previous;VkImageView previousPalette;VkDeviceSize previousOffset;};
 std::vector<PreparedMotion> PrepareMotion(const fqmotion::Capture& capture) {
+    inlineMotionCount=0;
     const auto serial=capture.history->CurrentFrame().serial;
     // A visible actor can return after native fallback/modal frames. Its image
     // capacity is still reusable; refresh visibility before retiring departures.
@@ -158,6 +160,11 @@ std::vector<PreparedMotion> PrepareMotion(const fqmotion::Capture& capture) {
     for(auto i=motionPoses.begin();i!=motionPoses.end();){if(i->second.used+1<serial){motionPoseBytes-=size_t(i->second.palette.height)*sizeof(fqskin::PaletteRow);Retire(i->second.palette);i=motionPoses.erase(i);}else ++i;}
     std::vector<PreparedMotion> prepared;prepared.reserve(capture.draws.size());
     for(const auto& draw:capture.draws){
+        if(capture.history==fqmotion::eye.history && draw.identity.placement.kind==fqspacewarp::PlacementKind::Scene &&
+           integratedActors.count(draw.identity.shape)){
+            ++inlineMotionCount;
+            continue;
+        }
         const auto mesh=meshes.find(draw.mesh);const auto* shape=capture.history->Current(draw.identity);
         if(mesh==meshes.end()||mesh->second.stride!=18||!shape)continue;
         const auto* previous=capture.history->Previous(draw.identity,shape->geometry);if(!previous)previous=shape;
@@ -184,7 +191,7 @@ std::vector<PreparedMotion> PrepareMotion(const fqmotion::Capture& capture) {
     return prepared;
 }
 bool DynamicMotion(const fqmotion::Capture& capture,const std::vector<PreparedMotion>& prepared){
-    if(prepared.empty())return capture.draws.empty();
+    if(prepared.empty())return inlineMotionCount==capture.draws.size();
     if(fqperf::capture.recording)++fqperf::capture.current.motionReplayPasses;
     const auto& frame=capture.history->CurrentFrame();const auto& prior=capture.history->SubmittedFrames()?capture.history->PreviousFrame():frame;
     MotionConstants c{};c.currentVP=frame.viewProjection;c.previousVP=prior.viewProjection;
@@ -229,11 +236,11 @@ bool DynamicMotion(const fqmotion::Capture& capture,const std::vector<PreparedMo
                 fqperf::capture.current.actorMotionSaved+=uint32_t(d.count)-submitted;
         }
     }
-    EndPass();return complete&&prepared.size()==capture.draws.size();
+    EndPass();return complete&&prepared.size()+inlineMotionCount==capture.draws.size();
 }
 bool MotionEye(unsigned eye,VkFramebuffer framebuffer,const fqmotion::Capture& capture,bool hasDynamic){
     const auto& frame=capture.history->CurrentFrame();const auto& prior=capture.history->SubmittedFrames()?capture.history->PreviousFrame():frame;
-    MotionConstants c{};c.flags[0]=hasDynamic?1.f:0.f;
+    MotionConstants c{};c.flags[0]=hasDynamic?1.f:0.f;c.flags[1]=inlineMotionCount?1.f:0.f;
     c.scaleEye={1,-1,.5f,float(eye)};
     if(!fqspacewarp::ClipReprojection(frame.viewProjection[eye],prior.viewProjection[eye],c.clipReprojection))return false;
     auto& t=motionTargets[eye];c.target={float(t.width),float(t.height),0,0};
@@ -242,7 +249,7 @@ bool MotionEye(unsigned eye,VkFramebuffer framebuffer,const fqmotion::Capture& c
     const VkViewport viewport{0,0,float(t.width),float(t.height),0,1};const VkRect2D scissor{{0,0},{t.width,t.height}};
     vkCmdSetViewport(command,0,1,&viewport);vkCmdSetScissor(command,0,1,&scissor);
     const auto depthView=worldDepthReady?worldDepthSnapshot.view:depth.view;
-    const std::vector<VkDescriptorImageInfo> images{{nearest,depthView,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},{nearest,hasDynamic?dynamicMotionImage.view:depthView,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},{nearest,white.view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},{nearest,white.view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+    const std::vector<VkDescriptorImageInfo> images{{nearest,depthView,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},{nearest,hasDynamic?dynamicMotionImage.view:depthView,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},{nearest,inlineMotionCount?actorVelocity.view:depthView,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},{nearest,white.view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
     const bool complete=MotionBind(c,images,32);if(complete)vkCmdDraw(command,3,1,0,0);
     EndPass();return complete;
 }
@@ -257,6 +264,18 @@ void RenderMotion() {
     VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};b.image=depth.image;b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;b.subresourceRange={VK_IMAGE_ASPECT_DEPTH_BIT,0,1,0,2};
     b.oldLayout=VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;b.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;b.srcAccessMask=VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;b.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
     if(!worldDepthReady)vkCmdPipelineBarrier(command,VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,0,0,nullptr,0,nullptr,1,&b);
+    if(inlineMotionCount){
+        VkImageMemoryBarrier ready{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        ready.image=actorVelocity.image;ready.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,2};
+        ready.srcQueueFamilyIndex=ready.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+        ready.oldLayout=VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;ready.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        ready.srcAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;ready.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
+        vkCmdPipelineBarrier(command,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,0,0,nullptr,0,nullptr,1,&ready);
+    }
+    if(fqperf::capture.recording){
+        fqperf::capture.current.sceneVelocityActive=splitFrame && actorVelocity.image;
+        fqperf::capture.current.motionDrawsAvoided=inlineMotionCount;
+    }
     const bool dynamicComplete=DynamicMotion(capture,prepared);
     if(fqperf::capture.recording)fqperf::capture.current.motionReplayDraws+=uint32_t(motionDraws-drawBefore);
     for(unsigned eye=0;eye<2;++eye){auto& t=motionTargets[eye];

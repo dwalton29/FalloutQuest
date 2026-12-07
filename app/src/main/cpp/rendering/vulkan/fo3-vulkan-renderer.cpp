@@ -137,24 +137,24 @@ void ConfigureDiscardGuards(ProgramData& p,const shaders::Program& shader) {
 struct PipelineKey {
     uint32_t ui=0;bool compact=false,strip=false,offscreen=false,swapchain=false,noDiscard=false,modal=false;
     uint32_t paintCount=0,lighting=0;bool noLocal=false,noEnvironment=false,foveated=false;
-    bool split=false,offset=false,water=false,sky=false,skinned=false,instanced=false,terrain=false,fused=false,depth=true,write=true,blend=false,cull=false,clockwise=false;
+    bool inlineActor=false,split=false,offset=false,water=false,sky=false,skinned=false,instanced=false,terrain=false,fused=false,depth=true,write=true,blend=false,cull=false,clockwise=false;
     uint32_t cullFace=GL_BACK,equation=GL_FUNC_ADD,equationA=GL_FUNC_ADD,stride=0,depthFunc=GL_LEQUAL,src=GL_ONE,dst=GL_ZERO,srcA=GL_ONE,dstA=GL_ZERO;
-    std::array<uint32_t,33> Words()const {return {{uint32_t(ui),uint32_t(strip),uint32_t(offscreen),uint32_t(swapchain),uint32_t(noDiscard),uint32_t(modal),uint32_t(paintCount),uint32_t(lighting),uint32_t(noLocal),uint32_t(noEnvironment),uint32_t(foveated),uint32_t(split),uint32_t(offset),uint32_t(water),uint32_t(sky),uint32_t(skinned),uint32_t(instanced),uint32_t(terrain),uint32_t(fused),uint32_t(depth),uint32_t(write),uint32_t(blend),uint32_t(cull),uint32_t(clockwise),uint32_t(cullFace),uint32_t(equation),uint32_t(equationA),(stride|(uint32_t(compact)<<31)),uint32_t(depthFunc),uint32_t(src),uint32_t(dst),uint32_t(srcA),uint32_t(dstA)}};}
-    static PipelineKey FromWords(const std::array<uint32_t,33>& words){PipelineKey key;key.ui=words[0];key.strip=words[1];key.offscreen=words[2];key.swapchain=words[3];key.noDiscard=words[4];key.modal=words[5];key.paintCount=words[6];key.lighting=words[7];key.noLocal=words[8];key.noEnvironment=words[9];key.foveated=words[10];key.split=words[11];key.offset=words[12];key.water=words[13];key.sky=words[14];key.skinned=words[15];key.instanced=words[16];key.terrain=words[17];key.fused=words[18];key.depth=words[19];key.write=words[20];key.blend=words[21];key.cull=words[22];key.clockwise=words[23];key.cullFace=words[24];key.equation=words[25];key.equationA=words[26];key.stride=words[27]&0x7fffffff;key.compact=(words[27]>>31)!=0;key.depthFunc=words[28];key.src=words[29];key.dst=words[30];key.srcA=words[31];key.dstA=words[32];return key;}
+    std::array<uint32_t,33> Words()const {return {{uint32_t(ui),uint32_t(strip),uint32_t(offscreen),uint32_t(swapchain),uint32_t(noDiscard),uint32_t(modal),uint32_t(paintCount),uint32_t(lighting),uint32_t(noLocal),uint32_t(noEnvironment),uint32_t(foveated),uint32_t(split),uint32_t(offset),uint32_t(water),uint32_t(sky),uint32_t(skinned),uint32_t(instanced),uint32_t(terrain),uint32_t(fused),uint32_t(depth),uint32_t(write),uint32_t(blend),uint32_t(cull),uint32_t(clockwise),uint32_t(cullFace),uint32_t(equation),uint32_t(equationA),(stride|(uint32_t(inlineActor)<<30)|(uint32_t(compact)<<31)),uint32_t(depthFunc),uint32_t(src),uint32_t(dst),uint32_t(srcA),uint32_t(dstA)}};}
+    static PipelineKey FromWords(const std::array<uint32_t,33>& words){PipelineKey key;key.ui=words[0];key.strip=words[1];key.offscreen=words[2];key.swapchain=words[3];key.noDiscard=words[4];key.modal=words[5];key.paintCount=words[6];key.lighting=words[7];key.noLocal=words[8];key.noEnvironment=words[9];key.foveated=words[10];key.split=words[11];key.offset=words[12];key.water=words[13];key.sky=words[14];key.skinned=words[15];key.instanced=words[16];key.terrain=words[17];key.fused=words[18];key.depth=words[19];key.write=words[20];key.blend=words[21];key.cull=words[22];key.clockwise=words[23];key.cullFace=words[24];key.equation=words[25];key.equationA=words[26];key.inlineActor=(words[27]&(1u<<30))!=0;key.stride=words[27]&0x3fffffff;key.compact=(words[27]>>31)!=0;key.depthFunc=words[28];key.src=words[29];key.dst=words[30];key.srcA=words[31];key.dstA=words[32];return key;}
     void Normalize(){
         if(!cull){clockwise=false;cullFace=GL_BACK;}
         if(!blend){src=srcA=GL_ONE;dst=dstA=GL_ZERO;equation=equationA=GL_FUNC_ADD;}
         if(!depth){write=false;depthFunc=GL_ALWAYS;}
     }
     bool operator==(const PipelineKey& k)const {
-        return compact==k.compact&&paintCount==k.paintCount&&lighting==k.lighting&&noLocal==k.noLocal&&noEnvironment==k.noEnvironment&&foveated==k.foveated&&split==k.split&&modal==k.modal&&noDiscard==k.noDiscard&&swapchain==k.swapchain&&offscreen==k.offscreen&&strip==k.strip&&ui==k.ui&&water==k.water&&offset==k.offset&&cullFace==k.cullFace&&equation==k.equation&&equationA==k.equationA&&sky==k.sky && skinned==k.skinned && instanced==k.instanced && terrain==k.terrain && fused==k.fused && depth==k.depth && write==k.write && blend==k.blend &&
+        return inlineActor==k.inlineActor&&compact==k.compact&&paintCount==k.paintCount&&lighting==k.lighting&&noLocal==k.noLocal&&noEnvironment==k.noEnvironment&&foveated==k.foveated&&split==k.split&&modal==k.modal&&noDiscard==k.noDiscard&&swapchain==k.swapchain&&offscreen==k.offscreen&&strip==k.strip&&ui==k.ui&&water==k.water&&offset==k.offset&&cullFace==k.cullFace&&equation==k.equation&&equationA==k.equationA&&sky==k.sky && skinned==k.skinned && instanced==k.instanced && terrain==k.terrain && fused==k.fused && depth==k.depth && write==k.write && blend==k.blend &&
             cull==k.cull && clockwise==k.clockwise && stride==k.stride && depthFunc==k.depthFunc &&
             src==k.src && dst==k.dst && srcA==k.srcA && dstA==k.dstA;
     }
 };
 struct PipelineHash {size_t operator()(const PipelineKey& k)const {
     size_t h=uint32_t(k.swapchain)*8191+uint32_t(k.offscreen)*4093+uint32_t(k.strip)*2017+k.ui*1009+uint32_t(k.water)*997+k.stride+uint32_t(k.instanced)*31+uint32_t(k.skinned)+uint32_t(k.sky)*101;for(auto v:{uint32_t(k.terrain),uint32_t(k.fused),uint32_t(k.depth),uint32_t(k.write),uint32_t(k.blend),
-        uint32_t(k.compact),k.paintCount,k.lighting,uint32_t(k.noLocal),uint32_t(k.noEnvironment),uint32_t(k.foveated),uint32_t(k.split),uint32_t(k.modal),uint32_t(k.noDiscard),uint32_t(k.cull),uint32_t(k.clockwise),uint32_t(k.offset),k.cullFace,k.equation,k.equationA,k.depthFunc,k.src,k.dst,k.srcA,k.dstA}) { h=(h*16777619u)^v; }
+        uint32_t(k.inlineActor),uint32_t(k.compact),k.paintCount,k.lighting,uint32_t(k.noLocal),uint32_t(k.noEnvironment),uint32_t(k.foveated),uint32_t(k.split),uint32_t(k.modal),uint32_t(k.noDiscard),uint32_t(k.cull),uint32_t(k.clockwise),uint32_t(k.offset),k.cullFace,k.equation,k.equationA,k.depthFunc,k.src,k.dst,k.srcA,k.dstA}) { h=(h*16777619u)^v; }
     return h;
 }};
 VkBlendFactor Blend(uint32_t x) {
@@ -854,6 +854,7 @@ public:
         legacyPresentation=std::atoi(visualProp)==1;
         __system_property_get("debug.falloutquest.vulkan_timing",visualProp);configuredPassTiming=passTiming=std::atoi(visualProp)==1;
         __system_property_get("debug.falloutquest.vulkan_sync",visualProp);synchronous=std::atoi(visualProp)==1;
+        __system_property_get("debug.falloutquest.scene_velocity",visualProp);velocityRequested=std::strcmp(visualProp,"0")!=0;
         __system_property_get("debug.falloutquest.geometry_lod",visualProp);geometryDetail=std::strcmp(visualProp,"0")!=0;
         __system_property_get("debug.falloutquest.vulkan_generic_shaders",visualProp);genericShaders=std::atoi(visualProp)==1;
 #endif
@@ -929,6 +930,7 @@ public:
         const VkSpecializationInfo materialSpecialization{4,materialEntries,sizeof(materialConstants),materialConstants};
         if(kind<2||kind==TerrainFusionKind)stages[1].pSpecializationInfo=&materialSpecialization;
         if(key.split&&(kind<4||key.fused))stages[1].module=splitModules[key.fused?(key.noDiscard?7:6):kind==3?5:key.noDiscard?kind+3:kind];
+        if(key.inlineActor){stages[0].module=actorVertex;stages[1].module=actorFragments[key.noDiscard];}
         VkVertexInputBindingDescription binding{0,key.compact?uint32_t(sizeof(CompactNifVertex)):key.stride*4,VK_VERTEX_INPUT_RATE_VERTEX};
         std::vector<VkVertexInputAttributeDescription> attributes;
         if(key.ui==11)attributes={{0,0,VK_FORMAT_R32G32B32_SFLOAT,0},{1,0,VK_FORMAT_R32G32B32_SFLOAT,12},{2,0,VK_FORMAT_R32G32_SFLOAT,24},{3,0,VK_FORMAT_R32G32B32A32_SFLOAT,32}};
@@ -974,11 +976,11 @@ public:
         VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};ms.rasterizationSamples=VK_SAMPLE_COUNT_1_BIT;
         VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};ds.depthTestEnable=key.depth;ds.depthWriteEnable=key.write;ds.depthCompareOp=Compare(key.depthFunc);
         VkPipelineColorBlendAttachmentState ba{};ba.colorWriteMask=0xf;ba.blendEnable=key.blend;ba.srcColorBlendFactor=Blend(key.src);ba.dstColorBlendFactor=Blend(key.dst);ba.colorBlendOp=BlendOperation(key.equation);ba.srcAlphaBlendFactor=Blend(key.srcA);ba.dstAlphaBlendFactor=Blend(key.dstA);ba.alphaBlendOp=BlendOperation(key.equationA);
-        std::array<VkPipelineColorBlendAttachmentState,2> blendAttachments{};blendAttachments[0]=ba;
+        std::array<VkPipelineColorBlendAttachmentState,3> blendAttachments{};blendAttachments[0]=ba;
         // Every world pass uses identical blending in both HDR targets. Only UI
         // is separated: model pixels must never swap native/synthesised layers.
         blendAttachments[1]=ba;blendAttachments[1].colorWriteMask=key.ui?0:0xf;
-        VkPipelineColorBlendStateCreateInfo bs{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};bs.attachmentCount=key.split?2:1;bs.pAttachments=blendAttachments.data();
+        VkPipelineColorBlendStateCreateInfo bs{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};bs.attachmentCount=key.split?(actorVelocity.image?3:2):1;blendAttachments[2].colorWriteMask=key.depth&&key.write?0xf:0;bs.pAttachments=blendAttachments.data();
         const VkDynamicState dynamicStates[]{VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR,VK_DYNAMIC_STATE_DEPTH_BIAS};
         VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
         dynamic.dynamicStateCount=key.offset?3:2;dynamic.pDynamicStates=dynamicStates;
@@ -1136,11 +1138,26 @@ public:
         const VkDeviceSize alignment=std::max<VkDeviceSize>(16,properties.limits.minUniformBufferOffsetAlignment);
         cursor=(cursor+alignment-1)&~(alignment-1);
         const size_t instanceBytes=key.instanced?size_t(instances)*64:0;
-        const size_t uniformBytes=shaders::programs[kind].uniformSize;
-        const bool reuseUniform=run.previous && run.previous->materialSlot==item.materialSlot;
-        const size_t uploadBytes=reuseUniform?0:uniformBytes;
+        const auto* history=fqmotion::eye.history;
+        const auto* prior=draw.actorMotion && history && history->SubmittedFrames() && actorVelocity.image &&
+            key.split && opaqueNif && skinned && draw.instances==1 && !worldDepthReady
+            ? history->Previous(draw.actorMotion,draw.actorMotion) : nullptr;
+        constexpr size_t poseBytes=3*64+64*64;
+        const auto* current=prior?history->Current(draw.actorMotion):nullptr;
+        key.inlineActor=current && current->palette.size()==prior->palette.size() && current->deformedPositions.empty() && prior->deformedPositions.empty() && !prior->palette.empty() &&
+            prior->palette.size()<=64 && cursor+poseBytes+shaders::worldUniformSize+1024*1024<arena.size;
+        const size_t materialBytes=shaders::programs[kind].uniformSize;
+        const size_t uniformBytes=materialBytes+(key.inlineActor?poseBytes:0);
+        const bool reuseUniform=run.previous && !key.inlineActor && !run.pipeline.inlineActor && run.previous->materialSlot==item.materialSlot;
+        const size_t uploadBytes=reuseUniform?0:materialBytes+(key.inlineActor?192+64*prior->palette.size():0);
         if(cursor+uploadBytes+instanceBytes>arena.size||draws>=8176){++skipped;++skipReasons[5];return;}
-        if(!reuseUniform)std::memcpy(static_cast<uint8_t*>(arena.mapped)+cursor,material.uniforms.data(),uniformBytes);
+        if(!reuseUniform)std::memcpy(static_cast<uint8_t*>(arena.mapped)+cursor,material.uniforms.data(),materialBytes);
+        if(key.inlineActor){
+            auto* pose=static_cast<uint8_t*>(arena.mapped)+cursor+materialBytes;
+            std::memcpy(pose,history->PreviousFrame().viewProjection.data(),128);
+            std::memcpy(pose+128,prior->model.data(),64);
+            for(size_t i=0;i<prior->palette.size();++i)std::memcpy(pose+192+i*64,prior->palette[i].data(),64);
+        }
         if(p.ui&&postDone&&!offscreen)for(const auto& field:p.fields)if(!std::strcmp(field.field.name,"uTint")){
             auto* tint=reinterpret_cast<float*>(static_cast<uint8_t*>(arena.mapped)+cursor+field.field.offset);
             for(int channel=0;channel<3;++channel)tint[channel]=fo3uicolor::Linear(tint[channel]);
@@ -1157,7 +1174,7 @@ public:
             const int mode=1;std::memcpy(static_cast<uint8_t*>(arena.mapped)+cursor+p.roundOffset,&mode,4);
         }
         const auto* prev=run.previous;
-        const bool sameTextures=prev && prev->command.program==program &&
+        const bool sameTextures=prev && run.pipeline.inlineActor==key.inlineActor && prev->command.program==program &&
             prev->command.state.textures==s.textures && prev->command.state.cubes==s.cubes &&
             pending[prev->materialSlot].units==material.units;
         VkDescriptorSet set=run.set;
@@ -1234,6 +1251,7 @@ public:
         else vkCmdDraw(command,count,instances,first,0);
         const uint64_t corners=uint64_t(detail.count?detail.count:count)*instances;
         ++draws;vertices+=corners;
+        if(key.inlineActor)integratedActors.insert(draw.actorMotion);
         if(fqperf::capture.recording){
             const size_t bucket=offscreen?3:key.skinned?2:p.terrain?1:kind==0?0:3;
             fqperf::capture.current.submittedCorners[bucket]+=corners;
@@ -1568,6 +1586,7 @@ public:
             for(int k=0;k<4;++k)data[88+col*4+row]+=float(right[k*4+row]*inverse[k][col+4]);
         }
         std::memcpy(stereo.mapped,data,sizeof(data));
+        integratedActors.clear();
         savedCorners={};pendingCount=0;postDone=false;directOutput=false;snapshotReady=false;cursor=0;foveatedDraws=specializedDraws=0;solidDraws=guardedDraws=worldDraws=landDraws=fusedLandDraws=0;draws=vertices=skipped=0;skipReasons.fill(0);firstSkippedProgram=0;
         VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};bi.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         Check(vkBeginCommandBuffer(command,&bi),"begin frame");
@@ -1596,7 +1615,7 @@ public:
                           gameplay&&!loading&&horizon?horizon[1]:0.0f,
                           gameplay&&!loading&&horizon?horizon[2]:0.0f,1.0f}};
         clears[1].depthStencil={1,0};clears[2].color=clears[0].color;
-        VkRenderPassBeginInfo ri{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};ri.renderPass=densityActive?(splitFrame?densitySplit.clear:densityMain.clear):splitFrame?splitPass:pass;ri.framebuffer=densityActive?(splitFrame?densitySplit.framebuffer:densityMain.framebuffer):splitFrame?splitFramebuffer:framebuffer;ri.renderArea={{0,0},{width,height}};ri.clearValueCount=splitFrame?3:2;ri.pClearValues=clears.data();
+        VkRenderPassBeginInfo ri{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};ri.renderPass=densityActive?(splitFrame?densitySplit.clear:densityMain.clear):splitFrame?splitPass:pass;ri.framebuffer=densityActive?(splitFrame?densitySplit.framebuffer:densityMain.framebuffer):splitFrame?splitFramebuffer:framebuffer;ri.renderArea={{0,0},{width,height}};ri.clearValueCount=splitFrame?(actorVelocity.image?4:3):2;ri.pClearValues=clears.data();
         BeginPass(Scene,ri);begun=true;
     }
     #include "fo3-vulkan-foveation.inc"
@@ -2069,7 +2088,16 @@ bool PresentGameplay(const XrView* views,XrCompositionLayerProjectionView* outpu
 }
 bool InitializeSpacewarp(const std::array<MotionSwapchainTarget,2>& targets) {
     if(!WorldProbeActive())return false;
-    try{renderer->InitializeMotion(targets,VK_FORMAT_D32_SFLOAT);renderer->CreateComposition();return true;}
+    try{renderer->InitializeMotion(targets,VK_FORMAT_D32_SFLOAT);
+        try{renderer->CreateComposition();}
+        catch(const std::exception& e){
+            if(!renderer->velocityRequested)throw;
+            VKLOG("FQ scene velocity unavailable (%s), retrying standard SpaceWarp",e.what());
+            renderer->DestroyComposition();
+            renderer->velocityRequested=false;
+            renderer->CreateComposition();
+        }
+        return true;}
     catch(const std::exception& e){VKLOG("FQ SPACEWARP Vulkan initialization failed: %s; native rendering retained",e.what());renderer->DestroyMotion();return false;}
 }
 bool SpacewarpOverlay(const XrView* views,XrCompositionLayerProjectionView* output){return renderer&&renderer->OverlayViews(views,output);}
