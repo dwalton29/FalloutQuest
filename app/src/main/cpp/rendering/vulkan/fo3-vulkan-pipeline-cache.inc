@@ -60,6 +60,7 @@ void CreatePipelineCache(){
     else VKLOG("FQVK PIPELINE CACHE loadedBytes=%zu schema=%u",bytes.size(),schema);
 }
 bool PrewarmCompatible(const PipelineKey& key)const{
+    if(key.compact&&(!compactNifs||key.stride!=18||key.ui||key.sky||key.water||key.terrain))return false;
     if(key.ui&&key.ui!=9&&key.ui!=10&&key.ui!=11)return false;
     if(key.lighting>2||key.paintCount>3||!key.stride||key.stride>64)return false;
     if(key.fused&&(!key.terrain||key.stride!=15||!key.paintCount))return false;

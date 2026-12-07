@@ -52,7 +52,36 @@ struct Buffer {VkBuffer buffer{};VkDeviceMemory memory{};void* mapped{};VkDevice
 struct Image {VkImage image{};VkImageView view{};VkDeviceMemory memory{};uint32_t levels=1,width=0,height=0;bool palette=false,clamp=false,repeatT=false,repeatS=false;};
 struct PostTarget {Image image;VkFramebuffer framebuffer{},overlay{};uint32_t width=0,height=0;bool initialized=false;};
 struct UiTarget {PostTarget target;VkImageView sampled{};};
-struct MeshData {Buffer vertices,indices,skin,detail;std::array<fqdetail::Range,3> detailRanges{};fqdetail::Range exactActor{};fqdetail::Family family{};uint32_t count=0,stride=0;};
+struct CompactNifVertex {
+    float position[3];
+    int8_t basis[3][4];
+    float uv[2];
+    uint8_t colour[4];
+};
+static_assert(sizeof(CompactNifVertex)==36 && offsetof(CompactNifVertex,uv)==24 && offsetof(CompactNifVertex,colour)==32);
+bool PackNifVertices(const float* source,size_t count,std::vector<CompactNifVertex>& packed) {
+    packed.resize(count);
+    for(auto& vertex:packed){
+        std::copy_n(source,3,vertex.position);
+        std::copy_n(source+12,2,vertex.uv);
+        for(size_t axis=0;axis<3;++axis){
+            for(size_t i=0;i<3;++i){
+                const float v=source[3+3*axis+i];
+                if(!(v>=-1.f && v<=1.f))return false;
+                vertex.basis[axis][i]=int8_t(std::round(v*127.f));
+            }
+            vertex.basis[axis][3]=0;
+        }
+        for(size_t i=0;i<4;++i){
+            const float v=source[14+i];
+            if(!(v>=0.f && v<=1.f))return false;
+            vertex.colour[i]=uint8_t(std::round(v*255.f));
+        }
+        source+=18;
+    }
+    return true;
+}
+struct MeshData {bool compact=false;Buffer vertices,indices,skin,detail;std::array<fqdetail::Range,3> detailRanges{};fqdetail::Range exactActor{};fqdetail::Family family{};uint32_t count=0,stride=0;};
 fqdetail::Range MeshDetailRange(const MeshData& mesh,int tier,uint32_t count){
     if(!mesh.detail.buffer||count!=mesh.count)return {};
     for(int i=std::min(tier,2);i>=0;--i)
@@ -106,26 +135,26 @@ void ConfigureDiscardGuards(ProgramData& p,const shaders::Program& shader) {
         if(!std::strcmp(shader.fields[i].name,guards[j]))p.discardOffsets[j]=shader.fields[i].offset;
 }
 struct PipelineKey {
-    uint32_t ui=0;bool strip=false,offscreen=false,swapchain=false,noDiscard=false,modal=false;
+    uint32_t ui=0;bool compact=false,strip=false,offscreen=false,swapchain=false,noDiscard=false,modal=false;
     uint32_t paintCount=0,lighting=0;bool noLocal=false,noEnvironment=false,foveated=false;
     bool split=false,offset=false,water=false,sky=false,skinned=false,instanced=false,terrain=false,fused=false,depth=true,write=true,blend=false,cull=false,clockwise=false;
     uint32_t cullFace=GL_BACK,equation=GL_FUNC_ADD,equationA=GL_FUNC_ADD,stride=0,depthFunc=GL_LEQUAL,src=GL_ONE,dst=GL_ZERO,srcA=GL_ONE,dstA=GL_ZERO;
-    std::array<uint32_t,33> Words()const {return {{uint32_t(ui),uint32_t(strip),uint32_t(offscreen),uint32_t(swapchain),uint32_t(noDiscard),uint32_t(modal),uint32_t(paintCount),uint32_t(lighting),uint32_t(noLocal),uint32_t(noEnvironment),uint32_t(foveated),uint32_t(split),uint32_t(offset),uint32_t(water),uint32_t(sky),uint32_t(skinned),uint32_t(instanced),uint32_t(terrain),uint32_t(fused),uint32_t(depth),uint32_t(write),uint32_t(blend),uint32_t(cull),uint32_t(clockwise),uint32_t(cullFace),uint32_t(equation),uint32_t(equationA),uint32_t(stride),uint32_t(depthFunc),uint32_t(src),uint32_t(dst),uint32_t(srcA),uint32_t(dstA)}};}
-    static PipelineKey FromWords(const std::array<uint32_t,33>& words){PipelineKey key;key.ui=words[0];key.strip=words[1];key.offscreen=words[2];key.swapchain=words[3];key.noDiscard=words[4];key.modal=words[5];key.paintCount=words[6];key.lighting=words[7];key.noLocal=words[8];key.noEnvironment=words[9];key.foveated=words[10];key.split=words[11];key.offset=words[12];key.water=words[13];key.sky=words[14];key.skinned=words[15];key.instanced=words[16];key.terrain=words[17];key.fused=words[18];key.depth=words[19];key.write=words[20];key.blend=words[21];key.cull=words[22];key.clockwise=words[23];key.cullFace=words[24];key.equation=words[25];key.equationA=words[26];key.stride=words[27];key.depthFunc=words[28];key.src=words[29];key.dst=words[30];key.srcA=words[31];key.dstA=words[32];return key;}
+    std::array<uint32_t,33> Words()const {return {{uint32_t(ui),uint32_t(strip),uint32_t(offscreen),uint32_t(swapchain),uint32_t(noDiscard),uint32_t(modal),uint32_t(paintCount),uint32_t(lighting),uint32_t(noLocal),uint32_t(noEnvironment),uint32_t(foveated),uint32_t(split),uint32_t(offset),uint32_t(water),uint32_t(sky),uint32_t(skinned),uint32_t(instanced),uint32_t(terrain),uint32_t(fused),uint32_t(depth),uint32_t(write),uint32_t(blend),uint32_t(cull),uint32_t(clockwise),uint32_t(cullFace),uint32_t(equation),uint32_t(equationA),(stride|(uint32_t(compact)<<31)),uint32_t(depthFunc),uint32_t(src),uint32_t(dst),uint32_t(srcA),uint32_t(dstA)}};}
+    static PipelineKey FromWords(const std::array<uint32_t,33>& words){PipelineKey key;key.ui=words[0];key.strip=words[1];key.offscreen=words[2];key.swapchain=words[3];key.noDiscard=words[4];key.modal=words[5];key.paintCount=words[6];key.lighting=words[7];key.noLocal=words[8];key.noEnvironment=words[9];key.foveated=words[10];key.split=words[11];key.offset=words[12];key.water=words[13];key.sky=words[14];key.skinned=words[15];key.instanced=words[16];key.terrain=words[17];key.fused=words[18];key.depth=words[19];key.write=words[20];key.blend=words[21];key.cull=words[22];key.clockwise=words[23];key.cullFace=words[24];key.equation=words[25];key.equationA=words[26];key.stride=words[27]&0x7fffffff;key.compact=(words[27]>>31)!=0;key.depthFunc=words[28];key.src=words[29];key.dst=words[30];key.srcA=words[31];key.dstA=words[32];return key;}
     void Normalize(){
         if(!cull){clockwise=false;cullFace=GL_BACK;}
         if(!blend){src=srcA=GL_ONE;dst=dstA=GL_ZERO;equation=equationA=GL_FUNC_ADD;}
         if(!depth){write=false;depthFunc=GL_ALWAYS;}
     }
     bool operator==(const PipelineKey& k)const {
-        return paintCount==k.paintCount&&lighting==k.lighting&&noLocal==k.noLocal&&noEnvironment==k.noEnvironment&&foveated==k.foveated&&split==k.split&&modal==k.modal&&noDiscard==k.noDiscard&&swapchain==k.swapchain&&offscreen==k.offscreen&&strip==k.strip&&ui==k.ui&&water==k.water&&offset==k.offset&&cullFace==k.cullFace&&equation==k.equation&&equationA==k.equationA&&sky==k.sky && skinned==k.skinned && instanced==k.instanced && terrain==k.terrain && fused==k.fused && depth==k.depth && write==k.write && blend==k.blend &&
+        return compact==k.compact&&paintCount==k.paintCount&&lighting==k.lighting&&noLocal==k.noLocal&&noEnvironment==k.noEnvironment&&foveated==k.foveated&&split==k.split&&modal==k.modal&&noDiscard==k.noDiscard&&swapchain==k.swapchain&&offscreen==k.offscreen&&strip==k.strip&&ui==k.ui&&water==k.water&&offset==k.offset&&cullFace==k.cullFace&&equation==k.equation&&equationA==k.equationA&&sky==k.sky && skinned==k.skinned && instanced==k.instanced && terrain==k.terrain && fused==k.fused && depth==k.depth && write==k.write && blend==k.blend &&
             cull==k.cull && clockwise==k.clockwise && stride==k.stride && depthFunc==k.depthFunc &&
             src==k.src && dst==k.dst && srcA==k.srcA && dstA==k.dstA;
     }
 };
 struct PipelineHash {size_t operator()(const PipelineKey& k)const {
     size_t h=uint32_t(k.swapchain)*8191+uint32_t(k.offscreen)*4093+uint32_t(k.strip)*2017+k.ui*1009+uint32_t(k.water)*997+k.stride+uint32_t(k.instanced)*31+uint32_t(k.skinned)+uint32_t(k.sky)*101;for(auto v:{uint32_t(k.terrain),uint32_t(k.fused),uint32_t(k.depth),uint32_t(k.write),uint32_t(k.blend),
-        k.paintCount,k.lighting,uint32_t(k.noLocal),uint32_t(k.noEnvironment),uint32_t(k.foveated),uint32_t(k.split),uint32_t(k.modal),uint32_t(k.noDiscard),uint32_t(k.cull),uint32_t(k.clockwise),uint32_t(k.offset),k.cullFace,k.equation,k.equationA,k.depthFunc,k.src,k.dst,k.srcA,k.dstA}) { h=(h*16777619u)^v; }
+        uint32_t(k.compact),k.paintCount,k.lighting,uint32_t(k.noLocal),uint32_t(k.noEnvironment),uint32_t(k.foveated),uint32_t(k.split),uint32_t(k.modal),uint32_t(k.noDiscard),uint32_t(k.cull),uint32_t(k.clockwise),uint32_t(k.offset),k.cullFace,k.equation,k.equationA,k.depthFunc,k.src,k.dst,k.srcA,k.dstA}) { h=(h*16777619u)^v; }
     return h;
 }};
 VkBlendFactor Blend(uint32_t x) {
@@ -236,6 +265,7 @@ public:
     int adaptIndex=0;bool exposureFirst=true,postDone=false,passOpen=false;
     std::vector<Retired<Buffer>> retiredBuffers;std::vector<Retired<Image>> retiredImages;
     uint64_t draws=0,vertices=0,skipped=0,frames=0;std::array<uint64_t,6> skipReasons{};uint32_t firstSkippedProgram=0,visualDiagnostics=0;bool begun=false;
+    bool compactNifs=false;
     bool geometryDetail=true;std::array<uint64_t,3> savedCorners{};
     bool failed=false;
     // The OpenXR runtime owns these images. Only our views/framebuffers are destroyed.
@@ -810,8 +840,14 @@ public:
         if(enableDensity){try{CreateDensityMap();CreateDensityPasses(false);}catch(const std::exception& e){VKLOG("FQVK FOVEATION unavailable=%s native full resolution retained",e.what());DestroyDensityPasses(densityMain);Destroy(densityMap);}}
         const bool elapsed=std::any_of(extensions.begin(),extensions.end(),[](const auto& e){return !std::strcmp(e.extensionName,"VK_QCOM_elapsed_timer_query");});
         VKLOG("FQVK CAP fragmentDensityMap=%d nonSubsampledImages=%d elapsedTimerExtension=%d foveationEnabled=%d",densityFeatures.fragmentDensityMap,densityFeatures.fragmentDensityMapNonSubsampledImages,elapsed,bool(densityMain.clear));
+        VkFormatProperties basisFormat{},colourFormat{};
+        vkGetPhysicalDeviceFormatProperties(physical,VK_FORMAT_R8G8B8A8_SNORM,&basisFormat);
+        vkGetPhysicalDeviceFormatProperties(physical,VK_FORMAT_R8G8B8A8_UNORM,&colourFormat);
+        compactNifs=(basisFormat.bufferFeatures & colourFormat.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT)!=0;
 #ifdef __ANDROID__
         char visualProp[PROP_VALUE_MAX]{};
+        __system_property_get("debug.falloutquest.compact_nif",visualProp);
+        compactNifs=compactNifs && std::strcmp(visualProp,"0")!=0;
         __system_property_get("debug.falloutquest.vulkan_diag",visualProp);
         visualDiagnostics=uint32_t(std::strtoul(visualProp,nullptr,0))&7u;
         __system_property_get("debug.falloutquest.vulkan_present_copy",visualProp);
@@ -893,7 +929,7 @@ public:
         const VkSpecializationInfo materialSpecialization{4,materialEntries,sizeof(materialConstants),materialConstants};
         if(kind<2||kind==TerrainFusionKind)stages[1].pSpecializationInfo=&materialSpecialization;
         if(key.split&&(kind<4||key.fused))stages[1].module=splitModules[key.fused?(key.noDiscard?7:6):kind==3?5:key.noDiscard?kind+3:kind];
-        VkVertexInputBindingDescription binding{0,key.stride*4,VK_VERTEX_INPUT_RATE_VERTEX};
+        VkVertexInputBindingDescription binding{0,key.compact?uint32_t(sizeof(CompactNifVertex)):key.stride*4,VK_VERTEX_INPUT_RATE_VERTEX};
         std::vector<VkVertexInputAttributeDescription> attributes;
         if(key.ui==11)attributes={{0,0,VK_FORMAT_R32G32B32_SFLOAT,0},{1,0,VK_FORMAT_R32G32B32_SFLOAT,12},{2,0,VK_FORMAT_R32G32_SFLOAT,24},{3,0,VK_FORMAT_R32G32B32A32_SFLOAT,32}};
         else if(key.ui){attributes={{0,0,VK_FORMAT_R32G32B32_SFLOAT,0},{1,0,VK_FORMAT_R32G32_SFLOAT,12}};if(key.ui==10)attributes.push_back({2,0,VK_FORMAT_R32_SFLOAT,20});}
@@ -902,6 +938,11 @@ public:
         else if(key.terrain){
             attributes={{0,0,VK_FORMAT_R32G32B32_SFLOAT,0},{1,0,VK_FORMAT_R32G32B32_SFLOAT,12},{2,0,VK_FORMAT_R32G32_SFLOAT,24},{3,0,VK_FORMAT_R32_SFLOAT,32},{4,0,VK_FORMAT_R32G32B32_SFLOAT,36}};
             if(key.fused)attributes.push_back({5,0,VK_FORMAT_R32G32B32_SFLOAT,key.stride==15?48u:0u});
+        }
+        else if(key.compact){
+            attributes={{0,0,VK_FORMAT_R32G32B32_SFLOAT,0},{1,0,VK_FORMAT_R8G8B8A8_SNORM,12},
+                        {2,0,VK_FORMAT_R8G8B8A8_SNORM,16},{3,0,VK_FORMAT_R8G8B8A8_SNORM,20},
+                        {4,0,VK_FORMAT_R32G32_SFLOAT,24},{5,0,VK_FORMAT_R8G8B8A8_UNORM,32}};
         }
         else attributes={{0,0,VK_FORMAT_R32G32B32_SFLOAT,0},{1,0,VK_FORMAT_R32G32B32_SFLOAT,12},{2,0,VK_FORMAT_R32G32B32_SFLOAT,24},{3,0,VK_FORMAT_R32G32B32_SFLOAT,36},{4,0,VK_FORMAT_R32G32_SFLOAT,48},{5,0,VK_FORMAT_R32G32B32A32_SFLOAT,56}};
         // Unused skin/instance inputs must still have defined attributes. The
@@ -1079,7 +1120,7 @@ public:
         if(!opaqueNif || (splitFrame&&!sidecarPass))run.previous=nullptr;
         if(p.ui&&(densityActive||(splitFrame&&!worldDepthReady)))FullRateScene();
         else if(!p.ui&&splitFrame&&!sidecarPass&&!offscreen&&!postDone)ResumeSidecar();
-        PipelineKey key;key.modal=modalActive;key.offscreen=offscreen;key.swapchain=directOutput||(compactFrame&&postDone);key.strip=mode==GL_TRIANGLE_STRIP;key.ui=uint32_t(p.ui);key.water=p.water;key.sky=p.sky;key.terrain=p.terrain;key.fused=fused;key.stride=m.stride;key.instanced=instances>1;key.skinned=skinned;
+        PipelineKey key;key.modal=modalActive;key.offscreen=offscreen;key.swapchain=directOutput||(compactFrame&&postDone);key.strip=mode==GL_TRIANGLE_STRIP;key.ui=uint32_t(p.ui);key.water=p.water;key.sky=p.sky;key.terrain=p.terrain;key.fused=fused;key.stride=m.stride;key.compact=m.compact;key.instanced=instances>1;key.skinned=skinned;
         key.split=sidecarPass&&!offscreen&&!postDone;key.foveated=densityActive&&!offscreen&&!postDone;
         if(!genericShaders&&(kind<2||p.fused)){
             if(p.lightingOffset!=UINT32_MAX){float value;std::memcpy(&value,material.uniforms.data()+p.lightingOffset,4);key.lighting=value>.5f?1:value<.5f?2:0;}
@@ -1196,6 +1237,10 @@ public:
         if(fqperf::capture.recording){
             const size_t bucket=offscreen?3:key.skinned?2:p.terrain?1:kind==0?0:3;
             fqperf::capture.current.submittedCorners[bucket]+=corners;
+            if(opaqueNif){
+                fqperf::capture.current.opaqueNifCorners+=corners;
+                if(m.compact)fqperf::capture.current.compactNifCorners+=corners;
+            }
         }
         if(key.foveated)++foveatedDraws;
         if((kind<2||p.fused)&&(key.lighting||key.noLocal))++specializedDraws;
@@ -1939,11 +1984,14 @@ bool InitializeWorldProbe(XrInstance instance,XrSystemId system,uint32_t w,uint3
         hooks.waterSnapshot=[](){try{renderer->WaterSnapshot();}catch(const std::exception& e){Failure(e);}};
         hooks.program=[](uint32_t id,int terrain){try{renderer->Register(id,terrain);}catch(const std::exception& e){Failure(e);}};
         hooks.uniform=[](uint32_t id,int location,int kind,int size,const void* bytes){renderer->Uniform(id,location,kind,size,bytes);};
-        hooks.mesh=[](uint32_t vao,const float* vertices,size_t n,size_t stride,const uint32_t* indices,size_t indexCount){
+        hooks.mesh=[](uint32_t vao,const float* vertices,size_t n,size_t stride,const uint32_t* indices,size_t indexCount,bool opaqueNif){
             try {if(!vao||!vertices||!n)return;auto& r=*renderer;r.DrainDraws();
                 auto& m=r.meshes[vao];r.Retire(m.vertices);r.Retire(m.indices);r.Retire(m.detail);m.detailRanges={};m.exactActor={};
                 m.stride=uint32_t(stride);m.count=uint32_t(indexCount?indexCount:n);
-                m.vertices=r.UploadBuffer(vertices,n*stride*4,VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+                std::vector<CompactNifVertex> packed;
+                m.compact=r.compactNifs && opaqueNif && stride==18 && PackNifVertices(vertices,n,packed);
+                m.vertices=m.compact?r.UploadBuffer(packed.data(),n*sizeof(CompactNifVertex),VK_BUFFER_USAGE_VERTEX_BUFFER_BIT):
+                    r.UploadBuffer(vertices,n*stride*4,VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
                 if(indexCount)m.indices=r.UploadBuffer(indices,indexCount*4,VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
             }catch(const std::exception& e){Failure(e);}};
         if(renderer->geometryDetail)hooks.detail=[](uint32_t vao,const fqdetail::Levels& levels){
@@ -1966,6 +2014,8 @@ bool InitializeWorldProbe(XrInstance instance,XrSystemId system,uint32_t w,uint3
             auto& r=*renderer;r.DrainDraws();auto found=r.meshes.find(vao);if(found==r.meshes.end())return;
             auto buffer=r.UploadBuffer(data,floats*4,VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
             r.Retire(found->second.vertices);found->second.vertices=buffer;
+            // Facial and CPU-deformed updates arrive as full float streams.
+            found->second.compact=false;
         }catch(const std::exception& e){Failure(e);}};
         hooks.skin=[](uint32_t vao,uint32_t texture,const float* attributes,size_t count,const float* palette,size_t rows){try{
             auto& r=*renderer;r.DrainDraws();auto found=r.meshes.find(vao);if(found==r.meshes.end())return;

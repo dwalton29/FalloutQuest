@@ -124,8 +124,10 @@ VkPipeline MotionPipeline(unsigned key) {
     const auto found=motionPipelines.find(key);if(found!=motionPipelines.end())return found->second;
     const bool full=key==32;VkPipelineShaderStageCreateInfo stages[2]{};
     for(unsigned i=0;i<2;++i){stages[i].sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;stages[i].stage=i?VK_SHADER_STAGE_FRAGMENT_BIT:VK_SHADER_STAGE_VERTEX_BIT;stages[i].module=motionModules[full?0:1][i];stages[i].pName="main";}
-    const VkVertexInputBindingDescription bindings[]{{0,72,VK_VERTEX_INPUT_RATE_VERTEX},{1,(key&8)?32u:72u,VK_VERTEX_INPUT_RATE_VERTEX},{2,(key&16)?12u:72u,VK_VERTEX_INPUT_RATE_VERTEX}};
-    const VkVertexInputAttributeDescription attributes[]{{0,0,VK_FORMAT_R32G32B32_SFLOAT,0},{4,0,VK_FORMAT_R32G32_SFLOAT,48},{5,0,VK_FORMAT_R32G32B32A32_SFLOAT,56},{10,1,VK_FORMAT_R32G32B32A32_SFLOAT,0},{11,1,VK_FORMAT_R32G32B32A32_SFLOAT,16},{12,2,VK_FORMAT_R32G32B32_SFLOAT,0}};
+    const bool compact=(key&64)!=0;
+    const uint32_t stride=compact?sizeof(CompactNifVertex):72;
+    const VkVertexInputBindingDescription bindings[]{{0,stride,VK_VERTEX_INPUT_RATE_VERTEX},{1,(key&8)?32u:stride,VK_VERTEX_INPUT_RATE_VERTEX},{2,(key&16)?12u:stride,VK_VERTEX_INPUT_RATE_VERTEX}};
+    const VkVertexInputAttributeDescription attributes[]{{0,0,VK_FORMAT_R32G32B32_SFLOAT,0},{4,0,VK_FORMAT_R32G32_SFLOAT,compact?24u:48u},{5,0,compact?VK_FORMAT_R8G8B8A8_UNORM:VK_FORMAT_R32G32B32A32_SFLOAT,compact?32u:56u},{10,1,VK_FORMAT_R32G32B32A32_SFLOAT,0},{11,1,VK_FORMAT_R32G32B32A32_SFLOAT,16},{12,2,VK_FORMAT_R32G32B32_SFLOAT,0}};
     VkPipelineVertexInputStateCreateInfo vertex{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};if(!full){vertex.vertexBindingDescriptionCount=3;vertex.pVertexBindingDescriptions=bindings;vertex.vertexAttributeDescriptionCount=6;vertex.pVertexAttributeDescriptions=attributes;}
     VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};ia.topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     VkPipelineViewportStateCreateInfo viewport{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};viewport.viewportCount=viewport.scissorCount=1;
@@ -203,7 +205,7 @@ bool DynamicMotion(const fqmotion::Capture& capture,const std::vector<PreparedMo
         images[1].imageView=diffuse==textures.end()?white.view:diffuse->second.view;
         images[1].sampler=diffuse==textures.end()?sampler:diffuse->second.repeatS?(diffuse->second.repeatT?sampler:horizontalRepeat):diffuse->second.repeatT?verticalRepeat:diffuse->second.clamp?clamped:sampler;
         images[2].imageView=d.skinMode?textures.at(d.paletteTexture).view:white.view;images[3].imageView=item.previousPalette;
-        const bool positions=!item.previous->deformedPositions.empty();const unsigned key=unsigned(d.cull)|(unsigned(d.clockwise)<<1)|(unsigned(d.decal)<<2)|(unsigned(d.skinMode!=0)<<3)|(unsigned(positions)<<4);
+        const bool positions=!item.previous->deformedPositions.empty();const unsigned key=unsigned(d.cull)|(unsigned(d.clockwise)<<1)|(unsigned(d.decal)<<2)|(unsigned(d.skinMode!=0)<<3)|(unsigned(positions)<<4)|(unsigned(m.compact)<<6);
         if(!MotionBind(c,images,key)){complete=false;continue;}
         if(d.decal)vkCmdSetDepthBias(command,-1,0,-.65f);
         const VkBuffer buffers[]{m.vertices.buffer,d.skinMode?m.skin.buffer:m.vertices.buffer,positions?arena.buffer:m.vertices.buffer};const VkDeviceSize offsets[]{0,0,positions?item.previousOffset:0};

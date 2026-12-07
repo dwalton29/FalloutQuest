@@ -5,7 +5,7 @@
 #include <iostream>
 int main() {
     using namespace fqquality;
-    static_assert(RenderScale==0.9f);
+    static_assert(RenderScale==0.8f);
     assert(!CoarseDesired(32,0,0,0,0));
     assert(CoarseDesired(16,-16,-16,-1,-1));
     assert(CoarseDesired(8,0,0,0,0));

@@ -20,7 +20,7 @@ struct Hooks {
     void (*uniform)(uint32_t,int,int,int,const void*)=nullptr;
     void (*draw)(const fqrender::DrawCommand&)=nullptr;
     void (*texture)(uint32_t,int,int,const uint8_t*,unsigned)=nullptr;
-    void (*mesh)(uint32_t,const float*,size_t,size_t,const uint32_t*,size_t)=nullptr;
+    void (*mesh)(uint32_t,const float*,size_t,size_t,const uint32_t*,size_t,bool)=nullptr;
     void (*detail)(uint32_t,const fqdetail::Levels&)=nullptr;
     void (*program)(uint32_t,int)=nullptr;
     void (*skin)(uint32_t,uint32_t,const float*,size_t,const float*,size_t)=nullptr;
@@ -54,8 +54,8 @@ inline bool Texture(uint32_t id,int w,int h,const uint8_t* rgba,bool repeat=true
     return !fqrender::nativeOnly||hooks.texture==upload;
 }
 inline void Mesh(uint32_t vao,const float* vertices,size_t count,size_t stride,
-                 const uint32_t* indices,size_t indexCount) {
-    if(hooks.mesh)hooks.mesh(vao,vertices,count,stride,indices,indexCount);
+                 const uint32_t* indices,size_t indexCount,bool opaqueNif=false) {
+    if(hooks.mesh)hooks.mesh(vao,vertices,count,stride,indices,indexCount,opaqueNif);
 }
 inline void Detail(uint32_t vao,const fqdetail::Levels& levels) {
     if(hooks.detail&&!levels.indices.empty())hooks.detail(vao,levels);

@@ -3060,7 +3060,8 @@ bool UploadCpuObject(CpuObject& cpu, float centerX, float centerY, float floorZ,
 #ifdef FQ_ENABLE_VULKAN
         fqvk::Mesh(gpu.vao,expanded.data(),q1960ExpandedFloatCount/FLOATS_PER_VERTEX,
                    FLOATS_PER_VERTEX,q236Indexed?cpu.mesh.indices.data():nullptr,
-                   q236Indexed?cpu.mesh.indices.size():0u);
+                   q236Indexed?cpu.mesh.indices.size():0u,
+                   !gpu.alphaTest&&!gpu.alphaBlend&&!gpu.decalQ1170&&gpu.zBufferTestQ1200&&gpu.zBufferWriteQ1200);
         if(!gpu.alphaTest&&!gpu.decalQ1170)fqvk::Detail(gpu.vao,geometryLevels);
 #endif
         if (gQ1960CaptureVboQ19 && gQ1960CapturedVboVerticesQ19) {

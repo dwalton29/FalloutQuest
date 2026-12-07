@@ -4,7 +4,7 @@
 #include <cstdint>
 
 namespace fqquality {
-constexpr float RenderScale = 0.90f;
+constexpr float RenderScale = 0.80f;
 // Q244: shorter Wasteland sightline; near-field detail and other worlds keep
 // their original authored fog policy.
 constexpr float FogFarUnits = 16.0f * 4096.0f;

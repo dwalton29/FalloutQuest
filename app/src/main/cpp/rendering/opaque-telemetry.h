@@ -31,7 +31,7 @@ struct Diagnostics {
         __system_property_get("debug.falloutquest.fast_material",value);
         fastMaterial=std::atoi(value)==1;
         __system_property_get("debug.falloutquest.render_scale",value);
-        // Optional comparison override; normal Debug/Profile/production use 90%.
+        // Optional comparison override; normal Debug/Profile/production use 80%.
         const float requested=std::atof(value);
         if(requested>=0.7f && requested<=1.0f) scale=requested;
 #endif

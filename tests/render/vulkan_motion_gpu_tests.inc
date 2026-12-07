@@ -71,7 +71,8 @@ void NativeMotion(bool srgb=false,bool densityEmulation=false) {
                 expanded.insert(expanded.end(),quad.begin()+18*vertex,quad.begin()+18*(vertex+1));
                 weights.insert(weights.end(),skin.begin()+8*vertex,skin.begin()+8*(vertex+1));
             }
-            fqvk::Mesh(20,expanded.data(),6,18,nullptr,0);
+            fqvk::Mesh(20,expanded.data(),6,18,nullptr,0,true);
+            assert(r.meshes.at(20).compact);
             fqvk::Skin(20,21,weights.data(),weights.size(),identity.data(),1);
             fqdetail::Levels levels;levels.family=fqdetail::Family::Actor;
             levels.indices={0,1,2,0,2,5};levels.exact={0,6};fqvk::Detail(20,levels);

@@ -658,6 +658,48 @@ void NativeLodMaterials() {
     std::cout<<"Native LOD: live day/night lighting, original world-normal decode, stereo cutout coverage and generic/specialized parity passed\n";
 }
 
+void CompactNifParity(){
+    assert(fqvk::InitializeWorldProbe(reinterpret_cast<XrInstance>(uintptr_t(1)),1,64,64));
+    Scene(false);
+    auto& r=*fqvk::renderer;
+    assert(r.compactNifs);
+    auto mesh=Quad(false);
+    for(size_t i=0;i<mesh.size();i+=18){
+        mesh[i+3]=.196116f;mesh[i+5]=.980581f;
+        mesh[i+6]=.980581f;mesh[i+8]=-.196116f;mesh[i+10]=-1;
+        mesh[i+12]=-1.25f;mesh[i+13]=2.5f;
+        mesh[i+14]=.37f;mesh[i+15]=.51f;mesh[i+16]=.88f;
+    }
+    const uint32_t indices[]{0,1,2,0,2,3};
+    const uint8_t diffuse[]{190,160,120,255},normal[]{150,106,248,128};
+    fqvk::Texture(44,1,1,normal);fqvk::Texture(45,1,1,diffuse);
+    fqgl::state.texture2d[0].Change(45);fqgl::state.texture2d[1].Change(44);
+    Set(1,"uNoLighting",{0});Set(1,"uUseVertexColor",{1});
+    Set(1,"uSpecularEnabled",{1});Set(1,"uGlossiness",{16});Set(1,"uSunlightColor",{.6f,.6f,.6f});
+    const auto left=fqskin::Identity();auto right=left;right[12]=.1f;
+    const float eye[]{0,0,2};
+    std::vector<uint16_t> reference;
+    for(bool enabled:{false,true}){
+        r.compactNifs=enabled;
+        fqvk::Mesh(9,mesh.data(),4,18,indices,6,true);
+        assert(r.meshes.at(9).compact==enabled);
+        assert(r.meshes.at(9).vertices.size==(enabled?36u:72u)*4);
+        assert(fqvk::BeginWorldProbe(left.data(),right.data(),eye,eye));
+        Submit(1,9,GL_TRIANGLES,0,6,GL_UNSIGNED_INT,0,1);
+        fqvk::EndWorldProbe();
+        const auto pixels=r.Readback();
+        if(enabled){
+            for(size_t i=0;i<pixels.size();++i)
+                Near(fqvk::Renderer::Half(pixels[i]),fqvk::Renderer::Half(reference[i]));
+            for(int view=0;view<2;++view)assert(Pixel(pixels,view,32,32,0)>.1f);
+        }else reference=pixels;
+    }
+    fqvk::DynamicMesh(9,mesh.data(),mesh.size());assert(!r.meshes.at(9).compact);
+    mesh[14]=1.5f;fqvk::Mesh(9,mesh.data(),4,18,indices,6,true);assert(!r.meshes.at(9).compact);
+    mesh[14]=1;mesh[3]=NAN;fqvk::Mesh(9,mesh.data(),4,18,indices,6,true);assert(!r.meshes.at(9).compact);
+    fqvk::ShutdownWorldProbe();
+}
+
 void SolidMaterialParity() {
     const auto xr=reinterpret_cast<XrInstance>(uintptr_t(1));
     const float identity[]{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1},eye[]{0,0,2};
@@ -1172,7 +1214,7 @@ int main() {
     for(auto format:{VK_FORMAT_R8G8B8A8_UNORM,VK_FORMAT_B8G8R8A8_UNORM,VK_FORMAT_B8G8R8A8_SRGB})HdrPresentation(format,false);
     HdrPresentation(VK_FORMAT_R8G8B8A8_UNORM,true);
     BufferedOwnership();DirectPresentation();EarlyAcquireFailure();TimingCapacity();PerformanceCapture();
-    NativeLodMaterials();SolidMaterialParity();AsyncResources();HeadlessSceneSubmission();
+    NativeLodMaterials();CompactNifParity();SolidMaterialParity();AsyncResources();HeadlessSceneSubmission();
     GameplayPresentation(false);GameplayPresentation(true);
     for(bool asynchronous:{false,true}) {
     fqrender::nativeOnly=asynchronous;

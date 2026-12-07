@@ -73,6 +73,7 @@ struct Frame {
     uint32_t physicsDiscardedTicks=0,propSweepsSkipped=0;
     std::array<uint64_t,4> submittedCorners{};
     uint32_t reflectiveBatchSavings=0;
+    uint64_t opaqueNifCorners=0,compactNifCorners=0;
     uint32_t opaqueSetupDraws=0,opaqueTextureReuses=0,opaquePipelineReuses=0,opaqueUniformReuses=0;
     int sceneryProbePhase=-1; // 0 = unchanged, 1 = omit tire piles, 2 = omit straight sandbags
     std::array<uint64_t,2> sceneryProbeInput{};
@@ -162,7 +163,7 @@ struct Session {
         for(unsigned i=0;i<current.bulletTicks.size();++i)
             for(const auto* name:{"StepMs","AwakeBodies","AwakeDebris","AwakeLimbs","ContactManifolds","ContactPoints","RagdollJoints","SupportedDebris","QuietDebris","ActiveRigs","SupportedRigs","QuietRigs"})
                 std::fprintf(f,",bulletTick%u%s",i+1,name);
-        std::fprintf(f,",exactActorCorners,exactMotionCorners,sceneryProbePhase,tireInputCorners,sandbagInputCorners,reflectiveBatchSavings,opaqueSetupDraws,opaqueTextureReuses,opaquePipelineReuses,opaqueUniformReuses\n");
+        std::fprintf(f,",exactActorCorners,exactMotionCorners,sceneryProbePhase,tireInputCorners,sandbagInputCorners,reflectiveBatchSavings,opaqueSetupDraws,opaqueTextureReuses,opaquePipelineReuses,opaqueUniformReuses,opaqueNifCorners,compactNifCorners\n");
         for(size_t i=0;i<size;++i) {
             const auto& v=frames[i];
             std::fprintf(f,"%llu,%d,%d,%d,%d,%d,%u,%u,%.3f,%u,%u,%u,%u,%u,%u,%u,%u,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%.3f,%.3f,%.3f",
@@ -207,9 +208,9 @@ struct Session {
                 std::fprintf(f,",%.4f,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u",tick.stepUs/1000,tick.awakeBodies,tick.awakeDebris,
                     tick.awakeLimbs,tick.contactManifolds,tick.contactPoints,tick.ragdollJoints,
                     tick.supportedDebris,tick.quietDebris,tick.activeRigs,tick.supportedRigs,tick.quietRigs);
-            std::fprintf(f,",%llu,%llu,%d,%llu,%llu,%u,%u,%u,%u,%u\n",(unsigned long long)v.exactActorCorners,(unsigned long long)v.exactMotionCorners,
+            std::fprintf(f,",%llu,%llu,%d,%llu,%llu,%u,%u,%u,%u,%u,%llu,%llu\n",(unsigned long long)v.exactActorCorners,(unsigned long long)v.exactMotionCorners,
                 v.sceneryProbePhase,(unsigned long long)v.sceneryProbeInput[0],(unsigned long long)v.sceneryProbeInput[1],v.reflectiveBatchSavings,v.opaqueSetupDraws,
-                v.opaqueTextureReuses,v.opaquePipelineReuses,v.opaqueUniformReuses);
+                v.opaqueTextureReuses,v.opaquePipelineReuses,v.opaqueUniformReuses,(unsigned long long)v.opaqueNifCorners,(unsigned long long)v.compactNifCorners);
         }
         const bool ok=std::ferror(f)==0;
         return std::fclose(f)==0&&ok;
