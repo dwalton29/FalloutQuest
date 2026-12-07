@@ -22,8 +22,8 @@ android {
         applicationId 'com.falloutquest.app'
         minSdk 29
         targetSdk 35
-        versionCode 400
-        versionName '0.231.0-settled-physics'
+        versionCode 401
+        versionName '0.231.1-ragdoll-floor'
 
         ndk {
             abiFilters 'arm64-v8a'

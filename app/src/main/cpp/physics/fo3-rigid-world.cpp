@@ -447,6 +447,63 @@ void World::MoveHeld(const M& previousApp,const M& currentApp,float seconds){
     }
 }
 void World::SleepRagdoll(uint32_t actor){auto i=impl->ragdolls.find(actor);if(i==impl->ragdolls.end())return;i->second.quietSeconds=0;i->second.restPose.clear();for(auto id:i->second.bodies){auto& b=*impl->bodies.at(id).body;b.setLinearVelocity({0,0,0});b.setAngularVelocity({0,0,0});b.forceActivationState(ISLAND_SLEEPING);}}
+bool World::RagdollRoot(uint32_t actor,V& position,V& velocity)const{
+ const auto rig=impl->ragdolls.find(actor);
+ if(rig==impl->ragdolls.end())return false;
+ const auto& body=*impl->bodies.at(rig->second.bodies.front()).body;
+ position=A(body.getCenterOfMassPosition());velocity=A(body.getLinearVelocity());return true;
+}
+void World::RagdollRestState(uint32_t actor,bool& supported,float& quietSeconds)const{
+ const auto rig=impl->ragdolls.find(actor);
+ supported=false;quietSeconds=0;
+ if(rig==impl->ragdolls.end())return;
+ quietSeconds=rig->second.quietSeconds;
+ for(auto id:rig->second.bodies)supported|=impl->bodies.at(id).supported;
+}
+bool World::StaticFloor(const V& from,float bottom,float& height)const{
+ if(!(bottom<from[1]))return false;
+ auto start=B(from),end=start;end.setY(bottom);
+ struct FloorRay : btCollisionWorld::ClosestRayResultCallback {
+  using ClosestRayResultCallback::ClosestRayResultCallback;
+  btScalar addSingleResult(btCollisionWorld::LocalRayResult& result,bool worldSpace)override{
+   const auto normal=worldSpace?result.m_hitNormalLocal:
+       result.m_collisionObject->getWorldTransform().getBasis()*result.m_hitNormalLocal;
+   if(normal.y()<=.3f)return m_closestHitFraction;
+   return ClosestRayResultCallback::addSingleResult(result,worldSpace);
+  }
+ } hit(start,end);
+ hit.m_collisionFilterGroup=4;hit.m_collisionFilterMask=1;
+ impl->world.rayTest(start,end,hit);
+ if(!hit.hasHit())return false;
+ height=hit.m_hitPointWorld.y();return true;
+}
+bool World::RecoverRagdollBelowWorld(uint32_t actor,const V& anchor){
+ // Only recover an escaped rig when every limb is below every resident
+ // static collider. Lower storeys and normal ledge falls stay simulated.
+ const auto rig=impl->ragdolls.find(actor);
+ if(rig==impl->ragdolls.end()||impl->statics.empty())return false;
+ float top=-INFINITY,bottom=INFINITY;
+ btVector3 lo,hi;
+ for(auto id:rig->second.bodies){
+  impl->bodies.at(id).body->getAabb(lo,hi);
+  top=std::max(top,float(hi.y()));bottom=std::min(bottom,float(lo.y()));
+ }
+ for(const auto& row:impl->statics){
+  row.second.body->getAabb(lo,hi);
+  if(top>=lo.y()-.25f)return false;
+ }
+ V root,velocity;RagdollRoot(actor,root,velocity);
+ float floor;
+ if(!StaticFloor({root[0],anchor[1]+1.f,root[2]},top,floor))return false;
+ for(auto id:rig->second.bodies){
+  auto& body=*impl->bodies.at(id).body;
+  auto pose=body.getWorldTransform();pose.getOrigin()[1]+=floor+.015f-bottom;
+  body.setCenterOfMassTransform(pose);body.setInterpolationWorldTransform(pose);
+  body.setLinearVelocity({0,0,0});body.setAngularVelocity({0,0,0});body.clearForces();
+  body.activate(true);impl->world.updateSingleAabb(&body);
+ }
+ rig->second.restPose.clear();rig->second.quietSeconds=0;return true;
+}
 bool World::RagdollSleeping(uint32_t actor)const{
  const auto i=impl->ragdolls.find(actor);if(i==impl->ragdolls.end())return false;
  for(auto id:i->second.bodies)if(impl->bodies.at(id).body->isActive())return false;

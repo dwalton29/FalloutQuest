@@ -5,7 +5,8 @@ static void Q230TrackRagdollMotion(Q230ActorVisual& actor,double now){
  if(actor.ragdollMotionAt>=0&&dt>.001f&&dt<.1f){float distance=0;for(int k=0;k<3;++k){const float d=actor.runtime.position[k]-actor.ragdollPreviousPosition[k];distance+=d*d;velocity[k]=d/dt;}if(distance>1)velocity={};}
  actor.ragdollVelocity=velocity;actor.ragdollPreviousPosition=actor.runtime.position;actor.ragdollMotionAt=now;
 }
-static void Q230StartRagdoll(Q230ActorVisual& actor){
+static void Q230StartRagdoll(Q230ActorVisual& actor,bool resume=false){
+ if(actor.ragdollParked)return;
  if(!gPlayerSession||!actor.stateRestored||actor.runtime.offScene||actor.rigs.empty()||!actor.ragdollDefinition)return;
  const auto id=actor.source.refFormId;auto& player=gPlayerSession->player;auto& world=fo3rigid::Live();
  const bool living=player.ActorHealth(id)!=0;
@@ -37,7 +38,7 @@ static void Q230StartRagdoll(Q230ActorVisual& actor){
  }
  const bool restored=bool(actor.corpsePose);
  if(!world.AddRagdoll(id,*actor.ragdollDefinition,bones,scale,actor.ragdollVelocity,actor.ragdollScales))return;
- if(actor.corpsePose){auto rotation=scene;if(!fo3rag::Rigid(rotation))return;std::vector<fo3rigid::V> linear,angular;for(const auto& bone:actor.corpsePose->bones){linear.push_back(fo3anim::Point(scene,bone.linear,true));angular.push_back(fo3anim::Point(rotation,bone.angular,true));}world.SetRagdollMotion(id,linear,angular);if(actor.corpsePose->sleeping)world.SleepRagdoll(id);}
+ if(actor.corpsePose){auto rotation=scene;if(!fo3rag::Rigid(rotation))return;std::vector<fo3rigid::V> linear,angular;for(const auto& bone:actor.corpsePose->bones){linear.push_back(fo3anim::Point(scene,bone.linear,true));angular.push_back(fo3anim::Point(rotation,bone.angular,true));}world.SetRagdollMotion(id,linear,angular);if(actor.corpsePose->sleeping&&!resume)world.SleepRagdoll(id);}
  if(!actor.corpsePose){fo3player::CorpsePose initial;initial.model=actor.source.skeletonModel;fo3anim::Matrix inverse;if(!fo3anim::Inverse(scene,inverse))return;const auto velocity=fo3anim::Point(inverse,actor.ragdollVelocity,true);for(size_t i=0;i<actor.ragdollBones.size();++i)initial.bones.push_back({actor.ragdollDefinition->bodies[i].bone,actor.pose.global[actor.ragdollBones[i]],velocity,{}});actor.corpsePose=std::make_shared<const fo3player::CorpsePose>(std::move(initial));}
  actor.ragdollStarted=true;actor.lastFrame=UINT64_MAX;
  if(!living)player.SetCorpsePose(id,*actor.corpsePose);
@@ -47,7 +48,42 @@ void Q230PrepareRagdolls(){
  auto& world=fo3rigid::Live();
  for(auto id:world.RagdollActors())if(std::none_of(gQ230NpcActors.begin(),gQ230NpcActors.end(),[&](const auto& a){return a.source.refFormId==id;}))world.RemoveRagdoll(id);
  for(auto& actor:gQ230NpcActors){
-  Q230StartRagdoll(actor);
+  const auto ref=actor.source.refFormId;
+  const bool trace=fqperf::capture.recording&&fqperf::capture.size%36==0;
+  const bool resume=actor.ragdollParked;
+  if(resume){
+   if(!Q230CollisionCoversRoot(actor.parkedRoot)){
+    if(trace)Q6H_LOGI("RAGDOLL FLOOR actor=%08X parked=1 xyz=(%.3f %.3f %.3f) collisionWindow=0",
+                       ref,actor.parkedRoot[0],actor.parkedRoot[1],actor.parkedRoot[2]);
+    continue;
+   }
+   actor.ragdollParked=false;
+  }
+  Q230StartRagdoll(actor,resume);
+  fo3rigid::V root,velocity;
+  if(world.RagdollRoot(ref,root,velocity)){
+   if(!Q230CollisionCoversRoot(root)){
+    // Capture ran after the previous step. Retain its pose and velocities
+    // across collision unload, including pending script pushes.
+    actor.parkedRoot=root;actor.ragdollParked=true;world.RemoveRagdoll(ref);
+    continue;
+   }
+   if(root[1]<actor.runtime.position[1]-4.f && fqperf::capture.serial%36==0 &&
+      world.RecoverRagdollBelowWorld(ref,actor.runtime.position))
+   {
+    Q6H_LOGI("RAGDOLL FLOOR recovered actor=%08X previousY=%.3f",ref,root[1]);
+    world.RagdollRoot(ref,root,velocity);
+   }
+   if(trace){
+    float below=NAN,fromAnchor=NAN;
+    world.StaticFloor(root,root[1]-256.f,below);
+    world.StaticFloor({root[0],actor.runtime.position[1]+1.f,root[2]},
+                      actor.runtime.position[1]-256.f,fromAnchor);
+    bool contact=false;float quietSeconds=0;world.RagdollRestState(ref,contact,quietSeconds);
+    Q6H_LOGI("RAGDOLL FLOOR actor=%08X parked=0 xyz=(%.3f %.3f %.3f) vy=%.3f floorBelow=%.3f floorFromAnchor=%.3f contact=%d quietSeconds=%.3f sleeping=%d",
+             ref,root[0],root[1],root[2],velocity[1],below,fromAnchor,contact,quietSeconds,world.RagdollSleeping(ref));
+   }
+  }
   if(!gPlayerSession||!actor.ragdollStarted||!actor.corpsePose||actor.rigs.empty())continue;
   auto& player=gPlayerSession->player;const auto id=actor.source.refFormId;
   const auto push=player.Snapshot().ragdollPushes.find(id);

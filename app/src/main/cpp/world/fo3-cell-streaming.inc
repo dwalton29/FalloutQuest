@@ -1345,13 +1345,14 @@ void Q1900AdvanceGpuQ19(int32_t actualGridX, int32_t actualGridY) {
     }
 }
 
+constexpr int Q1900_COLLISION_RADIUS=1;
 bool Q1900CollectCollisionWindowQ19(
         int32_t centreX, int32_t centreY,
         std::vector<Fo3WorldPlacement>& placements) {
     placements.clear();
     std::unordered_set<uint32_t> refs;
-    for (int dy = -1; dy <= 1; ++dy) {
-        for (int dx = -1; dx <= 1; ++dx) {
+    for (int dy = -Q1900_COLLISION_RADIUS; dy <= Q1900_COLLISION_RADIUS; ++dy) {
+        for (int dx = -Q1900_COLLISION_RADIUS; dx <= Q1900_COLLISION_RADIUS; ++dx) {
             const auto found = gWorldStreaming.cells.find(
                 Q1900CellKeyQ19(centreX + dx, centreY + dy));
             if (found == gWorldStreaming.cells.end() ||

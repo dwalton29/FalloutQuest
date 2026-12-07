@@ -75,6 +75,18 @@ int main(int argc,char** argv){
  fo3rag::Definition d;for(int i=0;i<2;++i){fo3rag::Body b;b.bone=std::to_string(i);b.a={0,-.15f,0};b.b={0,.15f,0};b.radius=.08f;b.mass=3;b.friction=.5f;b.linearDamping=.1f;b.angularDamping=.05f;d.bodies.push_back(b);}
  fo3rag::Joint joint;joint.a=0;joint.b=1;joint.frameA=At(0,.2f,0);joint.frameB=At(0,-.2f,0);joint.minimum={-.5f,-.5f,-.5f};joint.maximum={.5f,.5f,.5f};d.joints.push_back(joint);
  VerifySubsteps(d);
+ {
+  World escaped;escaped.Static(1,Floor());
+  assert(escaped.AddRagdoll(40,d,{At(0,-12,0),At(0,-11.6f,0)},1,{0,-40,0}));
+  // A lower floor is a valid destination. A legacy pose below the whole
+  // published world can be recovered once its real floor is available.
+  auto lower=Floor();for(auto& triangle:lower)for(auto* point:{&triangle.a,&triangle.b,&triangle.c})(*point)[1]-=15;
+  escaped.Static(2,lower);assert(!escaped.RecoverRagdollBelowWorld(40,{0,0,0}));
+  escaped.RemoveStatic(2);assert(escaped.RecoverRagdollBelowWorld(40,{0,0,0}));
+  for(int i=0;i<1800;++i)escaped.Step(1.f/120);
+  V root,velocity;assert(escaped.RagdollRoot(40,root,velocity)&&root[1]>0&&escaped.RagdollSleeping(40));
+ }
+
  World w;w.Static(1,Floor());assert(w.AddRagdoll(50,d,{At(0,1,0),At(0,1.4f,0)},1));
  for(int i=0;i<1800;++i){w.Step(1.f/120);Verify(w,50,d,1);}
  std::vector<M> settled;bool sleeping=false;assert(w.RagdollPose(50,settled,&sleeping)&&sleeping);

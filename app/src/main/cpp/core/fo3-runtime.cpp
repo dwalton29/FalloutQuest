@@ -983,6 +983,8 @@ struct Q230ActorVisual {
     std::vector<int> ragdollBones;
     std::vector<float> ragdollScales;
     bool ragdollStarted=false;
+    bool ragdollParked=false;
+    fo3rigid::V parkedRoot{};
     std::array<float,3> ragdollPreviousPosition{},ragdollVelocity{};
     double ragdollMotionAt=-1;
     fo3npc::CombatPose combatPose;
@@ -12972,6 +12974,15 @@ static float Q230PlayerLightLevel(const std::array<float,3>& point,double now){
 #include "npc/fo3-npc-ragdoll-cache.inc"
 #include "fo3-npc-runtime.inc"
 #include "ui/chargen/fo3-appearance-preview.inc"
+static bool Q230CollisionCoversRoot(const fo3rigid::V& root){
+    if(!gExteriorStreamingActiveQ1890)return true;
+    if(!gWorldStreaming.contextReady||gWorldStreaming.worldspace!=gExteriorWorldspaceQ1890||
+       !gWorldStreaming.collisionCentreValid)return false;
+    const float x=gSceneCenterXQ1730+root[0]*FO3_UNITS_PER_METRE;
+    const float y=gSceneCenterYQ1730-(root[2]-SCENE_FORWARD)*FO3_UNITS_PER_METRE;
+    return std::abs(std::floor(x/Q1890_EXTERIOR_CELL_SIZE)-gWorldStreaming.collisionCentreX)<=Q1900_COLLISION_RADIUS &&
+           std::abs(std::floor(y/Q1890_EXTERIOR_CELL_SIZE)-gWorldStreaming.collisionCentreY)<=Q1900_COLLISION_RADIUS;
+}
 #include "npc/fo3-npc-ragdoll-runtime.inc"
 
 bool Q210EnsurePlayerBody() {
@@ -13634,6 +13645,7 @@ void QActorPrepareStereoFrame() {
                     actor.aiLastUpdate=npcNow;actor.aiRepathAt=npcNow;
                     // Keep first-resident restoration pending: it also prepares inventory.
                     actor.scriptMoveEpoch=epoch;actor.lastFrame=UINT64_MAX;actor.ragdollMotionAt=-1;
+                    actor.ragdollParked=false;
                     // A teleport has no preceding motion sample, for either renderer.
                     for(auto& object:actor.objects)object.motionIdentity=0;
                     ++gQ230NpcResidenceRevision;
