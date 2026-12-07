@@ -6,6 +6,42 @@
 #include <cstring>
 #include <cctype>
 namespace fo3dialogue {
+float GameDistance(const fo3pipdata::Location& a,float az,const fo3pipdata::Location& b,float bz){
+  if(a.world!=b.world||(!a.world&&a.cell!=b.cell))return 1e9f;
+  return std::hypot(a.x-b.x,a.y-b.y,az-bz);
+}
+
+static bool DistanceCondition(const fo3pipdata::Condition& c,const Context& ctx,float& value,std::string& error){
+  uint32_t subject=0;
+  switch(c.run){
+    case 0: subject=ctx.speaker.proxy?ctx.speaker.proxy:ctx.speaker.reference;break;
+    case 1: subject=ctx.target.proxy?ctx.target.proxy:ctx.target.reference;break;
+    case 2: subject=c.reference;break;
+    case 4:{
+      const auto& targets=ctx.player->Definitions().pipboy.targets;
+      auto owner=targets.find(ctx.speaker.proxy?ctx.speaker.proxy:ctx.speaker.reference);
+      if(owner!=targets.end())subject=owner->second.linkedReference;
+      break;
+    }
+    default:error="unsupported distance run-on context";return false;
+  }
+  // Live participants may already have moved since the last actor snapshot.
+  auto locate=[&](uint32_t id,fo3pipdata::Location& where,float& z){
+    if(!id)return false;
+    for(const auto* actor:{&ctx.speaker,&ctx.target}){
+      if(id!=(actor->proxy?actor->proxy:actor->reference)||(!actor->cell&&!actor->world))continue;
+      where={actor->cell,actor->world,actor->x,actor->y,0};
+      z=actor->z;
+      return true;
+    }
+    return ctx.player->ScriptReferenceLocation(id,where,&z);
+  };
+  fo3pipdata::Location a,b;
+  float az=0,bz=0;
+  if(!locate(subject,a,az)||!locate(c.a,b,bz)){error="distance reference unavailable";return false;}
+  value=GameDistance(a,az,b,bz);
+  return true;
+}
 bool Compare(float a,float b,uint8_t flags) {
   if(!std::isfinite(a)||!std::isfinite(b))return false;
   switch(flags>>5){case 0:return a==b;case 1:return a!=b;case 2:return a>b;case 3:return a>=b;case 4:return a<b;case 5:return a<=b;default:return false;}
@@ -66,6 +102,7 @@ uint64_t VariableKey(const fo3pipdata::Definitions& d,const std::string& name,Co
 static bool Value(const fo3pipdata::Condition& c,const Context& ctx,float& value,std::string& error) {
   if(!ctx.player){error="missing player";return false;}
   const auto& p=*ctx.player;const auto& d=p.Definitions().pipboy;const auto& state=p.Snapshot();
+  if(c.function==1)return DistanceCondition(c,ctx,value,error);
   const bool cellQuery=c.function==32||c.function==67||c.function==230||c.function==300||c.function==310;
   ActorContext who=ctx.speaker;
   if(c.run==1)who=ctx.target;
@@ -126,8 +163,6 @@ static bool Value(const fo3pipdata::Condition& c,const Context& ctx,float& value
   case 5:case 65:case 522: {auto lock=p.GetLock(who.reference);
     if(!lock.known||lock.leveled){error="lock state unavailable";return false;}
     value=c.function==5?float(lock.locked):c.function==65?float(lock.level):float(lock.broken);return true;}
-  case 1: {ActorContext other;if(c.a==ctx.speaker.reference)other=ctx.speaker;else if(c.a==ctx.target.reference)other=ctx.target;else if(!ReferenceContext(p,c.a,other)){error="distance reference unavailable";return false;}
-    value=std::sqrt((who.x-other.x)*(who.x-other.x)+(who.y-other.y)*(who.y-other.y)+(who.z-other.z)*(who.z-other.z));return true;}
   case 14:
     if(p.ActorValue(who.reference,c.a,value))return true;
     error="actor value unsupported";return false;

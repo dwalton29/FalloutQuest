@@ -17,6 +17,7 @@ struct Context {
   bool weaponDrawn=false;
 };
 using Diagnostic=std::function<void(const std::string&)>;
+float GameDistance(const fo3pipdata::Location& a,float az,const fo3pipdata::Location& b,float bz);
 bool Compare(float,float,uint8_t);
 bool InteriorCell(const fo3player::Player&,uint32_t cell,float& value,std::string& error);
 bool DeadCount(const fo3player::Player&,uint32_t base,float& value,std::string& error);

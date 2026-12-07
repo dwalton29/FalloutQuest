@@ -334,7 +334,7 @@ struct Definitions {
   std::unordered_map<uint32_t,std::array<int32_t,2>> cellGrids;
   std::map<std::tuple<uint32_t,int32_t,int32_t>,uint32_t> exteriorCells;
   std::unordered_map<uint32_t, Script> scripts;
-  std::unordered_set<uint32_t> scriptReferencedForms; // Original SCRO dependencies survive placement pruning.
+  std::unordered_set<uint32_t> scriptReferencedForms; // Script operands and GetDistance references survive placement pruning.
   std::unordered_map<std::string, uint32_t> questNames;
   bool playerFemale = false;
   fo3character::Catalog appearance;

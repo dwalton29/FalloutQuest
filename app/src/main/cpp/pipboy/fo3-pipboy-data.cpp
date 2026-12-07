@@ -108,7 +108,16 @@ void Decode(Definitions &d, const std::string &t, uint32_t id, uint32_t flags,
                          });
   // Result scripts occur in SCPT, QUST, INFO, terminal entries and patrol
   // records. Keep their authored SCRO dependencies independently of map targets.
-  for(const auto& v:s)if(v.type=="SCRO"&&v.n==4)d.scriptReferencedForms.insert(U(&v));
+  for(const auto& v:s){
+    if(v.type=="SCRO"&&v.n==4)d.scriptReferencedForms.insert(U(&v));
+    if(v.type=="CTDA"){
+      const auto condition=Cond(v);
+      if(condition.function==1){
+        if(condition.a)d.scriptReferencedForms.insert(condition.a);
+        if(condition.run==2&&condition.reference)d.scriptReferencedForms.insert(condition.reference);
+      }
+    }
+  }
   const auto editor=Text(s,"EDID");
   auto editorKey=editor;
   if(!editorKey.empty()) { for(auto& c:editorKey)c=char(std::tolower((unsigned char)c));d.formNames[editorKey]=id; }
@@ -831,6 +840,14 @@ void Finalize(Definitions &d) {
   for (auto &t : d.targets)
     if (t.second.parent)
       retain.insert(t.second.parent);
+  // Run-on-linked-reference conditions also need the physical endpoint of XLKR.
+  std::vector<uint32_t> linkedTargets;
+  for(const auto id:retain){
+    const auto placed=d.targets.find(id);
+    if(placed!=d.targets.end()&&placed->second.linkedReference)
+      linkedTargets.push_back(placed->second.linkedReference);
+  }
+  retain.insert(linkedTargets.begin(),linkedTargets.end());
   for (auto i = d.targets.begin(); i != d.targets.end();)
     if (!retain.count(i->first))
       i = d.targets.erase(i);

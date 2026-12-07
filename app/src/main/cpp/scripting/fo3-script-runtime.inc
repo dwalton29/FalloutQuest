@@ -245,8 +245,7 @@ class Expression {
       const auto target=form(tokens[at++]);
       fo3pipdata::Location a,b;float az=0,bz=0;
       if(!p.ScriptReferenceLocation(id,a,&az)||!p.ScriptReferenceLocation(target,b,&bz))return Fail("distance location unavailable");
-      if(a.cell!=b.cell&&(!a.world||a.world!=b.world)){value=1e9f;return true;}
-      value=std::hypot(a.x-b.x,a.y-b.y,az-bz);return true;
+      value=fo3dialogue::GameDistance(a,az,b,bz);return true;
     }
     if(query=="isessential"||query=="getdead"||query=="isincombat"||query=="istalking"||query=="issneaking"||query=="getsitting"||query=="getfurnituremarkerid"||query=="getcurrentfurnitureref"){
       const auto id=dot==std::string::npos?owner:form(t.substr(0,dot));

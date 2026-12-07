@@ -42,6 +42,63 @@ static void CheckChandelierCollision(const std::string& path) {
   assert(links==9);
 }
 
+static void CheckQuestPackageDistances(fo3player::Player& player){
+  const auto& data=player.Definitions().pipboy;
+  const auto& ids=data.formNames;
+  auto distance=[&](const char* package){
+    const auto& conditions=data.packages.at(ids.at(package)).conditions;
+    const auto it=std::find_if(conditions.begin(),conditions.end(),[](const auto& c){return c.function==1;});
+    assert(it!=conditions.end());
+    return *it;
+  };
+  fo3dialogue::Context ctx;
+  ctx.player=&player;
+  ctx.speaker.reference=ids.at("mqdadref");
+  ctx.target.reference=fo3player::PlayerRef;
+  ctx.speaker.cell=ctx.target.cell=ids.at("vault112a");
+  const auto greet=distance("mq04dadgreetplayervault112");
+  std::string error;
+  assert(fo3dialogue::Conditions({greet},ctx,error));
+  ctx.target.cell=ids.at("tlabandonedhouse");
+  assert(!fo3dialogue::Conditions({greet},ctx,error)&&error.empty());
+  const auto world=ids.at("tranquilitylane");
+  ctx.speaker.cell=ctx.target.cell=0;
+  for(const auto& cell:data.cellWorlds){
+    if(cell.second!=world)continue;
+    if(!ctx.speaker.cell)ctx.speaker.cell=cell.first;
+    else {ctx.target.cell=cell.first;break;}
+  }
+  assert(ctx.speaker.cell&&ctx.target.cell&&ctx.speaker.cell!=ctx.target.cell);
+  ctx.target.world=ctx.speaker.world=world;
+  assert(fo3dialogue::Conditions({greet},ctx,error));
+  ctx.target.z=4000;
+  assert(!fo3dialogue::Conditions({greet},ctx,error)&&error.empty());
+
+  const auto talk=distance("mq05dadtalktodrlistage10");
+  ctx.target.reference=ids.at("doctorliref");
+  assert(talk.a==ctx.target.reference);
+  ctx.target.cell=ctx.speaker.cell=ids.at("vault112a");
+  ctx.target.world=ctx.speaker.world=0;
+  ctx.target.z=0;
+  assert(fo3dialogue::Conditions({talk},ctx,error));
+  ctx.target.cell=ids.at("tlabandonedhouse");
+  assert(!fo3dialogue::Conditions({talk},ctx,error)&&error.empty());
+
+  // Both scientists use an explicit Player run-on with an arena marker.
+  // Give the conversation listener a different position from the player.
+  const auto wait=distance("mq05docliwaitforplayertoexitarenapkg");
+  assert(wait.run==2&&wait.reference==fo3player::PlayerRef);
+  assert(data.targets.count(wait.a));
+  const auto& marker=data.targets.at(wait.a);
+  ctx.target.reference=ids.at("doctorliref");
+  ctx.target.cell=marker.cell;ctx.target.world=marker.world;
+  ctx.target.x=marker.x+5000;ctx.target.y=marker.y;ctx.target.z=marker.z;
+  player.SetScriptPlayerLocation(marker.x,marker.y,marker.z,marker.cell,marker.world);
+  assert(fo3dialogue::Conditions({wait},ctx,error));
+  player.SetScriptPlayerLocation(marker.x+5000,marker.y,marker.z,marker.cell,marker.world);
+  assert(!fo3dialogue::Conditions({wait},ctx,error)&&error.empty());
+}
+
 static void TranquilityExit(fo3player::Player& run,const std::string& master,const std::string& meshRoot,bool invasion){
   const auto& data=run.Definitions().pipboy;std::string error;
   const auto exit=data.formNames.at("mq04exitdooractref"),pod=data.formNames.at("mq04playerpod");
@@ -675,6 +732,7 @@ static void Original(const char* path,const std::string& meshRoot){
   const int fd=mkstemp(savePath);assert(fd>=0);close(fd);
   const std::string save(savePath);
   fo3player::Player first(catalog);first.RegisterOriginalActors();assert(first.Add(0xf,100));
+  { fo3player::Player probe(first);CheckQuestPackageDistances(probe); }
   // A direct-world-spawn save has no Escape handoff. Exercise the actual
   // generic debug menu rather than synthesising a post-Escape quest snapshot.
   fo3debug::Menu entry;entry.Open(first);entry.BuildQuests();
