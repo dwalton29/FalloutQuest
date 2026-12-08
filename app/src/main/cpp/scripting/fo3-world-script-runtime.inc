@@ -87,8 +87,13 @@ static std::vector<ScriptVolley> volleys;
 // never play after the player has entered dialogue or left the encounter.
 static fo3script::Action pendingCombatVoice;
 static double nextCombatVoice=0;
+static std::unordered_map<uint32_t,double> recentCombatLines;
 void CombatVoice(uint32_t actor,uint32_t target,const char* editor){
     if(!gPlayerSession||pendingCombatVoice.reference||seconds<nextCombatVoice)return;
+    const auto* speaker=DialogueActor(actor);
+    if(!speaker)return;
+    const auto& pos=speaker->runtime.position;
+    if(std::hypot(pos[0]-gQ210Head[0],pos[1]-gQ210Head[1],pos[2]-gQ210Head[2])>15.f)return;
     const auto& definitions=gPlayerSession->player.Definitions().pipboy;
     const auto topic=definitions.formNames.find(editor);
     if(topic==definitions.formNames.end()||!definitions.dialogueTopics.count(topic->second))return;
@@ -293,7 +298,7 @@ static void AdvanceSpeech(SpeechLane& lane,unsigned index,fo3player::Player& pla
     FlushFo3PlayerState();
 }
 static void StartSpeech(SpeechLane& lane,unsigned index,const fo3script::Action& action,
-                        fo3player::Player& player){
+                        fo3player::Player& player,bool combatBark=false){
     bool disabled=true;
     std::string error;
     if(!player.ReferenceDisabled(action.reference,disabled,error)||disabled)return;
@@ -314,13 +319,23 @@ static void StartSpeech(SpeechLane& lane,unsigned index,const fo3script::Action&
     }
     // A package can wait for a free lane while another line changes the quest.
     // Resolve its current INFO at playback. SCPT SayTo binds its INFO at capture.
-    const bool started=action.info&&!action.package?
-        speech.StartSelectedTopic(action.form,action.info,admission,player,conversation):
+    uint32_t selected=action.info;
+    if(combatBark){
+        for(auto it=recentCombatLines.begin();it!=recentCombatLines.end();){
+            if(it->second<=seconds)it=recentCombatLines.erase(it);else ++it;
+        }
+        const auto* line=speech.Resolve(action.form,admission,true);
+        if(!line||recentCombatLines.count(line->id))return;
+        selected=line->id;
+    }
+    const bool started=selected&&!action.package?
+        speech.StartSelectedTopic(action.form,selected,admission,player,conversation):
         speech.StartTopic(action.form,admission,player,conversation);
     if(!started){
         Q6H_LOGW("SCRIPT SPEECH TOPIC UNAVAILABLE ref=%08X topic=%08X",action.reference,action.form);
         return;
     }
+    if(combatBark)recentCombatLines[selected]=seconds+30;
     lane.reference=action.reference;lane.identity=speech.actor;lane.target=action.flags;
     lane.listener=admission.target.reference;lane.topic=action.form;
     lane.package=action.package;lane.packageOwner=action.reference;lane.subtitle=action.forceSubtitle;
@@ -350,7 +365,7 @@ void ResetSpeech(){
         SpeechStop(speechLanes[i],i);
         speechLanes[i].pendingPackageDone={};
     }
-    speechPending.clear();pendingCombatVoice={};nextCombatVoice=0;
+    speechPending.clear();pendingCombatVoice={};nextCombatVoice=0;recentCombatLines.clear();
     scriptSubtitle={};
 }
 void SpeechTick(){
@@ -378,10 +393,10 @@ void SpeechTick(){
         auto* actor=DialogueActor(bark.reference);
         if(actor&&actor->runtime.combatTarget==bark.flags&&actor->runtime.Alive()&&!actor->runtime.offScene){
             auto& lane=speechLanes.back();
-            StartSpeech(lane,speechLanes.size()-1,bark,player);
+            StartSpeech(lane,speechLanes.size()-1,bark,player,true);
             lane.combatVoice=lane.dialogue.Active();
             lane.noHeadTracking=lane.combatVoice;
-            if(lane.combatVoice)nextCombatVoice=seconds+2;
+            if(lane.combatVoice)nextCombatVoice=seconds+5;
         }
     }
     if(!speechPending.empty()&&!gDialogue.Active()&&!gQ230NpcChat.Active()&&

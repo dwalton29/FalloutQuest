@@ -3,6 +3,16 @@
 #include "fo3-combat-animation.h"
 #include "audio/fo3-animation-sounds.h"
 #include "rendering/performance-capture.h"
+#ifndef FO3_ACTOR_RUNTIME_HOST_TEST
+static void Q230ActorSound(const Q230ActorVisual& actor,uint32_t sound){
+  if(!sound)return;
+  const float dx=actor.runtime.position[0]-gQ210Head[0],dy=actor.runtime.position[1]-gQ210Head[1],
+        dz=actor.runtime.position[2]-gQ210Head[2];
+  const float horizontal=std::hypot(dx,dz),yaw=gQ210Head[3];
+  const float pan=horizontal>0?(dx*std::cos(yaw)-dz*std::sin(yaw))/horizontal:0;
+  fo3audio::SoundAt(sound,std::hypot(horizontal,dy)*FO3_UNITS_PER_METRE,pan);
+}
+#endif
 static bool Q230CacheIdle(Q230ActorVisual& actor,const fo3pipdata::Definitions& d,uint32_t idle){
   if(actor.responseClips.count(idle))return true;
   const auto model=d.idleModels.find(idle);
@@ -796,11 +806,7 @@ void Q230UpdateActor(Q230ActorVisual &actor) {
         if(!sound)continue;
         // Residents in other rooms of the same CELL still animate. An actor
         // sound key uses the emitter's distance, not a listener-wide effect.
-        const float dx=actor.runtime.position[0]-gQ210Head[0],dy=actor.runtime.position[1]-gQ210Head[1],
-                    dz=actor.runtime.position[2]-gQ210Head[2];
-        const float horizontal=std::hypot(dx,dz),yaw=gQ210Head[3];
-        const float pan=horizontal>0?(dx*std::cos(yaw)-dz*std::sin(yaw))/horizontal:0;
-        fo3audio::SoundAt(sound,std::hypot(horizontal,dy)*FO3_UNITS_PER_METRE,pan);
+        Q230ActorSound(actor,sound);
       }
     }
     actor.responseLastTime=keyTime;

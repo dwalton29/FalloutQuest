@@ -94,7 +94,7 @@ void UpdateWaistStimpak(fo3player::Player& player,bool modal){
     const float halfLength=fo3vr::Length(stim.tip-stim.centre);
     anchor=VrPoint(gWeaponPalm[side])+fo3vr::Rotate(controller,{0,-(.035f+.55f*halfLength),-.02f});
     rotation=fo3vr::Multiply(controller,
-                              fo3vr::Axis({1,0,0},-fo3vr::Pi*.5f));
+                              fo3vr::Axis({1,0,0},fo3vr::Pi*.5f));
     if(side){inputs.r=false;inputs.fire=false;}
     else {inputs.l=false;inputs.left.armed=false;}
   }

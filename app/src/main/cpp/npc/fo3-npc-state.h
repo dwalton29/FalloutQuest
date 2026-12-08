@@ -82,6 +82,7 @@ struct RuntimeState {
   double nextManoeuvre=0,manoeuvreUntil=0,nextMeleeDecision=0;
   uint64_t equippedWeapon=0,actionSerial=0;
   std::array<float,3> lastThreat{},pathDestinationGame{};
+  bool silentInitialReload=false;
   double nextDoorQuery=0,nextDoorProbe=0,nextThink=0,nextPath=0,nextAttack=0,reloadUntil=0,lastSeen=0,deathAt=0,actionUntil=0;
   double nextStagger=0;
   double actionStart=0,lastActionTime=0,pendingHit=0,hitUntil=0; // Nonlethal authored IDLE reaction gate.

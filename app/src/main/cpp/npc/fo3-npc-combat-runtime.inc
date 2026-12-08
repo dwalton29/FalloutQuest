@@ -1,4 +1,5 @@
 #include "fo3-combat-animation.h"
+#include "audio/fo3-animation-sounds.h"
 #include "world/interaction/fo3-interaction-ray.h"
 #include "rendering/performance-capture.h"
 static void Q230ClearCombatPath(Q230ActorVisual& actor) {
@@ -199,7 +200,7 @@ static bool Q230DefendsLeader(const Q230ActorVisual& actor,const fo3pipdata::Pac
 static bool Q230StyleAllowsWeapon(const fo3weapon::Definitions::CombatStyle* style,const fo3weapon::Definition& weapon){
   return !style||style->restrictions!=(weapon.Firearm()?1u:2u);
 }
-static bool Q230SelectWeapon(Q230ActorVisual& actor,float targetRange=NAN) {
+static bool Q230SelectWeapon(Q230ActorVisual& actor,float targetRange=NAN,bool audible=true) {
   FQ_PERF_SCOPE(WeaponChoice);
   auto& p=gPlayerSession->player;
   const auto* contents=p.ContainerContents(actor.source.refFormId);
@@ -254,7 +255,7 @@ static bool Q230SelectWeapon(Q230ActorVisual& actor,float targetRange=NAN) {
   actor.animations[size_t(fo3npc::Animation::AimUp)]=actor.combatWeapons.at(form).aimVariants[0];
   actor.animations[size_t(fo3npc::Animation::AimDown)]=actor.combatWeapons.at(form).aimVariants[1];
   actor.runtime.animation=fo3npc::Animation::Aim;++actor.runtime.actionSerial;actor.lastFrame=UINT64_MAX;
-  fo3audio::SoundEvent(actor.combatWeapons.at(form).definition.equip);
+  if(audible&&equipped!=selected)Q230ActorSound(actor,actor.combatWeapons.at(form).definition.equip);
   Q6H_LOGI("NPC EQUIP actor=%08X weapon=%08X instance=%llu",actor.source.refFormId,form,(unsigned long long)selected);return true;
 }
 static void Q230ActionSounds(Q230ActorVisual& actor,double now) {
@@ -264,7 +265,7 @@ static void Q230ActionSounds(Q230ActorVisual& actor,double now) {
   const float previous=reload?float(fo3npc::ReloadClipTime(actor.runtime,clip,actor.runtime.lastActionTime)*clip.frequency+clip.start):float(actor.runtime.lastActionTime-actor.runtime.actionStart);
   const float current=reload?float(fo3npc::ReloadClipTime(actor.runtime,clip,now)*clip.frequency+clip.start):float(now-actor.runtime.actionStart);
   for(const auto& key:actor.animations[slot].textKeys)if(key.time>previous&&key.time<=current&&key.text.rfind("Sound: ",0)==0)
-    fo3audio::NamedSound(key.text.substr(7));
+    Q230ActorSound(actor,fo3animsound::Resolve(gPlayerSession->player.Definitions().pipboy,key.text));
   actor.runtime.lastActionTime=now;
 }
 // Weapon progress is independent of movement, perception and route decisions.
@@ -282,7 +283,7 @@ static bool Q230AdvanceReload(Q230ActorVisual& actor,double now){
     if(s.animation==fo3npc::Animation::Reload)s.animation=fo3npc::Animation::Aim;
     return false;
   }
-  Q230ActionSounds(actor,now);
+  if(!s.silentInitialReload)Q230ActionSounds(actor,now);
   if(now>=s.reloadUntil){
     const auto instance=owned->id;const auto form=owned->formId;
     gPlayerSession->player.ReloadActorWeapon(actor.source.refFormId,instance);
@@ -293,7 +294,7 @@ static bool Q230AdvanceReload(Q230ActorVisual& actor,double now){
   }
   return true;
 }
-static void Q230StartReload(Q230ActorVisual& actor,double now){
+static void Q230StartReload(Q230ActorVisual& actor,double now,bool silent=false){
   auto& s=actor.runtime;
   if(s.pendingAttack||s.reloadUntil>0)return;
   const auto* owned=gPlayerSession->player.ActorWeapon(actor.source.refFormId);
@@ -302,6 +303,7 @@ static void Q230StartReload(Q230ActorVisual& actor,double now){
   if(prepared==actor.combatWeapons.end())return;
   const auto& weapon=prepared->second;const auto& d=weapon.definition;
   if(!d.Firearm()||owned->loadedRounds>=d.ammoUse||d.reloadTime<=0)return;
+  s.silentInitialReload=silent;
   s.reloadUntil=now+std::max(d.reloadTime,(weapon.clips[2].stop-weapon.clips[2].start)/
                            std::max(.01f,weapon.clips[2].frequency));
   s.actionStart=s.lastActionTime=now;s.action=fo3npc::CombatAction::Reload;
@@ -560,7 +562,8 @@ static void Q230SimulateActor(Q230ActorVisual& actor,double now) {
   if(!gPlayerSession||gPlayerSession->saveBlocked||actor.runtime.offScene||actor.rigs.empty()||IsFo3LoadingVisible())return;
   auto& p=gPlayerSession->player;const auto& c=p.Definitions();auto& s=actor.runtime;
   s.teammateSneak=p.FollowsPlayerSneak(actor.source.refFormId);
-  if(!actor.stateRestored){
+  const bool entering=!actor.stateRestored;
+  if(entering){
     const auto saved=p.Snapshot().actors.find(actor.source.refFormId);
     const bool restored=saved!=p.Snapshot().actors.end();
     if(saved!=p.Snapshot().actors.end()){
@@ -611,7 +614,7 @@ static void Q230SimulateActor(Q230ActorVisual& actor,double now) {
   const auto alert=p.Snapshot().actors.find(actor.source.refFormId);
   if((alert!=p.Snapshot().actors.end()&&alert->second.alert&&!p.ActorWeapon(actor.source.refFormId))||
      (s.PackageWeaponReady()&&!s.combatWeaponForm&&now>=s.nextThink))
-    Q230SelectWeapon(actor);
+    Q230SelectWeapon(actor,NAN,!entering);
   if(p.Restrained(actor.source.refFormId)){s.speed=0;s.animation=fo3npc::Animation::Idle;return;}
   const bool reloadAdvanced=Q230AdvanceReload(actor,now);
   // Preserve an authored short hit response before selecting the next combat action.
@@ -714,7 +717,7 @@ static void Q230SimulateActor(Q230ActorVisual& actor,double now) {
       s.pendingAttack=false;s.pendingHit=s.actionUntil=0;
 #if !defined(FO3_NPC_COMBAT_HOST_TEST)
       if(starting&&!fo3worldscript::Event(actor.source.refFormId,"OnStartCombat",acquire,true))return;
-      if(starting)fo3worldscript::CombatVoice(actor.source.refFormId,acquire,"normaltocombat");
+      if(starting&&!entering)fo3worldscript::CombatVoice(actor.source.refFormId,acquire,"normaltocombat");
 #else
       (void)starting;
 #endif
@@ -771,8 +774,8 @@ static void Q230SimulateActor(Q230ActorVisual& actor,double now) {
   }
   const float dt=actor.aiLastUpdate<0?0:std::clamp(float(now-actor.aiLastUpdate),0.f,.1f);actor.aiLastUpdate=now;
   const float targetRange=std::hypot(target[0]-s.position[0],target[2]-s.position[2])*FO3_UNITS_PER_METRE;
-  const bool armed=ai.confidence!=0&&Q230SelectWeapon(actor,targetRange);
-  if(armed&&!reloadAdvanced)Q230StartReload(actor,now);
+  const bool armed=ai.confidence!=0&&Q230SelectWeapon(actor,targetRange,!entering);
+  if(armed&&!reloadAdvanced)Q230StartReload(actor,now,entering);
   if(now>=s.nextTactic){
     s.nextTactic=now+1;
     const auto damage=p.Snapshot().actorDamage.find(actor.source.refFormId);

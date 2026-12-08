@@ -119,6 +119,11 @@ static void OriginalCombatVoice(const char* path){
  p.SetScriptPlayerLocation(at.x,at.y,at.z,at.cell,at.world);
  ActorVisual actor;actor.source={ref,at.base};actor.runtime.BeginCombat(fo3player::PlayerRef);
  gQ230NpcActors={actor};++gQ230NpcResidenceRevision;fo3worldscript::ResetSpeech();fo3worldscript::SpeechTick();
+ auto& pos=gQ230NpcActors.front().runtime.position;
+ pos={gQ210Head[0]+20,gQ210Head[1],gQ210Head[2]};
+ fo3worldscript::CombatVoice(ref,fo3player::PlayerRef,"normaltocombat");
+ Check(!fo3worldscript::pendingCombatVoice.reference,"distant actor cannot reserve combat voice");
+ pos[0]=gQ210Head[0];
  for(const char* topic:{"normaltocombat","combattolost"}){
    fo3worldscript::CombatVoice(ref,fo3player::PlayerRef,topic);
    fo3worldscript::SpeechTick();
@@ -127,7 +132,7 @@ static void OriginalCombatVoice(const char* path){
    Check(fo3worldscript::AllowsPlayerDialogue()&&!fo3worldscript::SpeechLookTarget(ref),"combat bark allows interaction and independent aim");
    fo3worldscript::PauseForPlayerDialogue();
    Check(!lane.dialogue.Active()&&!p.ScriptActorTalking(ref),"interrupting a bark releases its actor");
-   fo3worldscript::seconds+=3;
+   fo3worldscript::seconds+=6;
  }
  std::cout<<"Original Evergreen Mills raider sighting and lost-target voice paths passed\n";
 }

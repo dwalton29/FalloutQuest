@@ -22,7 +22,10 @@ bool Q230LiveBounds(Q230ActorVisual& actor,std::array<float,3>& lo,std::array<fl
 bool HasFo3InteractionOccluder(float,float y,float,float,float dy,float,float length,uint32_t){if(captureCoverRays)coverRayOrigins.push_back(y);if(partialCover)return y+dy*length<.3f;return blocked||(blockSecondSightRay&&++sightRayCount==2);}
 void EndFo3Dialogue(const char*){++dialogueEnds;}
 std::vector<std::string> actionSounds;
-namespace fo3audio {void SoundEvent(uint32_t){}void NamedSound(const std::string& name) {actionSounds.push_back(name);}}
+static void Q230ActorSound(const Q230ActorVisual&,uint32_t sound){
+  if(sound==501)actionSounds.push_back("ReloadOut");
+  if(sound==502)actionSounds.push_back("ReloadIn");
+}
 static fo3anim::Matrix Q230WeaponMatrix(Q230ActorVisual& actor){auto m=fo3anim::Identity();m[12]=actor.runtime.position[0];m[13]=actor.runtime.position[1]+1;m[14]=actor.runtime.position[2];return m;}
 namespace weaponruntime {
 void EmitShot(uint64_t,uint32_t attacker,uint32_t base,const fo3weapon::Definition&,fo3vr::V,fo3vr::V,fo3vr::V,fo3vr::V,float damage){++shots;emittedDamage=damage;gPlayerSession->player.ApplyAttack(attacker,base,0x14,damage);}
@@ -40,6 +43,8 @@ static void Prepare() {
   auto& a=c.pipboy.dialogueActors[43];a.aiData.resize(20);a.aiData[0]=3;a.aiData[1]=3;
   fo3player::Item w;w.formId=10;w.name="Original weapon";w.kind=fo3player::ItemKind::Weapon;
   auto& d=w.weapon;d.valid=true;d.animation=3;d.clip=3;d.ammo=11;d.ammoUse=1;d.pellets=1;d.damage=10;d.shotsPerSecond=4;d.reloadTime=.5f;d.maxRange=1000;
+  c.pipboy.formNames["reloadout"]=501;c.pipboy.sounds[501]="ReloadOut";
+  c.pipboy.formNames["reloadin"]=502;c.pipboy.sounds[502]="ReloadIn";
   c.items[10]=w;fo3player::Item ammo;ammo.formId=11;ammo.kind=fo3player::ItemKind::Ammo;c.items[11]=ammo;
   c.actorInventories[43].entries={{10,0,1,1,1,false},{11,0,1,1,1,false}};
   gPlayerSession=std::make_unique<Session>(std::move(c));
