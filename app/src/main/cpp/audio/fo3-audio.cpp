@@ -29,6 +29,7 @@ constexpr int RadioConversationEvent=19;
 constexpr int LoadingEffectEvent=20;
 constexpr int VoiceEffectEvent=21;
 constexpr int ListenerEvent=22;
+constexpr int GunshotEvent=23;
 struct Event {
   Event() = default;
   Event(int k, uint32_t form, bool enabled, std::string editor = {})
@@ -127,7 +128,7 @@ bool Playable(const std::string &p) {
 void Push(Event e) {
   std::lock_guard<std::mutex> lock(runtime.mutex);
   if (!runtime.worker.joinable() || runtime.stop ||
-      (!runtime.lastActive && (e.kind < 6 || e.kind==11 || e.kind==16 || e.kind==VoiceEffectEvent||e.kind==ListenerEvent)))
+      (!runtime.lastActive && (e.kind < 6 || e.kind==11 || e.kind==GunshotEvent || e.kind==16 || e.kind==VoiceEffectEvent||e.kind==ListenerEvent)))
     return;
   if(e.kind==LoadingEffectEvent){
     if(e.name.empty()){
@@ -178,12 +179,13 @@ void Worker() {
   auto menuLoop = env->GetMethodID(cls,"audioMenuLoop","(Ljava/lang/String;F)V");
   auto music = env->GetMethodID(cls, "audioMusic", "(Ljava/lang/String;F)V"),
        effect = env->GetMethodID(cls, "audioEffect", "(Ljava/lang/String;FF)V"),
+       shot = env->GetMethodID(cls, "audioGunshot", "(Ljava/lang/String;FF)V"),
        broadcast =
            env->GetMethodID(cls, "audioBroadcast", "(Ljava/lang/String;II)V"),
        active = env->GetMethodID(cls, "audioActive", "(Z)V"),
        dialogue=env->GetMethodID(cls,"audioDialogue","(Ljava/lang/String;IIZ)V"),
        dialogueGain=env->GetMethodID(cls,"audioDialogueGain","(F)V");
-  if (env->ExceptionCheck() || !music || !effect || !active ||
+  if (env->ExceptionCheck() || !music || !effect || !shot || !active ||
       !broadcast || !dialogue || !dialogueGain || !menuLoop || !loadingEffect || !volumes || !movie || !layerMethod) {
     __android_log_print(ANDROID_LOG_ERROR, "FalloutQuest",
                         "AUDIO JNI bridge unavailable");
@@ -194,13 +196,13 @@ void Worker() {
   }
   auto call = [&](jmethodID method, const std::string &path, float gain,
                   bool hasGain,float pan=0) {
-    if (method == effect) {
+    if (method == effect || method == shot) {
       std::lock_guard<std::mutex> lock(runtime.mutex);
       if (!runtime.lastActive || runtime.stop)
         return;
     }
     auto str = env->NewStringUTF(path.c_str());
-    if(method==effect)
+    if(method==effect || method==shot)
       env->CallVoidMethod(runtime.activity,method,str,gain,pan);
     else if (hasGain)
       env->CallVoidMethod(runtime.activity, method, str, gain);
@@ -409,7 +411,7 @@ void Worker() {
   };
   for(const auto& entry:catalog.sounds)
     if(IsLoadingScreenEffect(entry.second.path))resolve(entry.second.path,true);
-  auto sound = [&](uint32_t id,float distance,float pan) {
+  auto sound = [&](uint32_t id,float distance,float pan,bool gunshot) {
     auto s = catalog.sounds.find(id);
     if (s == catalog.sounds.end() || s->second.path.empty() || IsLoadingScreenEffect(s->second.path)) {
       return;
@@ -420,7 +422,7 @@ void Worker() {
     if (path.empty() && missing.insert(s->second.path).second)
       __android_log_print(ANDROID_LOG_WARN, "FalloutQuest",
                           "AUDIO missing effect: %s", s->second.path.c_str());
-    call(effect,path,gain,true,pan);
+    if (!path.empty()) call(gunshot?shot:effect,path,gain,true,pan);
   };
   uint32_t cell = UINT32_MAX;
   std::string previousMusic;
@@ -670,7 +672,7 @@ void Worker() {
       continue;
     }
     uint32_t id = 0;
-    if(e.kind==16){id=catalog.Footstep(e.id&255u,e.id>>8u);} else if(e.kind==11||(e.kind==12&&e.name.empty())){id=e.id;} else if (e.kind == 5||e.kind==12) {
+    if(e.kind==16){id=catalog.Footstep(e.id&255u,e.id>>8u);} else if(e.kind==11||e.kind==GunshotEvent||(e.kind==12&&e.name.empty())){id=e.id;} else if (e.kind == 5||e.kind==12) {
       auto n = catalog.names.find(e.name);
       if (n != catalog.names.end())
         id = n->second;
@@ -691,7 +693,7 @@ void Worker() {
         if(variants.empty())resolve(asset->second.path);else for(const auto&path:variants)resolve(path);
       }
     }else if (id)
-      sound(id,e.distance,e.pan);
+      sound(id,e.distance,e.pan,e.kind==GunshotEvent);
   }
   clearLayers();
   playBroadcast({}, 0);
@@ -769,7 +771,7 @@ void Context(uint32_t cell, bool active, bool combat) {
   if (!active)
     runtime.events.erase(
         std::remove_if(runtime.events.begin(), runtime.events.end(),
-                       [](const Event &e) { return e.kind < 6 || e.kind==11 || e.kind==ListenerEvent; }),
+                       [](const Event &e) { return e.kind < 6 || e.kind==11 || e.kind==GunshotEvent || e.kind==ListenerEvent; }),
         runtime.events.end());
   runtime.events.erase(
       std::remove_if(runtime.events.begin(), runtime.events.end(),
@@ -854,6 +856,11 @@ void PreloadSound(const std::string&editorId){if(!editorId.empty())Push({12,0,fa
 void SoundEvent(uint32_t soundForm) { if(soundForm) Push({11,soundForm,true}); }
 void VoiceEffect(const std::string& request){
   if(request.rfind("@voice:",0)==0)Push({VoiceEffectEvent,0,true,request});
+}
+void Gunshot(uint32_t form,float distance,float pan) {
+  if(!form || !std::isfinite(distance) || !std::isfinite(pan))return;
+  Event event{GunshotEvent,form,true};event.distance=distance;event.pan=std::clamp(pan,-1.f,1.f);
+  Push(std::move(event));
 }
 void SoundAt(uint32_t form,float distance,float pan) {
   if(!form||!std::isfinite(distance)||distance<0||!std::isfinite(pan))return;

@@ -42,6 +42,7 @@ void Close(uint32_t base);
 void Scroll();
 void SoundEvent(uint32_t soundForm);
 void VoiceEffect(const std::string& request);
+void Gunshot(uint32_t form,float distance,float pan);
 void SoundAt(uint32_t soundForm,float distance,float pan);
 void PreloadSound(uint32_t soundForm);
 void PreloadSound(const std::string& editorId);

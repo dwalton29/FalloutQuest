@@ -3013,7 +3013,7 @@ bool ResolveFo3PlayerMotionWithGravity(float currentX,float currentZ,float desir
         FQ_PERF_SCOPE(PlayerSweep);
         fo3rigid::V stop,normal;
         if(fo3rigid::Live().SweepCapsule({currentX,initialFeet,currentZ},{*outX,initialFeet,*outZ},
-                CollisionRadiusQ712(),PLAYER_HEIGHT,stop,normal,-1.f,seconds,true)){
+                CollisionRadiusQ712(),PLAYER_HEIGHT,stop,normal,-1.f,seconds,true,true)){
             *outX=stop[0];*outZ=stop[2];
         }
     }
@@ -3044,7 +3044,7 @@ bool ResolveFo3PlayerMotionWithGravity(float currentX,float currentZ,float desir
         // or an adjacent edge instead. Upper-body clearance is checked below.
         const float from=supported?stepCeiling:feet+.002f;
         const bool hit=world.SweepCapsule({*outX,from,*outZ},{*outX,probeTarget,*outZ},radius,
-            supported?2*radius:PLAYER_HEIGHT,resolved,normal,minimumNormal);
+            supported?2*radius:PLAYER_HEIGHT,resolved,normal,minimumNormal,0,false,true);
         if(hit&&normal[1]>minimumNormal&&(!supported||resolved[1]<=stepCeiling)){
             CapsuleHitQ910 ceiling;
             if(supported&&resolved[1]>clearanceFeet+PLAYER_SKIN&&(!world.CanExpandCapsule({*outX,clearanceFeet,*outZ},radius,PLAYER_HEIGHT,

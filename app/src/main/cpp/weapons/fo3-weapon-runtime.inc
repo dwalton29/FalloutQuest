@@ -281,7 +281,7 @@ void HeldShotEffects(const fo3player::Player& p,const fo3weapon::Definition& d,V
   }
   const auto projectile=p.Definitions().weapons.projectiles.find(d.projectile);
   if(projectile!=p.Definitions().weapons.projectiles.end())flashUntil=now+projectile->second.flashDuration;
-  fo3audio::SoundEvent(d.fire3D?d.fire3D:d.fire2D);
+  fo3audio::Gunshot(d.fire3D?d.fire3D:d.fire2D,0,0);
   Pulse(1,std::clamp(d.rumbleRight,.15f,.65f));
   recoil=1;
 }
@@ -376,6 +376,12 @@ bool Hit(uint64_t instance,V origin,V direction,float limit,uint32_t base,float 
   return false;
 }
 void EmitShot(uint64_t instance,uint32_t attacker,uint32_t base,const fo3weapon::Definition&d,V muzzle,V forward,V right,V up,float shotDamage){
+  if(attacker!=fo3player::PlayerRef){
+    const V delta=muzzle-V{gQ210Head[0],gQ210Head[1],gQ210Head[2]};
+    const float horizontal=std::hypot(delta.x,delta.z),yaw=gQ210Head[3];
+    const float pan=horizontal>.001f?(delta.x*std::cos(yaw)-delta.z*std::sin(yaw))/horizontal:0;
+    fo3audio::Gunshot(d.fire3D,fo3vr::Length(delta)*FO3_UNITS_PER_METRE,pan);
+  }
   const auto& defs=gPlayerSession->player.Definitions().weapons;
   const auto q=defs.projectiles.find(d.projectile);if(q==defs.projectiles.end())return;
   const auto& projectile=q->second;

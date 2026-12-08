@@ -22,8 +22,8 @@ android {
         applicationId 'com.falloutquest.app'
         minSdk 29
         targetSdk 35
-        versionCode 422
-        versionName '0.251.0-chest-grenades'
+        versionCode 423
+        versionName '0.251.1-vr-handling-audio'
 
         ndk {
             abiFilters 'arm64-v8a'

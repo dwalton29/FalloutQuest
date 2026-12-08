@@ -41,6 +41,10 @@ int main(){
         assert(w.Pose(900,pose,&v)&&v[0]==0);
         assert(w.SweepCapsule({2,.21f,.08f},{3,.21f,.08f},.035f,.07f,hit,normal,-1,.015f));
         V angular;assert(w.Pose(900,pose,&v,&angular)&&v[0]>0&&std::abs(angular[1])>0);
+        assert(w.Grab(900,1,At(3,.2f,0),{3,.2f,0}));
+        assert(!w.SweepCapsule({2,.21f,.08f},{3,.21f,.08f},.035f,.07f,hit,normal,-1,.015f,true,true));
+        w.Release(1);
+        assert(w.SweepCapsule({2,.21f,.08f},{3,.21f,.08f},.035f,.07f,hit,normal,-1,.015f,true,true));
         w.Remove(900);
     }
     auto box=Box(.1f,.1f,.1f);box.material.restitution=0;

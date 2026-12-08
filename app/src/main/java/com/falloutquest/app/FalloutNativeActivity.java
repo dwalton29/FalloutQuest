@@ -3,6 +3,10 @@ package com.falloutquest.app;
 import android.app.NativeActivity;
 import android.media.AudioAttributes;
 import android.media.MediaPlayer;
+import android.media.SoundPool;
+import android.os.SystemClock;
+import java.util.ArrayDeque;
+import java.util.LinkedHashMap;
 import android.media.AudioManager;
 import android.media.audiofx.Equalizer;
 import android.os.Bundle;
@@ -162,14 +166,14 @@ public final class FalloutNativeActivity extends NativeActivity {
     }
     public void audioMovie(boolean muteWorld, boolean pauseMusic) {
         audio.post(() -> {
-            movieMuteWorld=muteWorld;moviePauseMusic=pauseMusic;
+            movieMuteWorld=muteWorld;moviePauseMusic=pauseMusic;updateShotVolumes();
             for(java.util.Map.Entry<MediaPlayer,Float> e:baseGains.entrySet())try{applyVolume(e.getKey(),e.getValue());}catch(IllegalStateException ignored){}
             if(music!=null)try{if(pauseMusic&&music.isPlaying())music.pause();else if(!pauseMusic&&enabled())music.start();}catch(IllegalStateException ignored){}
             if(!pauseMusic)refresh();
         });
     }
     public void audioVolumes(float master,float music,float effects,float voice) {
-        audio.post(() -> {masterVolume=master;musicVolume=music;effectsVolume=effects;voiceVolume=voice;
+        audio.post(() -> {masterVolume=master;musicVolume=music;effectsVolume=effects;voiceVolume=voice;updateShotVolumes();
             for(java.util.Map.Entry<MediaPlayer,Float> e:baseGains.entrySet())try{applyVolume(e.getKey(),e.getValue());}catch(IllegalStateException ignored){}
         });
     }
@@ -258,6 +262,72 @@ public final class FalloutNativeActivity extends NativeActivity {
         if(!tracks.isEmpty()) tracks.remove(track);
         if(track>=tracks.size()) track=0;
         if(!tracks.isEmpty()) audio.post(this::refresh);
+    }
+    // All pool operations and load callbacks run on the audio handler.
+    private static final class Shot {
+        int sample;
+        boolean ready, failed;
+        float gain, pan;
+        long requestedAt;
+    }
+    private static final class ShotStream {
+        final int id;
+        final float gain, pan;
+        ShotStream(int id,float gain,float pan){this.id=id;this.gain=gain;this.pan=pan;}
+    }
+    private SoundPool shotPool;
+    private final LinkedHashMap<String,Shot> shots=new LinkedHashMap<>(32,.75f,true);
+    private final ArrayDeque<ShotStream> shotStreams=new ArrayDeque<>();
+    private float shotGain(float gain){
+        return movieMuteWorld?0:Math.max(0,Math.min(1,gain*masterVolume*effectsVolume));
+    }
+    private void updateShotVolumes(){
+        if(shotPool==null)return;
+        for(ShotStream stream:shotStreams){
+            float v=shotGain(stream.gain);
+            shotPool.setVolume(stream.id,v*(1-Math.max(0,stream.pan)),v*(1+Math.min(0,stream.pan)));
+        }
+    }
+    private void playShot(Shot s){
+        float v=shotGain(s.gain);
+        int id=shotPool.play(s.sample,v*(1-Math.max(0,s.pan)),v*(1+Math.min(0,s.pan)),1,0,1);
+        if(id!=0){
+            if(shotStreams.size()==16)shotStreams.removeFirst();
+            shotStreams.addLast(new ShotStream(id,s.gain,s.pan));
+        }
+    }
+    public void audioGunshot(String path,float gain,float pan){
+        audio.post(() -> {
+            if(!enabled() || movieMuteWorld || path.isEmpty())return;
+            if(shotPool==null){
+                shotPool=new SoundPool.Builder().setMaxStreams(16).setAudioAttributes(
+                    new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()).build();
+                shotPool.setOnLoadCompleteListener((pool,id,status) -> {
+                    if(pool!=shotPool || !enabled())return;
+                    for(java.util.Map.Entry<String,Shot> entry:shots.entrySet()){
+                        Shot s=entry.getValue();
+                        if(s.sample!=id)continue;
+                        s.ready=status==0;s.failed=!s.ready;
+                        if(!movieMuteWorld && SystemClock.uptimeMillis()-s.requestedAt<250){
+                            if(s.ready)playShot(s);else audioEffect(entry.getKey(),s.gain,s.pan);
+                        }
+                        break;
+                    }
+                });
+            }
+            Shot s=shots.get(path);
+            if(s==null){
+                if(shots.size()>=32){
+                    String oldest=shots.keySet().iterator().next();
+                    shotPool.unload(shots.remove(oldest).sample);
+                }
+                s=new Shot();s.sample=shotPool.load(path,1);s.failed=s.sample==0;
+                shots.put(path,s);
+            }
+            s.gain=gain;s.pan=pan;s.requestedAt=SystemClock.uptimeMillis();
+            if(s.ready)playShot(s);else if(s.failed)audioEffect(path,gain,pan);
+        });
     }
     public void audioEffect(String path, float gain, float pan) {
         audio.post(() -> {
@@ -352,6 +422,8 @@ public final class FalloutNativeActivity extends NativeActivity {
     }
     private void releaseMusic() { if (music != null) { music.release(); music = null; } }
     private void stopAll() {
+        if(shotPool!=null){shotPool.release();shotPool=null;}
+        shots.clear();shotStreams.clear();
         releaseLoadingEffect();
         if (menuLoop != null) { menuLoop.release(); menuLoop = null; }
         for(DialogueVoice voice:voices)releaseDialogue(voice,true);

@@ -10,6 +10,8 @@ struct ChestGrenade {
   uint32_t form=0;
   V position{};
   Q223DynamicBody motion;
+  fo3weapon::ThrowSampleWindow swing;
+  V controller{};
   R rotation=fo3vr::Identity();
   double sampledAt=0;
 };
@@ -72,7 +74,7 @@ void UpdateChestGrenade(fo3player::Player& player,double now,bool modal) {
           !(h?inputs.r:inputs.l)) continue;
       const V palm=VrPoint(gWeaponPalm[h]);
       if (fo3vr::Length(palm-g.position)>.12f) continue;
-      g.hand=h;g.position=palm;g.motion={};g.sampledAt=now;
+      g.hand=h;g.position=palm;g.motion={};g.swing={};g.sampledAt=now;
       Pulse(h);break;
     }
     if (g.hand<0) return;
@@ -83,6 +85,8 @@ void UpdateChestGrenade(fo3player::Player& player,double now,bool modal) {
   const V palm=VrPoint(gWeaponPalm[h]);
   const float elapsed=float(now-g.sampledAt);
   if (!fo3vr::Finite(palm) || elapsed<0 || elapsed>.15f) {g={};return;}
+  const V controller=Position(h?RawPrimaryHand():RawSupportHand());
+  g.swing.Add(now,elapsed,controller-g.controller);g.controller=controller;
   Q223SampleHeldMotion(g.motion,RuntimePoint(palm),h?gQ218RightHandQuat:gQ218LeftHandQuat);
   g.sampledAt=now;g.position=palm;
   g.rotation=Rotation(h?RawPrimaryHand():RawSupportHand());
@@ -90,10 +94,7 @@ void UpdateChestGrenade(fo3player::Player& player,double now,bool modal) {
   auto free=std::find_if(thrownGrenades.begin(),thrownGrenades.end(),
                          [](const ThrownGrenade& f){return !f.serial;});
   if (free!=thrownGrenades.end() && player.ThrowEquippedGrenade(g.instance)) {
-    V velocity=VrPoint(g.motion.sampledLinearVelocity);
-    const float speed=fo3vr::Length(velocity);
-    const float limit=proj->second.speed/FO3_UNITS_PER_METRE;
-    if (speed>limit && limit>0) velocity=velocity*(limit/speed);
+    const V velocity=g.swing.Release(now,proj->second.speed/FO3_UNITS_PER_METRE);
     *free={++nextFlightSerial,g.form,gCurrentCellFormId,gExteriorWorldspaceQ1890,
            palm,{palm,velocity,VrPoint(g.motion.sampledAngularVelocity),g.rotation,proj->second.detonationTime,false}};
     fo3audio::SoundEvent(item.weapon.fire3D?item.weapon.fire3D:item.weapon.fire2D);

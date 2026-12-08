@@ -916,7 +916,7 @@ static void Q230SimulateActor(Q230ActorVisual& actor,double now) {
       if(p.FireActorWeapon(actor.source.refFormId,instance)){
         const auto right=fo3vr::Unit(fo3vr::Cross(aim,{0,1,0}));const auto up=fo3vr::Unit(fo3vr::Cross(right,aim));
         weaponruntime::EmitShot(instance,actor.source.refFormId,form,d,{muzzle[0],muzzle[1],muzzle[2]},aim,right,up,damage);
-        fo3audio::SoundEvent(d.fire3D);Q6H_LOGI("NPC FIRE actor=%08X target=%08X weapon=%08X",actor.source.refFormId,s.combatTarget,form);
+        Q6H_LOGI("NPC FIRE actor=%08X target=%08X weapon=%08X",actor.source.refFormId,s.combatTarget,form);
       }
     }else if(visible&&distance<=d.maxRange&&p.ApplyAttack(actor.source.refFormId,form,s.combatTarget,damage))
       Q6H_LOGI("NPC HIT actor=%08X target=%08X weapon=%08X damage=%.3f",actor.source.refFormId,s.combatTarget,form,damage);

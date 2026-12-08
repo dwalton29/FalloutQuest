@@ -2,6 +2,31 @@
 #include "player/fo3-vr-body.h"
 
 namespace fo3weapon {
+// Grip release can arrive a few frames after the fastest part of a swing.
+struct ThrowSampleWindow {
+  struct Sample {double end=0;fo3vr::V velocity{};};
+  std::array<Sample,16> samples{};
+  size_t next=0;
+  void Add(double now,float dt,fo3vr::V displacement) {
+    if(dt<.001f || dt>.12f || !fo3vr::Finite(displacement)) return;
+    samples[next]={now,displacement*(1/dt)};
+    next=(next+1)%samples.size();
+  }
+  fo3vr::V Release(double now,float limit) const {
+    fo3vr::V best{};
+    float fastest=0;
+    for(const auto& sample:samples){
+      const double age=now-sample.end;
+      if(age<0 || age>=.10) continue;
+      const float speed=fo3vr::Length(sample.velocity)*float(1-.5*age/.10);
+      if(speed>fastest){fastest=speed;best=fo3vr::Unit(sample.velocity)*speed;}
+    }
+    // Preserve gentle drops. Give deliberate throws more reach within the PROJ speed.
+    const float gain=1+std::clamp((fastest-.45f)/2.f,0.f,1.f);
+    return fastest>0?best*(std::min(limit,fastest*gain)/fastest):fo3vr::V{};
+  }
+};
+
 struct GrenadeFlight {
   fo3vr::V position{},velocity{},angular{};
   fo3vr::R rotation=fo3vr::Identity();
