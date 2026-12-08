@@ -746,7 +746,24 @@ bool World::CanExpandCapsule(const V& feet,float radius,float oldHeight,float ne
  // Inset the head sweep slightly so a tangent wall contact cannot block standing.
  btSphereShape shape(std::max(.01f,radius-.005f));auto from=btTransform::getIdentity(),to=from;
  from.setOrigin(B(feet)+btVector3(0,std::max(radius,oldHeight-radius),0));to.setOrigin(B(feet)+btVector3(0,newHeight-radius,0));
- struct Upward:btCollisionWorld::ClosestConvexResultCallback{using ClosestConvexResultCallback::ClosestConvexResultCallback;btScalar addSingleResult(btCollisionWorld::LocalConvexResult& r,bool world)override{const auto normal=world?r.m_hitNormalLocal:r.m_hitCollisionObject->getWorldTransform().getBasis()*r.m_hitNormalLocal;if(normal.y()>=-.01f)return 1;return ClosestConvexResultCallback::addSingleResult(r,world);}}hit(from.getOrigin(),to.getOrigin());hit.m_collisionFilterGroup=4;hit.m_collisionFilterMask=3;
+ struct Upward:btCollisionWorld::ClosestConvexResultCallback {
+     using ClosestConvexResultCallback::ClosestConvexResultCallback;
+     const btCollisionObject* held[2]{};
+     bool needsCollision(btBroadphaseProxy* proxy)const override{
+         return proxy->m_clientObject!=held[0]&&proxy->m_clientObject!=held[1]&&
+             ClosestConvexResultCallback::needsCollision(proxy);
+     }
+     btScalar addSingleResult(btCollisionWorld::LocalConvexResult& r,bool world)override{
+         const auto normal=world?r.m_hitNormalLocal:r.m_hitCollisionObject->getWorldTransform().getBasis()*r.m_hitNormalLocal;
+         if(normal.y()>=-.01f)return 1;
+         return ClosestConvexResultCallback::addSingleResult(r,world);
+     }
+ }hit(from.getOrigin(),to.getOrigin());
+ for(int hand=0;hand<2;++hand){
+     const auto entry=impl->bodies.find(Held(hand));
+     if(entry!=impl->bodies.end())hit.held[hand]=entry->second.body.get();
+ }
+ hit.m_collisionFilterGroup=4;hit.m_collisionFilterMask=3;
  impl->world.convexSweepTest(&shape,from,to,hit,.001f);return !hit.hasHit();
 }
 bool World::SweepCapsule(const V& from,const V& to,float radius,float height,V& resolved,V& normal,float minimumUpNormal,float contactSeconds,bool playerPush,bool ignoreHeld)const{

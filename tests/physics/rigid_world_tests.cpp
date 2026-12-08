@@ -48,6 +48,15 @@ int main(){
         assert(w.SweepCapsule({2,.21f,.08f},{3,.21f,.08f},.035f,.07f,hit,normal,-1,.015f,true,true));
         w.Remove(900);
     }
+    // A raised rifle beside the head must not veto a step to the right.
+    const auto rifle=WeaponId(903);
+    assert(w.Add(rifle,Box(.08f,.04f,.35f),At(.24f,1.6f,0),true));
+    assert(!w.CanExpandCapsule({.24f,0,0},.2f,1.5f,1.8f));
+    assert(w.Grab(rifle,1,At(.24f,1.6f,0),{.24f,1.6f,0}));
+    assert(w.CanExpandCapsule({.24f,0,0},.2f,1.5f,1.8f));
+    w.Release(1);
+    assert(!w.CanExpandCapsule({.24f,0,0},.2f,1.5f,1.8f));
+    w.Remove(rifle);
     auto box=Box(.1f,.1f,.1f);box.material.restitution=0;
     assert(w.Add(1,box,At(0,2,0)));M p;V v;
     w.Step(1.f/60);assert(w.Pose(1,p,&v)&&v[1]<0&&p[13]<2);

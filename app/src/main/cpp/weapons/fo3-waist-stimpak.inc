@@ -7,7 +7,7 @@ struct WaistStimpak {
   fo3weapon::Edge trigger;
   std::vector<GpuObject> parts;
   V centre{},tip{};
-  R orientation=fo3vr::Identity();
+  R orientation=fo3vr::Identity(),heldOrientation=fo3vr::Identity();
   Matrix transform=fo3anim::Identity();
   void Reset(){hand=-1;visible=false;trigger.Block();}
 };
@@ -54,6 +54,9 @@ bool PrepareWaistStimpak(const fo3player::Player& player){
   stim.centre=(high+low)*.5f;
   stim.orientation=fo3vr::FrameRotation(positive?axis:axis*-1,
       axis.y==0?V{0,1,0}:V{0,0,1},{0,0,-1},{0,1,0});
+  // The grip rig points -Z from the little finger toward the thumb in both hands.
+  stim.heldOrientation=fo3vr::FrameRotation(stim.tip-stim.centre,
+      axis.y==0?V{0,1,0}:V{0,0,1},{0,0,1},{0,1,0});
   return true;
 }
 
@@ -92,13 +95,11 @@ void UpdateWaistStimpak(fo3player::Player& player,bool modal){
     const auto controller=Rotation(side?RawPrimaryHand():RawSupportHand());
     // Grip the upper barrel and leave the needle visible below the fingers.
     const float halfLength=fo3vr::Length(stim.tip-stim.centre);
-    anchor=VrPoint(gWeaponPalm[side])+fo3vr::Rotate(controller,{0,-(.035f+.55f*halfLength),-.02f});
-    rotation=fo3vr::Multiply(controller,
-                              fo3vr::Axis({1,0,0},fo3vr::Pi*.5f));
+    anchor=VrPoint(gWeaponPalm[side])+fo3vr::Rotate(controller,{0,0,.035f+.55f*halfLength});
+    rotation=fo3vr::Multiply(controller,stim.heldOrientation);
     if(side){inputs.r=false;inputs.fire=false;}
     else {inputs.l=false;inputs.left.armed=false;}
-  }
-  rotation=fo3vr::Multiply(rotation,stim.orientation);
+  }else rotation=fo3vr::Multiply(rotation,stim.orientation);
   stim.transform=Rigid(rotation,anchor-fo3vr::Rotate(rotation,stim.centre+V{0,FLOOR_Y,SCENE_FORWARD}));
   if(side<0||!stim.trigger.Press(gQ217FingerTrigger[side]))return;
   const V needle=anchor+fo3vr::Rotate(rotation,stim.tip-stim.centre);
