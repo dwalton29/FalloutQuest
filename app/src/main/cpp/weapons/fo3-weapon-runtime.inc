@@ -1,5 +1,4 @@
 #include "audio/fo3-animation-sounds.h"
-#include "weapons/fo3-grenade-flight.h"
 // Render-thread bridge for physical weapons. Canonical state stays in Player;
 // this file owns cached presentation, transient input and physical poses only.
 namespace weaponruntime {

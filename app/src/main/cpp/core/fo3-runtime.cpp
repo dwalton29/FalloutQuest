@@ -56,6 +56,7 @@ void PauseForPlayerDialogue();
 #include "pipboy/fo3-local-map-build.h"
 #include "world/interaction/fo3-shoulder-zone.h"
 #include "weapons/fo3-weapon-asset.h"
+#include "weapons/fo3-grenade-flight.h"
 #include "weapons/fo3-weapon-hit.h"
 #include "weapons/fo3-vats-state.h"
 #include "ui/menu/fo3-menu-vats-layout.h"
