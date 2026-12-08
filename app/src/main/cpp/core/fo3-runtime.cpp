@@ -1112,6 +1112,7 @@ struct Q211PlayerRigPart {
     std::vector<float> bindExpanded;
     QActorSkin skin;
     std::vector<int> roles;
+    std::array<std::array<std::vector<size_t>,3>,2> legSlots;
     std::vector<std::string> boneNames;
 
     std::vector<uint16_t> expandedBoneIndices; // 4 per expanded vertex
@@ -12142,6 +12143,7 @@ struct Q213ArmPose {
     Vec3 shoulder{},elbow{},hand{};
     bool solved=false;
 };
+#include "player/fo3-player-gait.inc"
 void BuildVrAuthoredArms(){
     // Original rigid eye NIFs are Head-bone-local. Their bounding-box centres
     // locate the eyes, unlike the Head bone origin (near the skull base).
@@ -12455,6 +12457,17 @@ void Q211UpdatePlayerRig(bool finalPose=false) {
 
     static std::vector<Q211Delta> deltas;
     const bool scriptedPlayer=QPrepareScriptPlayerAnimation();
+    std::array<fo3vr::CrouchLeg,2> legs{};
+    for(int side=0;side<2&&!scriptedPlayer;++side){
+        const auto& bones=gPlayerLegRig.bones[side];
+        const auto offset=gPlayerLegRig.worldOffsets[side];
+        if(bones[0]<0||bones[1]<0||bones[2]<0||
+           (gPlayerSneakDrop<=.001f&&fo3vr::Length(gVrLean)<=.001f&&fo3vr::Length(offset)<=.001f))continue;
+        const auto foot=VrPoint(VrSkeletonPoint(bones[2]));
+        const auto step=fo3vr::Rotate(fo3vr::Axis({0,1,0},-gQ213TorsoYaw),offset);
+        legs[side]=fo3vr::SolvePlantedLeg(VrPoint(VrSkeletonPoint(bones[0])),VrPoint(VrSkeletonPoint(bones[1])),
+            foot,fo3vr::Rotate(gVrFootRotation,foot+step)+gVrFootOffset,gVrFootRotation);
+    }
     for (Q211PlayerRigPart& part : gQ211PlayerRigParts) {
         if (part.gpuIndex >= gQ210PlayerBody.size() ||
             part.skin.palette.empty()) {
@@ -12466,20 +12479,12 @@ void Q211UpdatePlayerRig(bool finalPose=false) {
         Q213AssignArmPoseToPart(
             part, q213LeftPose, q213RightPose, deltas);
 
-        // Keep feet at their standing floor anchors while the HMD lowers the torso.
-        if(gPlayerSneakDrop>.001f||fo3vr::Length(gVrLean)>.001f)for(const char* side:{"L","R"}){
-            const std::string prefix=std::string("Bip01 ")+side+" ";
-            const int hip=fo3anim::FindBone(gVrSkeleton,prefix+"Thigh"),knee=fo3anim::FindBone(gVrSkeleton,prefix+"Calf"),ankle=fo3anim::FindBone(gVrSkeleton,prefix+"Foot");
-            if(hip<0||knee<0||ankle<0)continue;
-            const auto foot=VrPoint(VrSkeletonPoint(ankle));
-            const auto pose=fo3vr::SolvePlantedLeg(VrPoint(VrSkeletonPoint(hip)),VrPoint(VrSkeletonPoint(knee)),
-                foot,fo3vr::Rotate(gVrFootRotation,foot)+gVrFootOffset,gVrFootRotation);
-            if(!pose.valid)continue;const auto lower=Q211Lower(prefix);
-            for(size_t b=0;b<part.boneNames.size();++b){const auto& name=part.boneNames[b];
-                if(name==lower+"thigh")deltas[b]=RuntimeDelta(pose.thigh);
-                else if(name==lower+"calf")deltas[b]=RuntimeDelta(pose.calf);
-                else if(name==lower+"foot"||name.rfind(lower+"toe",0)==0)deltas[b]=RuntimeDelta(pose.foot);
-            }
+        for(int side=0;side<2;++side){
+            const auto& pose=legs[side];
+            if(!pose.valid)continue;
+            const Q211Delta poseDeltas[]={RuntimeDelta(pose.thigh),RuntimeDelta(pose.calf),RuntimeDelta(pose.foot)};
+            for(size_t joint=0;joint<3;++joint)
+                for(size_t slot:part.legSlots[side][joint])deltas[slot]=poseDeltas[joint];
         }
         // Layer authored-finger-space curls before the already-solved hand
         // transform. Finger articulation cannot alter the canonical arm solve.
@@ -13449,6 +13454,15 @@ bool Q210EnsurePlayerBody() {
                 rig.bones = part.mesh.skinBones;
                 for(const auto& bone:rig.bones) { rig.roles.push_back(Q211BoneRole(bone.name));rig.boneNames.push_back(Q211Lower(bone.name)); }
 
+                for(int side=0;side<2;++side){
+                    const std::string prefix=side?"bip01 r ":"bip01 l ";
+                    for(size_t b=0;b<rig.boneNames.size();++b){
+                        const auto& name=rig.boneNames[b];
+                        if(name==prefix+"thigh")rig.legSlots[side][0].push_back(b);
+                        else if(name==prefix+"calf")rig.legSlots[side][1].push_back(b);
+                        else if(name==prefix+"foot"||name.rfind(prefix+"toe",0)==0)rig.legSlots[side][2].push_back(b);
+                    }
+                }
                 rig.expandedBoneIndices.reserve(
                     part.mesh.indices.size() * 4u);
                 rig.expandedBoneWeights.reserve(
@@ -13487,6 +13501,7 @@ bool Q210EnsurePlayerBody() {
     }
 
     BuildVrAuthoredArms();
+    gPlayerLegRig.Bind();
     gQ210PlayerBodyReady = !gQ210PlayerBody.empty() && gVrEyeAnchorValid && gVrArms[0].valid && gVrArms[1].valid;
     Q6H_LOGI("Q21.16 PLAYER BODY READY: ready=%d archiveMaleEntries=%zu bodyPartsFound=%zu cpuShapes=%zu gpuShapes=%zu rigParts=%zu triangles=%zu skinInstances=%zu referencedBonesAcrossParts=%zu skeletonNodes=%u skeletonNamedNodes=%zu mode=real-FO3-weighted-skinning armIK=two-bone",
              gQ210PlayerBodyReady ? 1 : 0,

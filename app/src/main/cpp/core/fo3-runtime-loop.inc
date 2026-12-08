@@ -1737,6 +1737,9 @@ private:
         const float actualDistance=std::hypot(playerPosition_.x+headOffset.x-currentCenterX,
                                               playerPosition_.z+headOffset.z-currentCenterZ);
         const bool sneaking=gPlayerSession&&gPlayerSession->player.IsSneaking();
+        gPlayerLegRig.Advance((playerPosition_.x+headOffset.x-currentCenterX)/characterScale,
+            (playerPosition_.z+headOffset.z-currentCenterZ)/characterScale,float(dt),
+            seatInput&&!gPlayerSeat.Active()&&!resetSupport,sneaking,gQ213TorsoYaw);
         const int step=fo3audio::AdvancePlayerFootsteps(actualDistance/characterScale,float(dt),walkingEnabled,sneaking);
         uint32_t material=0;
         if(step>=0 && SampleFo3PlayerFootstepSurface(playerPosition_.x+headOffset.x,

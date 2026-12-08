@@ -247,5 +247,16 @@ int main(){
   V local=Rotate(Transpose(root.rotation),controller-root.translation);
   assert(Near(local,normal.palm));
  }
+ // A planted knee must keep bending forwards on both halves of a stride.
+ // The bend-plane normal also controls the roll of the skinned boot and shin.
+ const V hip{0,.9f,0},knee{0,.45f,-.04f},ankle{};
+ for(float advance:{-.2f,0.f,.2f})for(float drop:{.12f,.4f,.6f}){
+  const V target{0,drop,advance};
+  const auto leg=SolvePlantedLeg(hip,knee,ankle,target,Identity());
+  assert(leg.valid&&Near(leg.calf.Point(ankle),target));
+  assert(Near(leg.thigh.Point(knee),leg.calf.Point(knee)));
+  assert(leg.knee.z<(hip.z+target.z)*.5f);
+  assert(Rotate(leg.thigh.rotation,{1,0,0}).x>.99f);
+ }
  std::cout<<"VR body pose, lengths, symmetry, continuity, roll and torso tests passed\n";
 }

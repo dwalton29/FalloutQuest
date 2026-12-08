@@ -22,8 +22,8 @@ android {
         applicationId 'com.falloutquest.app'
         minSdk 29
         targetSdk 35
-        versionCode 429
-        versionName '0.257.0-friendly-hits-armor-addons'
+        versionCode 430
+        versionName '0.258.0-player-leg-locomotion'
 
         ndk {
             abiFilters 'arm64-v8a'
