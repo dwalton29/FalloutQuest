@@ -56,6 +56,9 @@ inline fo3anim::Transform Root(const fo3anim::Clip& clip,double time,const fo3an
 // marker or its accumulated translation (that would move bodies off the seat).
 struct Program {
   fo3anim::Clip enter,loop,exit;
+  // Pod idles key Bip01 at the origin in seat space. Their entry endpoint
+  // supplies the stationary anchor while the child bones animate around it.
+  fo3anim::RootPolicy loopPolicy=fo3anim::RootPolicy::Furniture;
   float loopHeading=0;
   std::array<float,3> entryOrigin{};
   fo3anim::Matrix Frame(const fo3anim::Matrix& marker)const{
@@ -129,7 +132,8 @@ inline std::shared_ptr<Scene> BuildScene(const fo3pipdata::Definitions& d,uint32
           ready->Prepare();
           // Stool KFs already place their first accumulation root at the
           // FRN approach in model space. Anchor that root to the marker once.
-          if(m.reference==15)ready->entryOrigin=Root(ready->enter,0).translation;
+          if(m.reference==16)ready->loopPolicy=fo3anim::RootPolicy::SeatedAnchor;
+          if(m.reference==15||m.reference==16)ready->entryOrigin=Root(ready->enter,0).translation;
           program=std::move(ready);
         }
         return program;

@@ -24,6 +24,14 @@ bool BeginFo3PlayerSit(uint32_t reference){
  const auto index=Fo3PlayerSeatSlot(reference,true);Vec3 eye;if(!Q211FindAvatarHeadAnchor(eye))return false;
  fo3seat::Pose sit,stand;
  if(!fo3seat::TargetsFromSceneEye(gPlayerSeat.scene->slots[index],gVrSkeleton,{eye.x,eye.y,eye.z},SCENE_FORWARD,FLOOR_Y,FO3_UNITS_PER_METRE,sit,stand))return false;
+ // Convert authored game-world skin matrices to the VR scene once per seating.
+ const float u=1.f/FO3_UNITS_PER_METRE;
+ const auto origin=Q240ScenePosition({0,0,0});
+ const fo3anim::Matrix worldFromGame={u,0,0,0,0,0,-u,0,0,u,0,0,origin[0],origin[1],origin[2],1};
+ auto bindFromGame=worldFromGame;bindFromGame[12]=0;bindFromGame[13]=FLOOR_Y;bindFromGame[14]=SCENE_FORWARD;
+ fo3anim::Matrix gameFromBind;
+ if(!fo3anim::Inverse(bindFromGame,gameFromBind))return false;
+ for(auto& bone:sit.lowerBody)bone.second=fo3anim::Multiply(worldFromGame,fo3anim::Multiply(bone.second,gameFromBind));
  sit.eye=Q240ScenePosition(sit.eye);stand.eye=Q240ScenePosition(stand.eye);sit.bodyDrop/=FO3_UNITS_PER_METRE;
  return gPlayerSeat.Begin(reference,index,sit,stand,now);
 }

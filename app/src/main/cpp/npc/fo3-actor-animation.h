@@ -120,7 +120,7 @@ bool OverlayPriority(const Skeleton&,Pose& base,const Clip&,const Pose& overlay,
 bool ApplyAimDelta(Pose& weapon,const Pose& neutral,const Pose& direction,float weight);
 int FindBone(const Skeleton &skeleton, const std::string &name);
 void BindClip(const Skeleton &skeleton, const Clip &clip, Pose &pose);
-enum class RootPolicy { Locomotion, Furniture };
+enum class RootPolicy { Locomotion, Furniture, SeatedAnchor };
 enum class Playback { Sequence, Clamp };
 // Absolute sequence sampling; actor root motion is not applied to world
 // placement.

@@ -137,6 +137,7 @@ extern void PumpFo3AndroidEventsQ1860();
 #include "ui/title/fo3-title-save-pose.h"
 #include <ctime>
 #include "audio/fo3-audio.h"
+#include "audio/fo3-animation-sounds.h"
 #include "world/interaction/fo3-interaction.h"
 #include "ui/terminal/fo3-terminal-surface.h"
 #include "world/interaction/fo3-interaction-ray.h"
@@ -919,6 +920,8 @@ struct Q2400InteriorDoorState {
     std::chrono::steady_clock::time_point lastUpdate{};
     bool q2401NifAnimation=false;
     bool q2401Moving=false;
+    bool articulatedCollision=false;
+    double lastCollisionSample=-1,lastSoundSample=-1;
     std::chrono::steady_clock::time_point q2401Started{};
     fo3anim::Pose q2401Pose;
 };
@@ -2295,7 +2298,12 @@ bool BuildCpuObjects(const Fo3WorldPlacement& placement, std::vector<CpuObject>&
 
     const bool effectVolume = placement.activator.scripted && Fo3EffectModel(placement.modelPath) &&
         placement.activator.HasVolume();
-    const bool animatedVisibility=bool(q2401DoorAnimation)&&placement.baseRecordType!="DOOR";
+    const bool animatedVisibility=q2401DoorAnimation&&(placement.baseRecordType!="DOOR"||
+        std::any_of(q2401DoorAnimation->clips.begin(),q2401DoorAnimation->clips.end(),[](const auto& clip){
+            return std::any_of(clip.properties.begin(),clip.properties.end(),[](const auto& track){
+                return track.kind==fo3anim::PropertyKind::Visibility;
+            });
+        }));
 
     // Q20.12: detailed CELLs can build in parallel. Keep parsed NIFs immutable
     // behind shared_ptrs so cache lookup/insertion is thread-safe without
@@ -2901,7 +2909,7 @@ bool UploadCpuObject(CpuObject& cpu, float centerX, float centerY, float floorZ,
             gpu.geneUv[3]=std::max(gpu.geneUv[3],cpu.mesh.texcoords[i+1]);
         }
     }
-    if(gpu.scriptAnimated){
+    if(gpu.q2401DoorAnimation){
         for(int bone=gpu.q2401AnimationBone;bone>=0;bone=gpu.q2401DoorAnimation->hierarchy.bones[size_t(bone)].parent)
             gpu.scriptVisible=gpu.scriptVisible&&gpu.q2401DoorAnimation->hierarchy.bones[size_t(bone)].visible;
     }
@@ -5880,8 +5888,18 @@ bool Q2401ApplyNifDoorVisual(uint32_t refFormId,
         return false;
     for(GpuObject& object:gObjects) {
         if(!object.q2400SwingDoor||object.refFormId!=refFormId) continue;
+        int shapeBone=object.q2401AnimationBone;
+        object.scriptVisible=true;
+        for(int bone=shapeBone;bone>=0;bone=asset.hierarchy.bones[bone].parent){
+            bool visible=asset.hierarchy.bones[bone].visible;
+            for(const auto& key:state.q2401Pose.properties)if(key.bone==bone){
+                if(key.kind==fo3anim::PropertyKind::Visibility)visible=key.value[0]!=0;
+                if(bone==shapeBone&&key.kind==fo3anim::PropertyKind::Alpha)object.materialAlpha=std::clamp(key.value[0],0.f,1.f);
+            }
+            if(!visible){object.scriptVisible=false;break;}
+        }
         const auto* delta=fo3dooranim::ShapeDelta(
-            asset,state.q2401Pose,object.q2401AnimationBone);
+            asset,state.q2401Pose,shapeBone);
         if(!delta||!Q2401ModelDeltaToScene(object,*delta,object.q2400DoorTransform))
             Q2401Identity(object.q2400DoorTransform);
     }
@@ -5960,11 +5978,16 @@ bool Q2400ToggleInteriorDoor(uint32_t refFormId,float activatorX,float activator
         state.q2401NifAnimation=true;
         state.q2401Moving=true;
         state.q2401Started=Fo3GameplayNow();
+        state.lastCollisionSample=state.lastSoundSample=-1;
+        state.articulatedCollision=first->q2401DoorAnimation->collisionBone<0&&
+            !GetFo3ScriptCollisionTargets(refFormId).empty();
         state.q2401Pose={};
         const auto* clip=fo3dooranim::Sequence(*first->q2401DoorAnimation,opening);
         if(clip) fo3anim::BindClip(
             first->q2401DoorAnimation->hierarchy,*clip,state.q2401Pose);
-        if(!state.collisionDisabled||
+        if(state.articulatedCollision){
+            state.collisionSceneSerial=gQ2400DoorSceneSerial;
+        }else if(!state.collisionDisabled||
            state.collisionSceneSerial!=gQ2400DoorSceneSerial) {
             if(SetFo3DoorCollisionTransformQ2400(refFormId,nullptr,false)) {
                 state.collisionDisabled=true;
@@ -5997,17 +6020,47 @@ bool Q2400ToggleInteriorDoor(uint32_t refFormId,float activatorX,float activator
 }
 void UpdateFo3InteriorDoorsQ2400() {
     if(gPlayerSession&&!Fo3GameplayBlocked()){
-      static uint64_t sceneSerial=UINT64_MAX;
+      static const fo3player::Player* owner=nullptr;
+      static uint64_t generation=UINT64_MAX,sceneSerial=UINT64_MAX;
       static std::unordered_map<uint32_t,bool> appliedTargets;
       static bool retry=false;
       auto& player=gPlayerSession->player;
+      if(owner!=&player||generation!=player.ScriptRuntimeGeneration()){
+        owner=&player;generation=player.ScriptRuntimeGeneration();
+        for(const auto& old:gQ2400InteriorDoors){
+            const auto* object=Q2400FindSwingDoorObject(old.first);
+            if(!object)continue;
+            Q2400InteriorDoorState closed;
+            if(!object->q2401DoorAnimation){
+                Q2400ApplyDoorVisual(old.first,closed);
+            }else{
+                // The end of Close is the authored resting transform.
+                Q2401ApplyNifDoorVisual(old.first,closed,fo3dooranim::Duration(*object->q2401DoorAnimation,false));
+            }
+            SetFo3DoorCollisionTransformQ2400(old.first,nullptr,true);
+        }
+        gQ2400InteriorDoors.clear();appliedTargets.clear();sceneSerial=UINT64_MAX;
+      }
       if(retry||appliedTargets!=player.Snapshot().doorStates||sceneSerial!=gQ2400DoorSceneSerial){
+        const bool republished=sceneSerial!=gQ2400DoorSceneSerial;
         appliedTargets=player.Snapshot().doorStates;sceneSerial=gQ2400DoorSceneSerial;retry=false;
         for(const auto& target:player.Snapshot().doorStates){
           const auto door=Q2400FindSwingDoorObject(target.first);if(!door)continue;
           const auto moving=gQ2400InteriorDoors.find(target.first);
           if(moving!=gQ2400InteriorDoors.end()&&moving->second.q2401Moving){retry=true;continue;}
-          if(Q2400DoorOpen(target.first)!=target.second)Q2400ToggleInteriorDoor(target.first,gQ210Head[0],gQ210Head[2]);
+          if(republished&&door->q2401DoorAnimation&&moving==gQ2400InteriorDoors.end()){
+            auto& state=gQ2400InteriorDoors[target.first];
+            state.targetOpen=target.second;state.q2401NifAnimation=true;
+            const auto* run=player.ScriptAnimation(target.first);
+            if(run&&run->group==(target.second?"open":"close")&&fo3script::Playing(*run,player.ScriptRuntimeSeconds())){
+                const double phase=player.ScriptRuntimeSeconds()-run->started;
+                state.q2401Moving=true;state.lastSoundSample=phase;
+                state.q2401Started=Fo3GameplayNow()-std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(phase));
+                state.articulatedCollision=door->q2401DoorAnimation->collisionBone<0&&!GetFo3ScriptCollisionTargets(target.first).empty();
+            }
+          }else if(Q2400DoorOpen(target.first)!=target.second){
+            Q2400ToggleInteriorDoor(target.first,gQ210Head[0],gQ210Head[2]);
+          }
         }
       }
     }
@@ -6047,7 +6100,24 @@ void UpdateFo3InteriorDoorsQ2400() {
                 continue;
             }
 
-            if(state.q2401Moving&&elapsed+1.0e-6<duration) continue;
+            if(state.q2401Moving){
+                const auto* sequence=fo3dooranim::Sequence(asset,state.targetOpen);
+                if(sequence&&gPlayerSession&&!IsFo3LoadingVisible()){
+                    const float* origin=first->q2016PlacementMatrix+12;
+                    const float dx=origin[0]-gQ210Head[0],dz=origin[2]-gQ210Head[2];
+                    const float horizontal=std::hypot(dx,dz);
+                    const float pan=horizontal>0?(dx*std::cos(gQ210Head[3])-dz*std::sin(gQ210Head[3]))/horizontal:0;
+                    fo3animsound::Advance(gPlayerSession->player.Definitions().pipboy,*sequence,state.lastSoundSample,
+                        std::min(elapsed,duration),[&](uint32_t sound){fo3audio::SoundAt(sound,
+                        std::hypot(horizontal,origin[1]-gQ210Head[1])*FO3_UNITS_PER_METRE,pan);});
+                }
+                state.lastSoundSample=elapsed;
+                if(state.articulatedCollision&&(state.lastCollisionSample<0||elapsed-state.lastCollisionSample>=.1||elapsed>=duration)){
+                    Q2401PublishDoorCollision(*first,state);
+                    state.lastCollisionSample=elapsed;
+                }
+                if(elapsed+1.0e-6<duration)continue;
+            }
             state.q2401Moving=false;
 
             if(state.collisionDisabled) {
@@ -12457,8 +12527,11 @@ void Q211UpdatePlayerRig(bool finalPose=false) {
 
     static std::vector<Q211Delta> deltas;
     const bool scriptedPlayer=QPrepareScriptPlayerAnimation();
+    const bool podPose=gPlayerSeat.seated&&!gPlayerSeat.sitting.lowerBody.empty()&&!scriptedPlayer;
+    fo3anim::Matrix seatFromWorld{};
+    if(podPose)std::copy_n(invRoot,16,seatFromWorld.begin());
     std::array<fo3vr::CrouchLeg,2> legs{};
-    for(int side=0;side<2&&!scriptedPlayer;++side){
+    for(int side=0;side<2&&!scriptedPlayer&&!podPose;++side){
         const auto& bones=gPlayerLegRig.bones[side];
         const auto offset=gPlayerLegRig.worldOffsets[side];
         if(bones[0]<0||bones[1]<0||bones[2]<0||
@@ -12522,6 +12595,14 @@ void Q211UpdatePlayerRig(bool finalPose=false) {
                 direction[c*4]=d.x;direction[c*4+1]=d.y;direction[c*4+2]=d.z;
             }
             position[12]=origin.x;position[13]=origin.y;position[14]=origin.z;
+            if(podPose){
+                const auto source=part.skin.mapping.sources[slot];
+                const auto bone=gPlayerSeat.sitting.lowerBody.find(part.bones[source].name);
+                if(bone!=gPlayerSeat.sitting.lowerBody.end()){
+                    position=fo3anim::Multiply(seatFromWorld,bone->second);
+                    direction=position;direction[12]=direction[13]=direction[14]=0;
+                }
+            }
             if(scriptedPlayer){
                 const auto source=part.skin.mapping.sources[slot];
                 const int bone=fo3anim::FindBone(gVrSkeleton,part.bones[source].name);

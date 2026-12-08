@@ -128,6 +128,17 @@ bool Player::ScriptDoorState(uint32_t id,bool open){
       if(!group.empty()&&!QueueScriptPlayGroup(id,group,1))return false;
     }
   }
+  // Local DOOR animation is presented by the native door renderer. Keep its
+  // original duration visible to GetOpenState without queuing a second play.
+  if(catalog_->doorBases.count(reference->second.base)&&scriptAnimationDefinitions_){
+    const auto found=scriptAnimationDefinitions_->find(id);
+    if(found!=scriptAnimationDefinitions_->end())for(const auto& clip:found->second){
+      const auto group=fo3script::Lower(clip.name);
+      if(group==(open?"open":"close")&&clip.duration>0&&!clip.loop){
+        scriptAnimations_[id]={group,scriptRuntimeSeconds_,clip.duration,false};break;
+      }
+    }
+  }
   state_.doorStates[id]=open;++revision_;return true;
 }
 bool Player::QueueTerminalBack(uint32_t id){

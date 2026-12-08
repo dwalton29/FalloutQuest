@@ -369,7 +369,7 @@ bool Sample(const Skeleton &s, const Clip &c, double elapsed, Pose &p, SampleTim
     p.local[i] = s.bones[i].bind;
   const int accumulation=p.accumulation;
   if (accumulation >= 0)
-    p.local[accumulation] = rootPolicy==RootPolicy::Furniture&&retainedRoot?*retainedRoot:Transform{};
+    p.local[accumulation] = rootPolicy!=RootPolicy::Locomotion&&retainedRoot?*retainedRoot:Transform{};
   for (size_t i = 0; i < c.tracks.size(); ++i) {
     int bone = p.trackBones[i];
     if (bone < 0)
@@ -377,7 +377,7 @@ bool Sample(const Skeleton &s, const Clip &c, double elapsed, Pose &p, SampleTim
     // KF accumulation belongs to the engine's actor/world motion. FalloutQuest
     // drives the resident actor root from NAVM + collision, so reapplying this
     // track would double root translation/rotation and lift/offset the skeleton.
-    if (bone == accumulation && rootPolicy==RootPolicy::Locomotion)
+    if (bone == accumulation && rootPolicy!=RootPolicy::Furniture)
       continue;
     const float time=c.transformClocks.empty()?sequenceTime:c.transformClocks[i].LoopTime(elapsed);
     const Track &track = c.tracks[i];

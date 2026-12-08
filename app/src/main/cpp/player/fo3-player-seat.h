@@ -5,7 +5,8 @@ inline bool Usable(const fo3furniture::Slot& slot){
  const auto marker=slot.marker.reference;
  return slot.program&&!slot.sleep&&!slot.idleMarker&&(marker==11||marker==12||marker==14||marker==15||marker==16);
 }
-struct Pose {std::array<float,3> eye{};float yaw=0,bodyDrop=0;std::array<float,3> actorOrigin{};};
+struct Pose {std::array<float,3> eye{};float yaw=0,bodyDrop=0;std::array<float,3> actorOrigin{};
+ std::unordered_map<std::string,fo3anim::Matrix> lowerBody{};};
 // Quest comfort policy: commit a camera relocation only at full black.
 class State {
 public:
@@ -44,16 +45,25 @@ inline bool Targets(const fo3furniture::Slot& slot,const fo3anim::Skeleton& skel
  const auto loopRoot=program.LoopRoot(retained);
  const auto alignment=program.Frame(slot.alignment);
  auto eye=[&](const fo3anim::Clip& clip,double time,const fo3anim::Transform* root,Pose& out){
-  fo3anim::Pose pose;fo3anim::BindClip(skeleton,clip,pose);if(!fo3anim::Sample(skeleton,clip,time,pose,nullptr,fo3anim::RootPolicy::Furniture,root,fo3anim::Playback::Clamp))return false;
+  fo3anim::Pose pose;fo3anim::BindClip(skeleton,clip,pose);if(!fo3anim::Sample(skeleton,clip,time,pose,nullptr,&clip==&program.loop?program.loopPolicy:fo3anim::RootPolicy::Furniture,root,fo3anim::Playback::Clamp))return false;
   const auto local=fo3anim::Point(pose.delta[size_t(head)],bindEye);out.eye=fo3anim::Point(alignment,local);
   const auto orientation=pose.accumulation>=0?fo3anim::Multiply(alignment,fo3anim::ToMatrix(pose.local[size_t(pose.accumulation)])):alignment;
   out.actorOrigin={orientation[12],orientation[13],orientation[14]};
-  out.yaw=std::atan2(-orientation[4],orientation[5]);return true;
+  out.yaw=std::atan2(-orientation[4],orientation[5]);
+  out.lowerBody.clear();
+  if(&clip==&program.loop)out.bodyDrop=std::max(0.f,bindEye[2]-local[2]);
+  if(&clip==&program.loop&&slot.marker.reference==16){
+   for(size_t i=0;i<skeleton.bones.size();++i){
+    const auto& name=skeleton.bones[i].name;
+    if(name=="Bip01 Pelvis"||name.rfind("Bip01 Spine",0)==0||
+       (name.size()>8&&(name.rfind("Bip01 L ",0)==0||name.rfind("Bip01 R ",0)==0)&&
+        (name.compare(8,5,"Thigh")==0||name.compare(8,4,"Calf")==0||name.compare(8,4,"Foot")==0||name.compare(8,3,"Toe")==0)))
+      out.lowerBody.emplace(name,fo3anim::Multiply(alignment,pose.delta[i]));
+   }
+  }
+  return true;
  };
- if(!eye(program.loop,0,&loopRoot,sit)||!eye(program.exit,(program.exit.stop-program.exit.start)/program.exit.frequency,&retained,stand))return false;
- // Difference in original actor-space eye height drives VR leg IK.
- fo3anim::Pose pose;fo3anim::BindClip(skeleton,program.loop,pose);if(!fo3anim::Sample(skeleton,program.loop,0,pose,nullptr,fo3anim::RootPolicy::Furniture,&loopRoot))return false;
- sit.bodyDrop=std::max(0.f,bindEye[2]-fo3anim::Point(pose.delta[size_t(head)],bindEye)[2]);return true;
+ return eye(program.loop,0,&loopRoot,sit)&&eye(program.exit,(program.exit.stop-program.exit.start)/program.exit.frequency,&retained,stand);
 }
 inline bool TargetsFromSceneEye(const fo3furniture::Slot& slot,const fo3anim::Skeleton& skeleton,
     const std::array<float,3>& sceneEye,float sceneForward,float floorY,float units,Pose& sit,Pose& stand){

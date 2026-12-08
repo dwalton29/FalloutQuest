@@ -16,7 +16,7 @@ static void Check(bool b,const char* message){if(!b)throw std::runtime_error(mes
 #define Q6H_LOGI(...) ((void)0)
 std::unique_ptr<fo3player::Session> gPlayerSession;
 struct GpuObject {
- uint32_t refFormId=0;bool scriptAnimated=true,scriptVisible=true;
+ uint32_t refFormId=0;bool q2400SwingDoor=false,scriptAnimated=true,scriptVisible=true;
  std::shared_ptr<const fo3dooranim::Asset> q2401DoorAnimation;int q2401AnimationBone=1;
  float q2016PlacementMatrix[16]{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
  std::string baseRecordType{};
@@ -325,7 +325,7 @@ static void OriginalVault112Access(const char* master,const std::string& meshes)
  };
  Check(player.IsActivationParent(hatch,garageSwitch),"switch is an original activation parent");
  activate(garageSwitch);
- for(int tick=1;tick<=5;++tick){fo3worldscript::seconds=tick*.25;player.SetScriptRuntimeClock(tick*.25,.25);fo3worldscript::Actions();}
+ for(int tick=1;tick<=80&&player.ScriptOpenState(hatch)!=1;++tick){fo3worldscript::seconds=tick*.25;player.SetScriptRuntimeClock(tick*.25,.25);fo3worldscript::Actions();}
  if(player.ScriptOpenState(hatch)!=1){
    auto child=player.PrepareActivationTransaction(hatch,garageSwitch,error);
    std::cerr<<"Garage hatch state "<<player.ScriptOpenState(hatch)<<" queued parents "<<fo3worldscript::parentActivations.size()<<" original child "<<(child?"prepared":error)<<std::endl;
@@ -333,14 +333,16 @@ static void OriginalVault112Access(const char* master,const std::string& meshes)
  Check(player.ScriptOpenState(hatch)==1,"garage switch opened remote hatch");
  enter(0x18617);Check(gCurrentCellFormId==c.pipboy.targets.at(gear).cell,"entered Vault 112");
  localOpen=false;activate(panel);
- for(int tick=1;tick<=100&&player.ScriptOpenState(gear)!=1;++tick){
-   fo3worldscript::seconds=2+tick*.25;player.SetScriptRuntimeClock(fo3worldscript::seconds,.25);
+ bool opening=false;
+ const double panelStart=fo3worldscript::seconds;
+ for(int tick=1;tick<=160&&player.ScriptOpenState(gear)!=1;++tick){
+   fo3worldscript::seconds=panelStart+tick*.25;player.SetScriptRuntimeClock(fo3worldscript::seconds,.25);
    auto plan=player.PrepareReferenceEventTransaction(panel,"GameMode",0,error);
    if(!plan)std::cerr<<"vault control panel: "<<error<<std::endl;
    Check(plan&&player.CommitScriptTransaction(*plan),"original gear control script");
-   fo3worldscript::Actions();
+   fo3worldscript::Actions();opening|=player.ScriptOpenState(gear)==2;
  }
- Check(player.ScriptOpenState(gear)==1,"Vault 112 control panel opened gear door");
+ Check(opening&&player.ScriptOpenState(gear)==1,"Vault 112 gear completes its opening sequence");
  std::cout<<"Smith Casey's Garage exterior link, switch, delayed hatch, Vault 112 load door and gear control opened in original-data replay\n";
 }
 static void ActorTriggerBounds(){

@@ -466,11 +466,12 @@ void Register(){
     std::unordered_set<uint32_t> present;
     for(const auto& object:gObjects){
         if(object.refFormId)present.insert(object.refFormId);
-        if(!object.scriptAnimated||!object.q2401DoorAnimation)continue;
+        if(!object.q2401DoorAnimation||(!object.scriptAnimated&&!object.q2400SwingDoor))continue;
         const auto& asset=object.q2401DoorAnimation;
         if(registry->count(object.refFormId))continue;
         auto& definitions=(*registry)[object.refFormId];
         for(const auto& clip:asset->clips)if(!clip.DirectControllers())definitions.push_back({clip.name,clip.frequency>0?std::max(0.,double(clip.stop-clip.start)/clip.frequency):0,clip.cycle==0||clip.cycle==1});
+        if(!object.scriptAnimated)continue; // Local doors publish their pose through the door renderer.
         auto& state=animations[object.refFormId];
         if(state.asset!=asset){state={};state.asset=asset;state.visible.resize(asset->hierarchy.bones.size());
             state.hasWorldUpBillboards=std::any_of(asset->hierarchy.bones.begin(),asset->hierarchy.bones.end(),[](const auto& b){return b.billboardMode==5;});

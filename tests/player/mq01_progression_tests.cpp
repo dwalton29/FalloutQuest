@@ -1111,6 +1111,16 @@ static void Original(const char* path,const std::string& meshRoot){
     uint8_t seatMarker=0;std::array<float,3> seatedEye{},actorOrigin{};
     assert(SitInQuestFurniture(catalog.pipboy,chair,meshRoot,seatMarker,seatedEye,actorOrigin));
     const auto& placement=catalog.pipboy.targets.at(chair);
+    auto checkPod=[&](uint32_t ref,const auto& eye,const auto& origin){
+      const auto& pod=catalog.pipboy.targets.at(ref);
+      assert(std::hypot(origin[0]-pod.x,origin[1]-pod.y)<4);
+      assert(eye[2]-pod.z>140&&eye[2]-pod.z<160);
+    };
+    checkPod(chair,seatedEye,actorOrigin);
+    std::array<float,3> dadEye{},dadOrigin{};uint8_t dadMarker=0;
+    const auto dadPod=id("mq04dadpod");
+    assert(SitInQuestFurniture(catalog.pipboy,dadPod,meshRoot,dadMarker,dadEye,dadOrigin)&&dadMarker==16);
+    checkPod(dadPod,dadEye,dadOrigin);
     listened.SetScriptPlayerLocation(seatedEye[0],seatedEye[1],(seatedEye[2]+placement.z)*.5f,placement.cell,placement.world,0,&actorOrigin);
     listened.SetFurnitureUse(chair,seatMarker,3);
     const auto chairState=fo3dialogue::VariableKey(catalog.pipboy,"MQ04.PlayerInChair");
