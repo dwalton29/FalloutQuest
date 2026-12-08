@@ -107,7 +107,10 @@ assert 'requireComplete ? completeCache : ordinaryCache' in cpu
 assert 'LoadFo3StaticNifMeshes(placement.modelPath, meshes, requireComplete, referenceRoot, animatedVisibility,false,placement.modelStage)' in cpu
 assert 'referenceRoot = Fo3UsesPlacedReferenceRoot(placement.baseRecordType)' in cpu
 assert '"|reference-root" : "|authored-root"' in cpu
-assert 'animatedVisibility=bool(q2401DoorAnimation)&&placement.baseRecordType!="DOOR"' in cpu
+visibility=cpu[cpu.index("const bool animatedVisibility="):cpu.index("using Q2012CachedMeshes")]
+assert 'q2401DoorAnimation&&(placement.baseRecordType!="DOOR"||' in visibility
+assert "clip.properties.begin()" in visibility
+assert "track.kind==fo3anim::PropertyKind::Visibility" in visibility
 nif=Path('app/src/main/cpp/rendering/mesh/fo3-static-nif.cpp').read_text()
 assert 'requireComplete && (!q970SelectionReady || q970Scene.fallbackAll)' in nif
 assert 'requireComplete && (q1060ShapeObjectFailures || q1060ShapeLoadFailures)' in nif
