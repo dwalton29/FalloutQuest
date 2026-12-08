@@ -1,4 +1,5 @@
 #include "player/fo3-player-state.h"
+#include "weapons/fo3-grenade-flight.h"
 #include "dialogue/fo3-dialogue-session.h"
 #include "weapons/fo3-weapon-interaction.h"
 #include "weapons/fo3-weapon-hit.h"
@@ -433,7 +434,47 @@ void LongGunReload(fo3player::Player& p,uint32_t form){
   assert(!p.CanReloadWeapon(id)&&p.FireWeapon(id)&&p.ReloadWeapon(id));
   assert(p.Weapon(id)->loadedRounds==d.clip&&p.AmmoReserve(d.ammo)==before-d.clip-d.ammoUse);
 }
+void GrenadeFlightTest() {
+  fo3weapon::GrenadeFlight f;
+  f.position={0,1,0};f.velocity={2,1,0};f.remaining=2.5f;
+  int contacts=0;
+  const auto floor=[&](fo3vr::V origin,fo3vr::V ray,float limit,float& distance,fo3vr::V& normal) {
+    if (ray.y>=0 || origin.y > -ray.y*limit) return false;
+    distance=-origin.y/ray.y;normal={0,1,0};++contacts;return true;
+  };
+  for(int i=0;i<249;++i) {
+    assert(!fo3weapon::AdvanceGrenade(f,.01f,1,floor));
+    assert(f.position.y>=0);
+  }
+  assert(contacts>0 && f.resting && f.position.x>0);
+  assert(fo3weapon::AdvanceGrenade(f,.02f,1,floor));
+}
+void ChestSlotTest(Catalog catalog,uint32_t weaponForm,uint32_t grenadeForm) {
+  Player player(std::move(catalog));
+  assert(player.Add(grenadeForm,2) && player.Add(weaponForm,1));
+  const auto& stacks=player.Snapshot().inventory;
+  const auto grenade=std::find_if(stacks.begin(),stacks.end(),[&](const Stack& s){return s.formId==grenadeForm;})->id;
+  const auto gun=player.Snapshot().inventory.back().id;
+  assert(player.Equip(grenade) && player.Equip(gun));
+  assert(player.EquippedWeapon()->id==gun && player.EquippedGrenade()->id==grenade);
+  std::string error;
+  const auto path="/tmp/fq-grenade-"+std::to_string(getpid());
+  assert(player.Save(path,error));
+  Player restored(player.Definitions());
+  assert(restored.Restore(path,error));unlink(path.c_str());
+  assert(restored.EquippedWeapon()->id==gun && restored.EquippedGrenade()->id==grenade);
+  assert(!restored.ThrowEquippedGrenade(gun));
+  assert(restored.ThrowEquippedGrenade(grenade) && !restored.ThrowEquippedGrenade(grenade));
+  assert(restored.ItemCount(grenadeForm)==1 && restored.EquippedGrenade()->id!=grenade);
+  assert(restored.ThrowEquippedGrenade(restored.EquippedGrenade()->id));
+  assert(!restored.EquippedGrenade() && restored.EquippedWeapon()->id==gun);
+}
 int main(int argc,char**argv) {
+  GrenadeFlightTest();
+  auto grenadeCatalog=Fixture();
+  auto frag=grenadeCatalog.items.at(0x434f);frag.formId=42;frag.weapon.animation=10;
+  grenadeCatalog.items.emplace(42,frag);
+  ChestSlotTest(std::move(grenadeCatalog),0x434f,42);
   SupportMotionTests();
   UnarmedGesture();
   ReloadTests();
@@ -552,6 +593,12 @@ int main(int argc,char**argv) {
   if(argc>1) {
     Catalog c;std::string error;
     assert(LoadCatalog(argv[1],c,error));
+    const auto fragId=c.pipboy.formNames.at("weapgrenadefrag");
+    const auto& grenade=c.items.at(fragId).weapon;
+    assert(grenade.HandGrenade());
+    const auto& projectile=c.weapons.projectiles.at(grenade.projectile);
+    assert(projectile.TimedGrenade() && projectile.detonationTime==2.5f && c.explosions.count(projectile.explosion));
+    ChestSlotTest(c,c.pipboy.formNames.at("weapbbgun"),fragId);
     ManualLongGunTests(c);
     CartonAndBat(c,c.pipboy.formNames.at("weapbbgun"),c.pipboy.formNames.at("weapbaseballbat"));
     for(const auto* name:{"cg02weapbbgun","weapuniqueblackbartsbbgun"})

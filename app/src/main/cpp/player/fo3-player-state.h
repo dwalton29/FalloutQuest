@@ -873,6 +873,8 @@ public:
   bool Equip(uint64_t stackId,bool scripted=false);
   bool Unequip(uint64_t stackId);
   const Stack *Weapon(uint64_t id) const;
+  const Stack *EquippedGrenade() const;
+  bool ThrowEquippedGrenade(uint64_t id);
   const Stack *EquippedWeapon() const;
   int32_t AmmoReserve(uint32_t ammo) const;
   bool PickupWeapon(uint32_t reference);

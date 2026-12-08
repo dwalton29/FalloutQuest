@@ -251,7 +251,8 @@ uint32_t Crc(const Bytes &bytes) {
 }
 bool Amount(float n) { return std::isfinite(n) && n > 0; }
 bool Conflicts(const Item &a, const Item &b) {
-  return (a.kind == ItemKind::Weapon && b.kind == ItemKind::Weapon) ||
+  return (a.kind == ItemKind::Weapon && b.kind == ItemKind::Weapon &&
+          a.weapon.HandGrenade() == b.weapon.HandGrenade()) ||
          (a.kind == ItemKind::Armour && b.kind == ItemKind::Armour &&
           (a.bipedMask & b.bipedMask));
 }

@@ -4,7 +4,7 @@
 
 namespace fqspacewarp {
 // Weapon parts may share an uploaded shape across several placements in one frame.
-enum class PlacementKind : uint8_t { Scene, Weapon, SpareMagazine, EjectedMagazine, ShaderAddon, WaistStimpak, Projectile };
+enum class PlacementKind : uint8_t { Scene, Weapon, SpareMagazine, EjectedMagazine, ShaderAddon, WaistStimpak, Projectile, ChestGrenade };
 
 struct Placement {
     PlacementKind kind=PlacementKind::Scene;

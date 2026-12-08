@@ -107,7 +107,7 @@ void Decode(Definitions&o,const std::string&t,uint32_t id,const std::vector<uint
     }
     if(k=="MODL")model=fo3esm::ZString(b,n);
     if(k=="NAM1")q.flashModel=fo3esm::ZString(b,n);
-    if(t=="PROJ"&&k=="DATA"&&n>=68){q.flags=fo3esm::ReadU16(b);q.type=fo3esm::ReadU16(b+2);q.gravity=fo3esm::ReadF32(b+4);q.speed=fo3esm::ReadF32(b+8);q.range=fo3esm::ReadF32(b+12);q.explosion=fo3esm::ReadU32(b+36);q.flashDuration=fo3esm::ReadF32(b+44);q.impactForce=fo3esm::ReadF32(b+52);valid=true;}
+    if(t=="PROJ"&&k=="DATA"&&n>=68){q.flags=fo3esm::ReadU16(b);q.type=fo3esm::ReadU16(b+2);q.gravity=fo3esm::ReadF32(b+4);q.speed=fo3esm::ReadF32(b+8);q.range=fo3esm::ReadF32(b+12);q.detonationTime=fo3esm::ReadF32(b+32);q.explosion=fo3esm::ReadU32(b+36);q.flashDuration=fo3esm::ReadF32(b+44);q.impactForce=fo3esm::ReadF32(b+52);valid=true;}
     if(t=="GMST"&&k=="DATA"&&n==4){
       if(editor=="iVatsTargetAngle"){
         const auto angle=fo3esm::ReadU32(b);if(angle>0&&angle<=90)o.vats.targetAngle=int(angle);

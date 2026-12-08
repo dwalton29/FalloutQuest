@@ -2477,7 +2477,7 @@ bool TraceFo3WorldSurface(float ox,float oy,float oz,float dx,float dy,float dz,
       if(ref&&(ref==ignoreReference||ref==ignoreTarget))return;
       float hit=nearest;
       if(!fo3interaction::Surface(origin,direction,{tri.a.x,tri.a.y,tri.a.z},{tri.b.x,tri.b.y,tri.b.z},{tri.c.x,tri.c.y,tri.c.z},hit))return;
-      if(!found||hit<nearest||(hit==nearest&&ref<out->reference)){found=true;nearest=hit;*out={ref,hit};}
+      if(!found||hit<nearest||(hit==nearest&&ref<out->reference)){found=true;nearest=hit;*out={ref,hit,{tri.normal.x,tri.normal.y,tri.normal.z}};}
     };
     for(auto index:gInteractionLargeTriangles)consider(index);
     // Walk only ray-crossed XZ buckets, rather than a range-sized rectangle.

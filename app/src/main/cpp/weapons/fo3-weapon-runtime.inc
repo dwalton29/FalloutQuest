@@ -1,4 +1,5 @@
 #include "audio/fo3-animation-sounds.h"
+#include "weapons/fo3-grenade-flight.h"
 // Render-thread bridge for physical weapons. Canonical state stays in Player;
 // this file owns cached presentation, transient input and physical poses only.
 namespace weaponruntime {
@@ -479,6 +480,7 @@ void DrawModel(Model&m,fqspacewarp::Placement placement,const Matrix&root,bool a
   }
 }
 #include "fo3-waist-stimpak.inc"
+#include "fo3-chest-grenade.inc"
 void DrawFlash(Model&m,uint64_t instance,bool alpha){
   auto transform=fo3anim::Multiply(pose,GameRigid(m.asset.nodes.bindGlobal[m.asset.muzzleNode]));
   auto offset=fo3anim::Identity();offset[13]=-FLOOR_Y;offset[14]=-SCENE_FORWARD;transform=fo3anim::Multiply(transform,offset);
@@ -649,7 +651,7 @@ bool WeaponHeld(){return weaponruntime::held;}
 // switch to Pip-Boy focus and retire its reload state.
 bool WeaponReloadActive(){
   const auto* gun=gPlayerSession?gPlayerSession->player.EquippedWeapon():nullptr;
-  return weaponruntime::stim.hand>=0||weaponruntime::support||weaponruntime::handReload||weaponruntime::animatedReload||fo3weapon::ReloadOwnsLeftHand(weaponruntime::magazine,
+  return weaponruntime::chestGrenade.hand>=0||weaponruntime::stim.hand>=0||weaponruntime::support||weaponruntime::handReload||weaponruntime::animatedReload||fo3weapon::ReloadOwnsLeftHand(weaponruntime::magazine,
     weaponruntime::charging,weaponruntime::held,
     gun&&gun->needsAction&&!gPlayerSession->player.Definitions().items.at(gun->formId).weapon.CartonReload());
 }
@@ -660,6 +662,8 @@ void WeaponPersistWorld(){
 void WeaponShutdown(){
   using namespace weaponruntime;WeaponPersistWorld();for(const auto&e:world)fo3rigid::Live().Remove(fo3rigid::WeaponId(e.first));if(active)fo3rigid::Live().Remove(fo3rigid::WeaponId(active));for(auto&e:models){Q74DeleteGpuObjects(e.second.objects);Q74DeleteGpuObjects(e.second.flash);Q74DeleteGpuObjects(e.second.looseAmmo);Q74DeleteGpuObjects(e.second.projectileParts);}models.clear();world.clear();
   Q74DeleteGpuObjects(stim.parts);stim={};
+  for(auto& mesh:grenadeMeshes)Q74DeleteGpuObjects(mesh.second.parts);
+  grenadeMeshes.clear();chestGrenade={};thrownGrenades={};
   active=0;held=false;stowAccess.Reset();zonesReady=false;holsterSlots[0]=holsterSlots[1]=0;RetireReload();inputs={};flights={};ejectUntil=flashUntil=last=0;ammoText[0]=0;fo3ammoui::Shutdown();
 }
 void WeaponRender(bool alpha){
@@ -672,6 +676,13 @@ void WeaponRender(bool alpha){
     const auto transform=Rigid(rotation,f.position-fo3vr::Rotate(rotation,{0,FLOOR_Y,SCENE_FORWARD}));
     for(auto& shape:model->second.projectileParts)
       DrawWeaponPart(shape,transform,alpha,{PlacementKind::Projectile,f.serial});
+  }
+  if(chestGrenade.instance)RenderGrenade(p.Definitions().items.at(chestGrenade.form).model,chestGrenade.position,
+      chestGrenade.rotation,alpha,{PlacementKind::ChestGrenade,chestGrenade.instance});
+  for(const auto& f:thrownGrenades)if(f.serial){
+    const auto& item=p.Definitions().items.at(f.form);
+    RenderGrenade(p.Definitions().weapons.projectiles.at(item.weapon.projectile).model,f.flight.position,f.flight.rotation,
+                  alpha,{PlacementKind::Projectile,f.serial});
   }
   if(stim.visible)for(auto& part:stim.parts)
     DrawWeaponPart(part,stim.transform,alpha,{PlacementKind::WaistStimpak,stim.form});
@@ -722,7 +733,7 @@ void WeaponRender(bool alpha){
 void WeaponUpdate(double now,bool backButton,bool modal){
   using namespace weaponruntime;
   // Never turn masked held grips into a synthetic release/drop after pause.
-  if(gFo3GameplayInputSuppressed){stim.Reset();cartonNearSince=-1;last=now;return;}
+  if(gFo3GameplayInputSuppressed){chestGrenade={};stim.Reset();cartonNearSince=-1;last=now;return;}
   if(!gWeaponPalmValid[0]||!gWeaponPalmValid[1]){cartonNearSince=-1;handReload={};}
   if(!fo3weapon::ManualReloadEnabled()){handReload={};magazine=charging=false;}
   else if(animatedReload){animatedReload={};reloadHandWeight=0;}
@@ -739,7 +750,7 @@ void WeaponUpdate(double now,bool backButton,bool modal){
   auto*s=p.EquippedWeapon();
   if(!s||s->id!=active){if(active&&!world.count(active))fo3rigid::Live().Remove(fo3rigid::WeaponId(active));active=s?s->id:0;held=false;inside=false;stowAccess.Reset();RetireReload();trigger={};motion={};if(s)Log("EQUIP",s->id,s->formId);}
   if(sceneX!=gSceneCenterXQ1730||sceneY!=gSceneCenterYQ1730||sceneZ!=gSceneFloorZQ1730){
-    RetireReload();WeaponPersistWorld();for(const auto& e:world)fo3rigid::Live().Remove(fo3rigid::WeaponId(e.first));world.clear();flights={};
+    RetireReload();WeaponPersistWorld();for(const auto& e:world)fo3rigid::Live().Remove(fo3rigid::WeaponId(e.first));world.clear();flights={};thrownGrenades={};chestGrenade={};
     sceneX=gSceneCenterXQ1730;sceneY=gSceneCenterYQ1730;sceneZ=gSceneFloorZQ1730;
   }
   // Cache owned and saved-world resources independently of trigger events.
@@ -756,14 +767,17 @@ void WeaponUpdate(double now,bool backButton,bool modal){
   // Flights are owned by the world, not by whether VR hands can use a weapon.
   // Run after scene-origin retirement, including during Pip-Boy and holster focus.
   if(frame.advanceProjectiles)AdvanceFlights(dt);
+  if(frame.advanceProjectiles)AdvanceGrenades(p,dt);
+  s=p.EquippedWeapon();
   if(blocked){
-    stim.Reset();
+    chestGrenade={};stim.Reset();
     if(held){if(active)fo3rigid::Live().Remove(fo3rigid::WeaponId(active));held=false;if(s)Log("HOLSTER FOCUS",s->id,s->formId);}
     RetireReload();inside=false;stowAccess.Reset();
     if(s&&gQ210PlayerBodyReady){Zones();const auto model=models.find(s->formId);pose=HolsterPose(p.Definitions().items.at(s->formId).weapon,model!=models.end()&&model->second.ready?&model->second:nullptr);}
     for(int hand=0;hand<2;hand++){gQ220Grab[hand].grabUntil=-1;gQ220Grab[hand].previousGrip=gQ217FingerGrip[hand];}return;
   }
   Zones();
+  UpdateChestGrenade(p,now,modal);
   UpdateWaistStimpak(p,modal);
   s=p.EquippedWeapon(); // Aid use commits a new player snapshot.
   bool physicsAdvanced=false;
@@ -793,7 +807,7 @@ void WeaponUpdate(double now,bool backButton,bool modal){
       pose=fo3anim::Multiply(raw,rawToWeapon);
       const auto rawSupport=RawSupportHand();
       const V right=Point(raw,rawPalmLocal),left=support?Point(rawSupport,rawSupportPalmLocal):VrPoint(gWeaponPalm[0]);
-      const bool tracked=stim.hand!=0&&gWeaponPalmValid[0]&&fo3vr::Finite(left);
+      const bool tracked=chestGrenade.hand!=0&&stim.hand!=0&&gWeaponPalmValid[0]&&fo3vr::Finite(left);
       const auto reloadFamily=m->asset.ReloadInteraction(d);
       if(support&&(!tracked||!inputs.left.armed)){
         support=false;Log("SUPPORT RELEASE",s->id,s->formId);
@@ -1001,9 +1015,9 @@ void WeaponUpdate(double now,bool backButton,bool modal){
   if(!physicsAdvanced)Q223AdvanceDynamicBodies();
   {
     FQ_PERF_SCOPE(LooseGrab);
-    if(stim.hand!=0&&!support&&!magazine&&!handReload&&!charging&&!animatedReload)Q220UpdateLooseGrab(0,gWeaponPalmValid[0],gWeaponPalm[0],gQ218LeftHandQuat,gQ217FingerGrip[0],!modal);
+    if(chestGrenade.hand!=0&&stim.hand!=0&&!support&&!magazine&&!handReload&&!charging&&!animatedReload)Q220UpdateLooseGrab(0,gWeaponPalmValid[0],gWeaponPalm[0],gQ218LeftHandQuat,gQ217FingerGrip[0],!modal);
     else {gQ220Grab[0].grabUntil=-1;gQ220Grab[0].previousGrip=gQ217FingerGrip[0];}
-    if(stim.hand!=1&&!held)Q220UpdateLooseGrab(1,gWeaponPalmValid[1],gWeaponPalm[1],gQ218RightHandQuat,gQ217FingerGrip[1],!modal);
+    if(chestGrenade.hand!=1&&stim.hand!=1&&!held)Q220UpdateLooseGrab(1,gWeaponPalmValid[1],gWeaponPalm[1],gQ218RightHandQuat,gQ217FingerGrip[1],!modal);
     else {gQ220Grab[1].grabUntil=-1;gQ220Grab[1].previousGrip=gQ217FingerGrip[1];}
   }
   s=p.EquippedWeapon();ammoText[0]=0;if(s&&held&&p.Definitions().items.at(s->formId).weapon.Firearm()){

@@ -26,9 +26,24 @@ const Stack *Player::Weapon(uint64_t id) const {
 }
 const Stack *Player::EquippedWeapon() const {
   for (const auto &s : state_.inventory)
-    if (s.equipped && catalog_->items.at(s.formId).kind == ItemKind::Weapon)
+    if (s.equipped && catalog_->items.at(s.formId).kind == ItemKind::Weapon &&
+        !catalog_->items.at(s.formId).weapon.HandGrenade())
       return &s;
   return nullptr;
+}
+const Stack *Player::EquippedGrenade() const {
+  for (const auto& stack : state_.inventory)
+    if (stack.equipped && catalog_->items.at(stack.formId).weapon.HandGrenade()) return &stack;
+  return nullptr;
+}
+bool Player::ThrowEquippedGrenade(uint64_t id) {
+  const auto* grenade=EquippedGrenade();
+  if (!grenade || grenade->id!=id) return false;
+  const auto form=grenade->formId;
+  if (!Remove(id,1)) return false;
+  for (const auto& stack : state_.inventory)
+    if (stack.formId==form && !stack.equipmentLocked) { Equip(stack.id); break; }
+  return true;
 }
 int32_t Player::AmmoReserve(uint32_t ammo) const {
   const auto item = catalog_->items.find(ammo);

@@ -2,6 +2,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <cmath>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -21,6 +22,7 @@ struct Definition {
   std::string embeddedNode;
   bool valid=false;
   bool Automatic() const {return flags&2;}
+  bool HandGrenade() const {return valid && animation==10 && projectile;}
   bool Firearm() const {return valid&&animation>=3&&animation<=9&&ammo&&clip&&ammoUse&&pellets;}
   bool LongGun() const {return animation>=5&&animation<=9;}
   bool TwoHandMelee() const {return valid&&animation==2;}
@@ -38,6 +40,8 @@ struct Projectile {
   float gravity=0,speed=0,range=0,flashDuration=0,impactForce=0;
   uint32_t explosion=0;
   std::string model,flashModel;
+  float detonationTime=0;
+  bool TimedGrenade() const {return type==2 && (flags&2) && explosion && std::isfinite(detonationTime) && detonationTime>0;}
   bool DirectFire() const {return (type==1||type==4)&&!explosion&&range>0;}
   bool ImpactMissile() const {return type==1 && flags==2 && explosion && speed>0 && range>0;}
   bool Hitscan() const {return (flags&1)!=0;}
