@@ -137,6 +137,10 @@ int main(int argc, char **argv) {
             "original ESM audio decodes");
       check(c.sounds.size() == 1583 && c.music.size() == 31,
             "original catalog counts");
+      check(c.MusicForCell(0x244be)=="music/tranquilitylane/" &&
+            c.MusicForCell(0x24510)==c.MusicForCell(0x244aa) &&
+            c.MusicForCell(0x244cf)!=c.MusicForCell(0x244be),
+            "Tranquility Lane world score, houses and authored cell override");
       fo3audio::Listener ear;
       ear.cell=0x3a35;ear.hour=12; // Moriarty's Saloon
       const auto& sources=c.placements.at(ear.cell);

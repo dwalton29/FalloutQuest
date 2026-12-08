@@ -40,6 +40,11 @@ std::string Catalog::MusicForCell(uint32_t id, bool combat) const {
   // Only the exterior exploration fallback is enabled in this milestone.
   // Interior music without an explicit XCMO is left silent rather than guessed.
   if (!cell->second.hasMusic && !(cell->second.flags & 1)) {
+    auto world = worldMusic.find(cell->second.world);
+    if (world != worldMusic.end()) {
+      auto track = music.find(world->second);
+      return track == music.end() ? std::string{} : track->second;
+    }
     auto name = names.find("DefaultExplore");
     if (name != names.end())
       musicId = name->second;
@@ -109,7 +114,7 @@ bool LoadCatalog(const std::string &path, Catalog &out, std::string &error) {
       }
       if (n > end - at - 24)
         return false;
-      const bool selected = refs ? type=="REFR" : type=="REGN" || type=="WTHR" ||
+      const bool selected = refs ? type=="REFR" : type=="WRLD" || type=="REGN" || type=="WTHR" ||
           type == "SOUN" || type == "MUSC" || type == "ASPC" ||
           type == "CELL" || type == "DOOR" || type == "CONT" ||
           type == "WEAP" || type == "ARMO" || type == "AMMO" ||
@@ -163,6 +168,7 @@ bool LoadCatalog(const std::string &path, Catalog &out, std::string &error) {
         Sound sound;
         Object object;
         Cell cell;
+        cell.world = world;
         std::string name, filename;
         uint32_t ambient = 0;
         fo3esm::WalkSubrecords(bytes, [&](const char *tag, const uint8_t *p,
@@ -210,6 +216,7 @@ bool LoadCatalog(const std::string &path, Catalog &out, std::string &error) {
             }
             if (t == "QNAM" || (type == "DOOR" && t == "ANAM"))
               object.close = form;
+            if (type == "WRLD" && t == "ZNAM") catalog.worldMusic[id] = form;
             if (t == "XCMO") {
               cell.music = form;
               cell.hasMusic = true;
@@ -235,7 +242,7 @@ bool LoadCatalog(const std::string &path, Catalog &out, std::string &error) {
         else if (type == "ASPC")
           catalog.spaces[id] = ambient;
         else if(type=="REGN"){if(!region.sounds.empty())catalog.regions[id]=std::move(region);}
-        else if(type!="WTHR")
+        else if(type!="WTHR" && type!="WRLD")
           catalog.objects[id] = object;
       }
       at += 24 + n;

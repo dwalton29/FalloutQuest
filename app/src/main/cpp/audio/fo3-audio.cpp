@@ -345,6 +345,7 @@ void Worker() {
       recentFiles.pop_front();
     return path;
   };
+  std::vector<std::string> musicFiles;
   auto resolve = [&](std::string path,bool forLoading=false) {
     if (path.rfind("@voice:", 0) == 0)
       path = voicePath(path);
@@ -380,6 +381,7 @@ void Worker() {
       path.c_str(),sourceArchive.c_str(),bytes.size(),bytes.size()>=4&&std::memcmp(bytes.data(),"OggS",4)==0);
 
     auto protectedFile = [&](const std::string &target) {
+      if (std::find(musicFiles.begin(),musicFiles.end(),target)!=musicFiles.end())return true;
       if (target == dialogueFiles[0] || target == dialogueFiles[1] ||
           std::find(recentFiles.begin(), recentFiles.end(), target) !=
               recentFiles.end())
@@ -619,11 +621,23 @@ void Worker() {
         auto relative = dead?std::string{}:cell==TitleCell?std::string("music/special/maintitle.mp3"):catalog.MusicForCell(cell,e.combat);
         if (relative != previousMusic) {
           previousMusic = relative;
+          musicFiles.clear();
           std::string playlist;
           for (auto &choice : choices(relative)) {
             auto path = Loose(choice);
             if (!path.empty())
               playlist += path + '\n';
+          }
+          // Some original music types also ship as archived sound effects.
+          if (playlist.empty() && relative.rfind("music/",0)==0 && relative.back()=='/') {
+            const auto folder="sound/fx/mus/"+relative.substr(6);
+            for (const auto& choice : choices(folder)) {
+              auto path=resolve(choice);
+              if (!path.empty()) {
+                musicFiles.push_back(path);
+                playlist+=path+'\n';
+              }
+            }
           }
           if (!relative.empty() && playlist.empty())
             __android_log_print(

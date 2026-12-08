@@ -344,6 +344,7 @@ inline Fo3ImageSpace BlendImage(const TimeOfDayRuntime& runtime,
         if (weights.w[i] > weights.w[dominant]) dominant = i;
     }
     out.weatherDayImadFormId = runtime.weather.imad[dominant];
+    out.weatherReplacesSaturation = runtime.endpointImage[dominant].weatherReplacesSaturation;
     out.valid = runtime.baseImage.valid;
     return out;
 }

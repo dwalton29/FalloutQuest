@@ -14,6 +14,7 @@ namespace fo3imad {
 struct ScalarCurve {
     bool present = false;
     float value = 0.0f;
+    float initialValue = 0.0f;
     float time = 0.0f;
     uint32_t keys = 0u;
 };
@@ -41,6 +42,7 @@ struct WeatherImad {
     ScalarCurve sunlightScaleMult, sunlightScaleAdd;
     ScalarCurve skyScaleMult, skyScaleAdd;
     ScalarCurve saturationMult, saturationAdd;
+    bool replacesSaturation = false;
     ScalarCurve brightnessMult, brightnessAdd;
     ScalarCurve contrastMult, contrastAdd;
     ColorCurve tint;
@@ -58,12 +60,17 @@ inline void ReadScalarCurve(const uint8_t* bytes, uint32_t size,
     if (!bytes || size < 8u) return;
     float bestTime = -1.0e30f;
     float bestValue = 0.0f;
+    float earliestTime = 1.0e30f;
     uint32_t keys = 0u;
     for (uint32_t pos = 0u; pos + 8u <= size; pos += 8u) {
         const float time = fo3esm::ReadF32(bytes + pos);
         const float value = fo3esm::ReadF32(bytes + pos + 4u);
         if (!std::isfinite(time) || !std::isfinite(value)) continue;
         ++keys;
+        if (time < earliestTime) {
+            earliestTime = time;
+            out.initialValue = value;
+        }
         if (time >= bestTime) {
             bestTime = time;
             bestValue = value;
@@ -160,6 +167,14 @@ inline bool LoadWeatherImad(uint32_t formId, WeatherImad& out) {
         else if (std::memcmp(type, "TNAM", 4u) == 0) ReadColorCurve(bytes, size, out.tint);
     });
 
+    // A constant IMAD uses time zero. Later keys can describe a return
+    // to neutral, even though the modifier itself is not animated.
+    out.replacesSaturation = !(out.flags & 1u) && out.saturationMult.present &&
+                             out.saturationMult.initialValue == 0.f;
+    if (out.replacesSaturation) {
+        out.saturationMult.value = out.saturationMult.initialValue;
+        out.saturationAdd.value = out.saturationAdd.initialValue;
+    }
     out.valid = true;
     return true;
 }
@@ -188,6 +203,7 @@ inline bool ApplyWeatherImad(Fo3ImageSpace& image,const WeatherImad& modifier) {
     using namespace fo3env;
     if (!image.valid || !modifier.valid) return false;
 
+    image.weatherReplacesSaturation=modifier.replacesSaturation;
     const float beforeBlur = image.hdrBlurRadius;
     const float beforeThreshold = image.hdrBrightClamp;
     const float beforeScale = image.hdrBrightScale;

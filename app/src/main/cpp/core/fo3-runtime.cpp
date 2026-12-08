@@ -12308,10 +12308,11 @@ bool Q211FindAvatarHeadAnchor(Vec3& out) {
 }
 
 bool PlayerWearsFo3Pipboy(const fo3player::Player& player) {
-    if(!player.Snapshot().inCharGen)return true;
+    // Older gameplay saves carry the device without an equipped flag.
+    const bool requireEquipped=player.Snapshot().inCharGen;
     for(const auto& stack:player.Snapshot().inventory) {
         const auto item=player.Definitions().items.find(stack.formId);
-        if(stack.equipped&&item!=player.Definitions().items.end()&&
+        if((stack.equipped||!requireEquipped)&&stack.count>0&&item!=player.Definitions().items.end()&&
            item->second.kind==fo3player::ItemKind::Armour&&
            (item->second.bipedMask&fo3appearance::PipboySlot))return true;
     }
@@ -15846,6 +15847,8 @@ void Q1280CompositeEyePostQ1280(GLuint swapchainFbo, GLsizei width, GLsizei heig
     glActiveTexture(GL_TEXTURE0);
     const Fo3ImageSpace& image = GetFo3ImageSpace();
     auto scriptImage=fo3worldscript::Presentation();
+    if (!gFo3Environment.interior && image.valid && image.weatherReplacesSaturation)
+        scriptImage.saturation *= image.cinematicSaturation;
     if(Fo3PlayerDead()){
         scriptImage={};
         scriptImage.saturation=0;

@@ -23,6 +23,7 @@ struct Cell {
   uint32_t music = 0, space = 0;
   uint8_t flags = 0;
   bool hasMusic = false;
+  uint32_t world = 0;
 };
 struct RegionSound { uint32_t form,weatherMask,chance; };
 struct SoundRegion {
@@ -45,6 +46,7 @@ struct Catalog {
   std::unordered_map<std::string, uint32_t> names;
   std::unordered_map<uint32_t, Object> objects;
   std::unordered_map<uint32_t, Cell> cells;
+  std::unordered_map<uint32_t, uint32_t> worldMusic;
   std::unordered_map<uint32_t, uint32_t> spaces;
   std::unordered_map<uint32_t,uint32_t> spaceRegions,weatherMasks;
   std::unordered_map<uint32_t,std::vector<uint32_t>> weatherLoops;

@@ -2327,7 +2327,7 @@ private:
                         sessionState_==XR_SESSION_STATE_FOCUSED);
                     fqperf::Scope pipboyUpdate(fqperf::PipboyUpdate);
                     UpdateFo3Pipboy(gStereoFrame,gameplaySeconds,pipHead.m,
-                        gVrPipTracking.Step(gSceneReady&&!weaponInHand&&!(Fo3LockpickFocus()||Fo3TerminalFocus())&&!Fo3LevelUpFocus(),IsFo3LoadingVisible(),sessionState_==XR_SESSION_STATE_FOCUSED,
+                        gVrPipTracking.Step(gSceneReady&&gPipAppearanceWorn&&!weaponInHand&&!(Fo3LockpickFocus()||Fo3TerminalFocus())&&!Fo3LevelUpFocus(),IsFo3LoadingVisible(),sessionState_==XR_SESSION_STATE_FOCUSED,
                             headTracking,{gripHandPoseValid_[0],gripHandTracked_[0]},{handPoseValid_[0],pipLeftAimTracked_},
                             gameplaySeconds),
                         q210RightValid&&!Fo3LevelUpFocus()?turnX_:0,

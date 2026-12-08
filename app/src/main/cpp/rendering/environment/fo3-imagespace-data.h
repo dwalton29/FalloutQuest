@@ -37,6 +37,7 @@ struct Fo3ImageSpace {
     float nightEyeTint[3]{1.0f, 1.0f, 1.0f};
     float nightEyeBrightness = 1.0f;
 
+    bool weatherReplacesSaturation = false;
     float cinematicSaturation = 1.0f;
     float cinematicContrastAvgLum = 0.5f;
     float cinematicContrast = 1.0f;
