@@ -148,6 +148,15 @@ void Push(Event e) {
         std::remove_if(runtime.events.begin(), runtime.events.end(),
                        [&](const Event &old) { return old.kind == e.kind; }),
         runtime.events.end());
+  // A burst can arrive while the worker is resolving a new sound variant.
+  // Keep recent shots and reserve queue space for speech, UI and focus changes.
+  if(e.kind==GunshotEvent || runtime.events.size()>=32){
+    const auto shot=[](const Event& pending){return pending.kind==GunshotEvent;};
+    if(runtime.events.size()>=32 || std::count_if(runtime.events.begin(),runtime.events.end(),shot)>=8){
+      const auto oldest=std::find_if(runtime.events.begin(),runtime.events.end(),shot);
+      if(oldest!=runtime.events.end())runtime.events.erase(oldest);
+    }
+  }
   if(e.kind==13) {
     // A skipped response queues a stop followed by the next authored voice.
     // Coalesce obsolete voice starts but retain the stop as a barrier, so

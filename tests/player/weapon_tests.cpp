@@ -438,7 +438,7 @@ void GrenadeFlightTest() {
   fo3weapon::ThrowSampleWindow swing;
   swing.Add(1,.06f,{.30f,0,0});
   swing.Add(1.02,.02f,{});
-  assert(swing.Release(1.02,20).x>8.f && swing.Release(1.02,6).x==6.f);
+  assert(swing.Release(1.02,20).x>8.f && std::fabs(swing.Release(1.02,6).x-6.f)<1e-5f);
   assert(swing.Release(1.2,20).x==0);
   fo3weapon::GrenadeFlight f;
   f.position={0,1,0};f.velocity={2,1,0};f.remaining=2.5f;
