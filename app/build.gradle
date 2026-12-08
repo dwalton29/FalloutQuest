@@ -22,8 +22,8 @@ android {
         applicationId 'com.falloutquest.app'
         minSdk 29
         targetSdk 35
-        versionCode 428
-        versionName '0.256.0-grip-clearance'
+        versionCode 429
+        versionName '0.257.0-friendly-hits-armor-addons'
 
         ndk {
             abiFilters 'arm64-v8a'

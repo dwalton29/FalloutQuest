@@ -80,7 +80,7 @@ struct Linked {
     std::vector<std::string> headTextures;
     std::vector<std::string> bodyModels;
     std::vector<std::string> bodyTextures;
-    uint32_t bipedMask = 0u;
+    uint32_t bipedMask = 0u, addonList = 0u;
     float height = 1.0f;
     std::vector<float> faceSymmetric;
     std::vector<float> faceAsymmetric;
@@ -174,7 +174,7 @@ bool ScanIndexAndActors(
         // Keep only actor-assembly record classes; this is tiny compared with a
         // full FormID index and lets later linked-record reads seek directly.
         if(type=="NPC_" || type=="CREA" || type=="LVLN" || type=="LVLC" || type=="RACE" || type=="HAIR" ||
-           type=="HDPT" || type=="ARMO" || type=="LVLI" || type=="EYES" || type=="TXST"){
+           type=="FLST" || type=="ARMA" || type=="HDPT" || type=="ARMO" || type=="LVLI" || type=="EYES" || type=="TXST"){
             locators[formId]={payloadOffset,size,flags,type};
         }
 
@@ -325,7 +325,8 @@ bool ParseLinked(FILE* f, const Locator& loc, Linked& out, bool female) {
         else if(std::memcmp(type,"FULL",4u)==0 && out.fullName.empty())
             out.fullName=fo3esm::ZString(p,n);
 
-        if(loc.type=="ARMO" &&
+        if(loc.type=="ARMO" && !std::memcmp(type,"BIPL",4) && n==4)out.addonList=fo3esm::ReadU32(p);
+        if((loc.type=="ARMO"||loc.type=="ARMA") &&
            std::memcmp(type,"BMDT",4u)==0 && n>=4u){
             out.bipedMask=fo3esm::ReadU32(p);
         }
@@ -460,6 +461,25 @@ bool ParseLinked(FILE* f, const Locator& loc, Linked& out, bool female) {
 }
 
 
+std::vector<Fo3NpcArmorPart> ArmorAddons(FILE* file,const std::unordered_map<uint32_t,Locator>& index,
+                                         uint32_t listId,bool female){
+    std::vector<Fo3NpcArmorPart> parts;
+    const auto list=index.find(listId);
+    std::vector<uint8_t> data;
+    if(list==index.end()||list->second.type!="FLST"||(list->second.flags&0x20u)||
+       !fo3esm::ReadPayload(file,list->second,data))return parts;
+    fo3esm::WalkSubrecords(data,[&](const char* tag,const uint8_t* bytes,uint32_t size){
+        if(std::memcmp(tag,"LNAM",4)||size!=4)return;
+        const auto entry=index.find(fo3esm::ReadU32(bytes));
+        Linked part;
+        if(entry==index.end()||entry->second.type!="ARMA"||(entry->second.flags&0x20u)||
+           !ParseLinked(file,entry->second,part,female))return;
+        const auto& path=female&&!part.model3.empty()?part.model3:part.model;
+        if(!path.empty())parts.push_back({path,part.bipedMask});
+    });
+    return parts;
+}
+
 void ApplyRaceAppearance(const Linked& race,Fo3NpcActorQ230& actor) {
     actor.scale*=race.height;
     actor.raceEditorId=race.editorId;
@@ -560,7 +580,7 @@ static void Q230ResolveLevelledOutfit(
             if(!ParseLinked(f,child->second,linked,female)||!linked.bipedMask)continue;
             auto model=female&&!linked.model3.empty()?linked.model3:linked.model;
             if(!model.empty())outfit.push_back({entry->form,entry->count,"ARMO",linked.editorId,
-                linked.fullName,std::move(model),linked.bipedMask});
+                linked.fullName,std::move(model),linked.bipedMask,ArmorAddons(f,locators,linked.addonList,female)});
         }
     }
     erase();
@@ -684,6 +704,7 @@ bool LoadFo3CellActors(
                                 ? linked.model3
                                 : linked.model;
                         item.bipedMask=linked.bipedMask;
+                        item.addons=ArmorAddons(f,locators,linked.addonList,actor.female);
                     }
                 }
             }

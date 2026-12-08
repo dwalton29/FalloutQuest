@@ -640,6 +640,9 @@ bool LoadCatalog(const std::string &path, Catalog &out, std::string &error,const
           {settings[id] = fo3esm::ReadF32(d->data);next.barterSettings[id]=settings[id];}
         if (!id.empty() && id[0] == 's' && d)
           next.strings[id] = fo3esm::ZString(d->data, d->size);
+        if(d&&d->size==4&&(id=="iFriendHitCombatAllowed"||id=="iFriendHitNonCombatAllowed"||
+           id=="iAllyHitCombatAllowed"||id=="iAllyHitNonCombatAllowed")&&I32(d->data)>=0)
+          next.npcCombatSettings[id]=float(I32(d->data));
         if(id=="iBloodSplatterMaxCount"&&d&&d->size==4&&I32(d->data)>0)next.screenBloodMaxCount=uint32_t(I32(d->data));
         if(id=="iHoursToRespawnCell"&&d&&d->size==4&&I32(d->data)>0)next.merchantRespawnHours=uint32_t(I32(d->data));
         if(id=="iKarmaChangeThreshold"&&d&&d->size==4&&I32(d->data)>0)next.karmaMajorThreshold=I32(d->data);
@@ -765,7 +768,7 @@ bool LoadCatalog(const std::string &path, Catalog &out, std::string &error,const
   if(baseSpeed!=settings.end()&&std::isfinite(baseSpeed->second)&&baseSpeed->second>0)
     next.npcBaseSpeed=baseSpeed->second;
   for(const char* name:{"fConfidenceCautious","fConfidenceAverage","fConfidenceBrave",
-      "fCombatFleeNormalDistance","fCombatFleeWaitTime","fCombatFleeMaxCoverDistance",
+      "fFriendHitTimer","fFriendMinimumLastHitTime","fCombatFleeNormalDistance","fCombatFleeWaitTime","fCombatFleeMaxCoverDistance",
       "fCombatFleeMaxAllyDistance","fCombatFleeMinAllyDistance"}) {
     const auto setting=settings.find(name);
     if(setting!=settings.end()&&std::isfinite(setting->second)&&setting->second>=0)
@@ -3139,6 +3142,7 @@ bool Player::Restore(const std::string &path, std::string &error) {
   if (version < 5 && !MigrateWeaponInstances(next))
     return fail("Legacy weapon inventory exceeds instance limits");
   next.damageModelRevision=state_.damageModelRevision+(next.objectDamage!=state_.objectDamage);
+  friendlyPlayerHits_.clear();
   state_ = std::move(next);
   questScriptClock_=questScriptAccumulator_=referenceScriptAccumulator_=0;questScriptLastTicks_.clear();
   pendingKarmaEvents_.clear();pendingTheftEvents_.clear();pendingQuestNotices_.clear();pendingScriptItems_.clear();

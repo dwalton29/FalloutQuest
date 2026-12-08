@@ -650,6 +650,11 @@ static void OriginalSarahApproach(const fo3player::Catalog& original,const char*
   std::vector<Fo3NpcActorQ230> actors;assert(LoadFo3CellActors(start.cell,actors,path));
   const auto found=std::find_if(actors.begin(),actors.end(),[&](const auto& actor){return actor.refFormId==sarah;});
   assert(found!=actors.end());
+  uint32_t gloveSlots=0;
+  for(const auto& item:found->inventory)for(const auto& addon:item.addons)
+    if(addon.model.find("PowerArmorLeftHand")!=std::string::npos||addon.model.find("PowerArmorRightHand")!=std::string::npos)
+      gloveSlots|=addon.slots;
+  assert(gloveSlots==0x18);
   Q230ActorVisual actor;actor.source=*found;actor.navigationGraph=graph;
   actor.runtime.position=Q240ScenePosition({start.x,start.y,start.z});actor.runtime.yaw=-start.rz;
   gQ230NpcActors={actor};activePackageTargets=&gQ230NpcActors;

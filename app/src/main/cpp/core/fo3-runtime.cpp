@@ -12722,10 +12722,12 @@ bool Q230BuildNpcActor(const Fo3NpcActorQ230& source, Q230ActorVisual& visual,bo
 
     for(const auto& path:npc->creatureModels)addModel(path);
     uint32_t q236EquippedMask=0u;
+    std::vector<const Fo3NpcVisualItemQ230*> equippedItems;
     std::unordered_set<std::string> equippedModels;
     for(const Fo3NpcVisualItemQ230& item:npc->inventory){
         if(item.recordType=="ARMO" && item.count>0 && !item.modelPath.empty() &&
            (q236EquippedMask & item.bipedMask)==0u){
+            equippedItems.push_back(&item);
             equippedModels.insert(item.modelPath);
             if(item.bipedMask & fo3appearance::HeadEquipmentMask) addFaceGenModel(item.modelPath);
             else addModel(item.modelPath);
@@ -12733,6 +12735,16 @@ bool Q230BuildNpcActor(const Fo3NpcActorQ230& source, Q230ActorVisual& visual,bo
         }
     }
 
+    if(!headOnly){
+        // Explicit equipment has priority over add-on slots supplied by another item.
+        for(const auto* item:equippedItems){
+            for(const auto& part:item->addons){
+                if(part.slots&q236EquippedMask)continue;
+                addModel(part.model);
+                q236EquippedMask|=part.slots;
+            }
+        }
+    }
     if(!npc->raceHeadModels.empty()){
         for(const std::string& path:npc->raceHeadModels)
             addFaceGenModel(path);

@@ -95,7 +95,7 @@ void UpdateWaistStimpak(fo3player::Player& player,bool modal){
     const auto controller=Rotation(side?RawPrimaryHand():RawSupportHand());
     // Grip the upper barrel and leave the needle visible below the fingers.
     const float halfLength=fo3vr::Length(stim.tip-stim.centre);
-    anchor=VrPoint(gWeaponPalm[side])+fo3vr::Rotate(controller,{0,0,.035f+.55f*halfLength});
+    anchor=VrPoint(gWeaponPalm[side])+fo3vr::Rotate(controller,{0,0,.012f+.55f*halfLength});
     rotation=fo3vr::Multiply(controller,stim.heldOrientation);
     if(side){inputs.r=false;inputs.fire=false;}
     else {inputs.l=false;inputs.left.armed=false;}

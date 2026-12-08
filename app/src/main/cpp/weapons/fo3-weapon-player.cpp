@@ -1,4 +1,5 @@
 #include "player/fo3-actor-values.h"
+#include "npc/fo3-npc-combat.h"
 #include "player/fo3-player-state.h"
 #include <algorithm>
 #include <cmath>
@@ -604,7 +605,7 @@ float Player::ActorLimbCondition(uint32_t reference,uint8_t part) const {
   return found==state_.actorLimbDamage.end()?1.f:1.f-found->second;
 }
 bool Player::ApplyAttack(uint32_t attacker,uint32_t base,uint32_t target,float damage,
-                         const fo3weapon::BodyPart* part,bool provoke) {
+                         const fo3weapon::BodyPart* part,bool provoke,bool targetInCombat) {
   const auto weapon=catalog_->items.find(base);const float health=ActorHealth(target);
   if(attacker==target||weapon==catalog_->items.end()||!weapon->second.weapon.valid||health<=0||!std::isfinite(damage)||damage<=0)return false;
   if(attacker!=0x14&&ActorHealth(attacker)<0)return false;
@@ -624,6 +625,26 @@ bool Player::ApplyAttack(uint32_t attacker,uint32_t base,uint32_t target,float d
     }
   }
   total+=applied;
+  if(provoke&&attacker==PlayerRef){
+    const auto relation=fo3npc::Relationship(*this,target,attacker);
+    if(fo3npc::Friendly(relation)){
+      const bool ally=relation==fo3npc::Reaction::Ally;
+      const auto actor=state_.actors.find(target);
+      const bool fighting=targetInCombat||(actor!=state_.actors.end()&&actor->second.hostile);
+      const char* key=ally?(fighting?"iAllyHitCombatAllowed":"iAllyHitNonCombatAllowed"):
+                           (fighting?"iFriendHitCombatAllowed":"iFriendHitNonCombatAllowed");
+      const float allowed=fo3npc::CombatSetting(*catalog_,key,ally?(fighting?1000:3):(fighting?3:0));
+      if(allowed>=1000)provoke=false;
+      else if(allowed>0){
+        auto& hits=friendlyPlayerHits_[target];
+        const double now=ScriptRuntimeSeconds(),window=fo3npc::CombatSetting(*catalog_,"fFriendHitTimer",10);
+        hits.erase(std::remove_if(hits.begin(),hits.end(),[&](double t){return now<t||now-t>=window;}),hits.end());
+        if(hits.empty()||now-hits.back()>=fo3npc::CombatSetting(*catalog_,"fFriendMinimumLastHitTime",.5f))hits.push_back(now);
+        provoke=hits.size()>allowed;
+        if(provoke)friendlyPlayerHits_.erase(target);
+      }
+    }
+  }
   if(provoke)SetActorHostile(target,attacker);
   const bool knockout=applied>=health&&Essential(target);
   if(knockout&&!KillActor(target))return false;

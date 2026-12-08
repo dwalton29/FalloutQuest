@@ -677,6 +677,26 @@ int main(int argc,char**argv) {
      unlink(save.c_str());
      std::cout<<"Original MQ01 paid Moriarty response, completion token, caps, GNR objective and reload passed\n";
     }
+    {
+      Player player(c);player.RegisterOriginalActors();
+      const auto& names=c.pipboy.formNames;
+      const auto actor=names.at("mq01vargasref"),frag=names.at("weapgrenadefrag");
+      assert(player.SetActorFactionRank(actor,names.at("mq01brotherhooddcfaction"),0,false));
+      const auto hit=[&](double t){
+        player.SetScriptRuntimeClock(t,.1);
+        const auto health=player.ActorHealth(actor);
+        assert(player.ApplyAttack(PlayerRef,frag,actor,1,nullptr,true,true)&&player.ActorHealth(actor)<health);
+        const auto state=player.Snapshot().actors.find(actor);
+        return state!=player.Snapshot().actors.end()&&state->second.hostile==PlayerRef;
+      };
+      for(int i=0;i<6;++i)assert(!hit(i));
+      // Exercise the friend threshold separately from Vargas's live ally relationship.
+      for(const auto& from:*player.ActorFactions(actor))if(from.second>=0)
+        for(const auto& to:*player.ActorFactions(PlayerRef))if(to.second>=0)
+          assert(player.SetFactionRelation(from.first,to.first,true,true,true));
+      assert(!hit(0)&&!hit(.1)&&!hit(1)&&!hit(2)&&!hit(3));
+      assert(!hit(14)&&!hit(15)&&!hit(16)&&!hit(17)&&hit(18));
+    }
     struct Expected {uint32_t id,ammo,projectile;const char*edid;uint8_t clip,animation;uint16_t damage;int health;};
     const Expected expected[]={
       {0x434f,0x4241,0x2cd5f,"Weap10mmPistol",12,3,9,150},

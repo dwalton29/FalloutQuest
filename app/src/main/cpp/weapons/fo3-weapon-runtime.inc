@@ -259,7 +259,9 @@ void ActorImpact(fo3player::Player& p,uint32_t attacker,uint32_t target,
   const float healthBefore=p.HealthPercentage(target);
   const bool provoke=attacker==fo3player::PlayerRef||target==fo3player::PlayerRef||
       !fo3npc::Friendly(fo3npc::Relationship(p,target,attacker));
-  if(!p.ApplyAttack(attacker,base,target,damage,part,provoke))return;
+  const bool targetInCombat=attacker==fo3player::PlayerRef&&std::any_of(gQ230NpcActors.begin(),gQ230NpcActors.end(),
+      [&](const auto& actor){return actor.source.refFormId==target&&actor.runtime.activity==fo3npc::Activity::Combat;});
+  if(!p.ApplyAttack(attacker,base,target,damage,part,provoke,targetInCombat))return;
   if(attacker==fo3player::PlayerRef&&target!=fo3player::PlayerRef){
     const double eventTime=std::chrono::duration<double>(Fo3GameplayNow().time_since_epoch()).count();
     for(auto& actor:gQ230NpcActors)if(actor.source.refFormId==target){

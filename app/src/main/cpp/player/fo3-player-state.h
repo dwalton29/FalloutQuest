@@ -909,7 +909,7 @@ public:
   bool WeaponHit(uint64_t instance,uint32_t target,float fraction=1);
   bool ApplyWeaponHit(uint32_t base,uint32_t target,float damage);
   bool ApplyAttack(uint32_t attacker,uint32_t weapon,uint32_t target,float damage,
-                   const fo3weapon::BodyPart* part=nullptr,bool provoke=true);
+                   const fo3weapon::BodyPart* part=nullptr,bool provoke=true,bool targetInCombat=false);
   const std::vector<fo3weapon::BodyPart>* ActorBodyParts(uint32_t reference) const;
   float ActorLimbCondition(uint32_t reference,uint8_t part) const;
   bool Essential(uint32_t reference) const;
@@ -1105,6 +1105,7 @@ private:
   std::unordered_map<uint32_t,fo3script::AnimationRun> scriptAnimations_;
   std::unordered_set<uint32_t> scriptInsideTriggers_;
   std::unordered_map<uint32_t,std::unordered_set<uint32_t>> scriptActorInsideTriggers_;
+  std::unordered_map<uint32_t,std::vector<double>> friendlyPlayerHits_;
   double scriptRuntimeSeconds_=0,scriptElapsedSeconds_=0;
   uint64_t scriptRuntimeGeneration_=0;
   std::vector<ScriptMessage> pendingScriptMessages_;

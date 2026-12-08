@@ -8,6 +8,7 @@
 #include <vector>
 #include "fo3-character-appearance.h"
 
+struct Fo3NpcArmorPart { std::string model; uint32_t slots; };
 struct Fo3NpcVisualItemQ230 {
     uint32_t formId = 0u;
     int32_t count = 0;
@@ -16,6 +17,7 @@ struct Fo3NpcVisualItemQ230 {
     std::string fullName;
     std::string modelPath;
     uint32_t bipedMask = 0u;
+    std::vector<Fo3NpcArmorPart> addons{};
 };
 
 struct Fo3PlacedRagdollBone {
