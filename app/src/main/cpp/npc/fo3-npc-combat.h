@@ -43,6 +43,7 @@ inline Reaction Relationship(const fo3player::Player& player,uint32_t a,uint32_t
   if(a==fo3player::PlayerRef&&a==b)return Reaction::Ally;
   return FactionRelationship(player.Definitions(),player.ActorFactions(a),player.ActorFactions(b),&player.Snapshot().factionRelations);
 }
+inline bool Friendly(Reaction relation){return relation==Reaction::Ally||relation==Reaction::Friend;}
 inline bool Acquires(const AiData& a,Reaction reaction){
   return a.valid&&(a.aggression==3||(a.aggression>=1&&reaction==Reaction::Enemy)||
     (a.aggression==2&&reaction==Reaction::Neutral));

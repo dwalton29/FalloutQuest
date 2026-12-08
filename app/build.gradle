@@ -22,8 +22,8 @@ android {
         applicationId 'com.falloutquest.app'
         minSdk 29
         targetSdk 35
-        versionCode 423
-        versionName '0.251.1-vr-handling-audio'
+        versionCode 424
+        versionName '0.252.0-squad-crossfire'
 
         ndk {
             abiFilters 'arm64-v8a'

@@ -1,4 +1,5 @@
 #include "fo3-combat-animation.h"
+#include "world/interaction/fo3-interaction-ray.h"
 #include "rendering/performance-capture.h"
 static void Q230ClearCombatPath(Q230ActorVisual& actor) {
   actor.aiPathGame.clear();actor.aiPathSurfaces.clear();actor.aiPathIndex=0;
@@ -104,6 +105,19 @@ static bool Q230Target(uint32_t reference,std::array<float,3>& point,uint32_t& b
     if(!Q230LiveBounds(target,lo,hi))return false;
     for(size_t axis=0;axis<3;++axis)point[axis]=(lo[axis]+hi[axis])*.5f;
     return std::all_of(point.begin(),point.end(),[](float value){return std::isfinite(value);});
+  }
+  return false;
+}
+static bool Q230AllyInLineOfFire(uint32_t shooter,uint32_t target,const std::array<float,3>& origin,
+                               const std::array<float,3>& direction,float distance){
+  for(auto& other:gQ230NpcActors){
+    const auto ref=other.source.refFormId;
+    if(ref==shooter||ref==target||other.runtime.offScene||!other.runtime.Alive())continue;
+    if(!fo3npc::Friendly(fo3npc::Relationship(gPlayerSession->player,shooter,ref)))continue;
+    std::array<float,3> lo{},hi{};
+    float entry=0;
+    if(Q230LiveBounds(other,lo,hi)&&fo3interaction::Box(origin,direction,lo,hi,distance,entry))
+      return true;
   }
   return false;
 }
@@ -909,7 +923,8 @@ static void Q230SimulateActor(Q230ActorVisual& actor,double now) {
     const float ml=std::sqrt(mx*mx+my*my+mz*mz);
     // Revalidate the actual muzzle at the authored hit key: geometry or the
     // target may have moved since the attack wind-up began.
-    if(ml<=.01f||HasFo3InteractionOccluder(muzzle[0],muzzle[1],muzzle[2],mx/ml,my/ml,mz/ml,ml,s.combatTarget))return;
+    if(ml<=.01f||HasFo3InteractionOccluder(muzzle[0],muzzle[1],muzzle[2],mx/ml,my/ml,mz/ml,ml,s.combatTarget)||
+       (ranged&&Q230AllyInLineOfFire(actor.source.refFormId,s.combatTarget,muzzle,{mx/ml,my/ml,mz/ml},ml)))return;
     const auto aim=fo3vr::Unit(fo3vr::V{mx,my,mz});
     const float damage=owned?p.ActorWeaponDamage(actor.source.refFormId):p.ActorUnarmedDamage(actor.source.refFormId);
     if(ranged){
@@ -927,7 +942,8 @@ static void Q230SimulateActor(Q230ActorVisual& actor,double now) {
   const auto muzzle=attackOrigin();
   const float mx=target[0]-muzzle[0],my=target[1]-muzzle[1],mz=target[2]-muzzle[2],ml=std::sqrt(mx*mx+my*my+mz*mz);
   if(std::fabs(error)>.2f||ml<=.01f)return;
-  if(HasFo3InteractionOccluder(muzzle[0],muzzle[1],muzzle[2],mx/ml,my/ml,mz/ml,ml,s.combatTarget)){
+  if(HasFo3InteractionOccluder(muzzle[0],muzzle[1],muzzle[2],mx/ml,my/ml,mz/ml,ml,s.combatTarget)||
+       (ranged&&Q230AllyInLineOfFire(actor.source.refFormId,s.combatTarget,muzzle,{mx/ml,my/ml,mz/ml},ml))){
     if(ranged&&!movingFire&&now>=s.nextPath&&Q230TacticalRoute(actor,Q230GameThreat(target),d.minRange,maxRange,false,false,now)){
       s.combatMovement=s.action=fo3npc::CombatAction::Reposition;
     }

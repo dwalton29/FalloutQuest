@@ -245,6 +245,16 @@ static void OriginalCombatPolicies(const char* path) {
   const auto savedHead=gQ210Head;gQ210Head={100,0,100};blocked=false;blockSecondSightRay=false;partialCover=false;
   Q230SimulateActor(gQ230NpcActors[0],10);
   assert(gQ230NpcActors[0].runtime.combatTarget==mutant);
+  const auto vargas=catalog.pipboy.formNames.at("mq01vargasref");
+  Q230ActorVisual squadmate;
+  squadmate.source.refFormId=vargas;
+  squadmate.source.baseFormId=catalog.pipboy.targets.at(vargas).base;
+  squadmate.runtime.position={.5f,0,0};
+  gQ230NpcActors.push_back(squadmate);
+  assert(fo3npc::Friendly(fo3npc::Relationship(player,vargas,sarah)));
+  assert(Q230AllyInLineOfFire(sarah,mutant,{0,1,0},{1,0,0},1));
+  gQ230NpcActors.back().runtime.position[0]=2;
+  assert(!Q230AllyInLineOfFire(sarah,mutant,{0,1,0},{1,0,0},1));
   gQ210Head=savedHead;gQ230NpcActors.clear();
   std::cout<<"Original ambush script faction changes feed production NPC combat target acquisition\n";
 
