@@ -1,3 +1,4 @@
+#include "pipboy/fo3-quest-navigation.h"
 #include "player/fo3-player-state.h"
 #include "ui/pipboy/fo3-pipboy-state.h"
 #include "npc/fo3-package-schedule.h"
@@ -401,6 +402,22 @@ static void Original(const char *path) {
     std::abort();
   }
   auto &d = c.pipboy;
+  {
+    fo3player::Player traveller(c);
+    const auto quest=d.formNames.at("mq02");
+    assert(traveller.StartQuest(quest)&&traveller.SetQuestStage(quest,10));
+    assert(traveller.SetObjective(quest,10,true,Completion::Active)&&traveller.SelectQuest(quest));
+    auto checkMarker=[&](uint32_t at,std::vector<uint32_t> expected){
+      const auto& p=d.targets.at(at);
+      traveller.SetScriptPlayerLocation(p.x,p.y,p.z,p.cell,p.world);
+      assert(NavigationTargets(traveller)==expected);
+    };
+    checkMarker(0x2625A,{0x6CA60}); // Inside GNR, at the back door.
+    checkMarker(0x1B89C,{0x33CB1}); // Just outside GNR.
+    checkMarker(0x33CB1,{0x33CB1}); // At the north car tunnel entrance.
+    checkMarker(0x453EB,{0x2393B,0x7E927}); // Inside the tunnel, toward Dupont Station.
+    checkMarker(0x3E648,{0x1B89D}); // Back outside on the station side.
+  }
   // Both reciprocal Common House doors must survive target finalization.
   assert(d.targets.count(0x435C)&&d.targets.count(0x43AD));
   assert(d.doorBases.count(d.targets.at(0x435C).base));

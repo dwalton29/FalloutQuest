@@ -22,8 +22,8 @@ android {
         applicationId 'com.falloutquest.app'
         minSdk 29
         targetSdk 35
-        versionCode 430
-        versionName '0.258.0-player-leg-locomotion'
+        versionCode 431
+        versionName '0.258.1-dupont-tunnel-marker'
 
         ndk {
             abiFilters 'arm64-v8a'
