@@ -336,10 +336,7 @@ bool World::Add(uint64_t id,const Asset& asset,const M& pose,PropKind kind){
     e.body->setCcdMotionThreshold(thin*.5f);e.body->setCcdSweptSphereRadius(thin*.8f);
     e.selectiveSweep=kind!=PropKind::Pickup;
     e.debris=kind==PropKind::Debris;
-    if(kind==PropKind::PushableScenery){
-        e.body->setUserIndex(1);
-        e.body->setActivationState(ISLAND_SLEEPING);
-    }
+    if(kind==PropKind::PushableScenery)e.body->setUserIndex(1);
     RemoveStatic(id);
     auto& stored=impl->bodies.emplace(id,std::move(e)).first->second;
     stored.body->setUserPointer(&stored);

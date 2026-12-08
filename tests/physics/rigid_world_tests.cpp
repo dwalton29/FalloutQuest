@@ -12,10 +12,11 @@ int main(){
     // wake or leave a moved object's broadphase bounds stale.
     {
         World quiet;
+        quiet.Static(90,{{{-3,1,-3},{3,1,3},{3,1,-3}},{{-3,1,-3},{-3,1,3},{3,1,3}}});
         const auto initial=At(0,2,0);
         assert(quiet.Add(1,Box(.2f,.2f,.2f),initial,true));
-        for(int i=0;i<120;++i)quiet.Step(1.f/120.f);
-        M pose;assert(quiet.Pose(1,pose)&&pose==initial);
+        for(int i=0;i<720;++i)quiet.Step(1.f/120.f);
+        M pose;assert(quiet.Pose(1,pose)&&std::abs(pose[13]-1.2f)<.02f);
         quiet.Place(1,At(1,2,0));
         for(int i=0;i<12;++i)quiet.Step(1.f/120.f);
         assert(quiet.Pose(1,pose)&&std::abs(pose[12]-1)<1e-4f&&pose[13]<2);

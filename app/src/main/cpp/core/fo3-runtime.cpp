@@ -11032,17 +11032,17 @@ void Q223AdvanceDynamicBodies() {
         SynchronizeFo3RigidWorld(gQ210Head[0],gQ210Head[2]);
     }
     auto& world=fo3rigid::Live();
-    // Match the resident visual placement. Admit at most two new nearby props
-    // per update; sleeping references retain their pose until the cell unloads.
+    // Let new placements settle once collision is ready. Spread body creation
+    // across frames and keep exterior admission near the streamed collision.
     static auto nextPropScan=now;
-    if(now>=nextPropScan){
+    if(now>=nextPropScan&&IsFo3PlayerCollisionReadyQ6G()){
         nextPropScan=now+std::chrono::milliseconds(150);
         unsigned added=0;
         for(const auto& o:gObjects){
-            if(o.fragmentId||!o.q220LooseObject||o.baseRecordType!="MSTT"||world.Has(o.refFormId)||
+            if(o.fragmentId||!o.q220LooseObject||!o.rigidBody||world.Has(o.refFormId)||
                Fo3WorldReferenceHidden(o.refFormId))continue;
             const auto& c=o.rigidCenter;
-            if(std::hypot(c.x-gQ210Head[0],c.y-gQ210Head[1],c.z-gQ210Head[2])>5.f)continue;
+            if(gExteriorWorldspaceQ1890&&std::hypot(c.x-gQ210Head[0],c.y-gQ210Head[1],c.z-gQ210Head[2])>5.f)continue;
             if(Q223EnsureDynamicBody(o.refFormId)&&++added==2)break;
         }
     }
@@ -11068,7 +11068,7 @@ void Q223AdvanceDynamicBodies() {
     {
         FQ_PERF_SCOPE(RagdollUpdate);
         fo3wreck::Prepare();
-        Q230PrepareRagdolls();
+        if(IsFo3PlayerCollisionReadyQ6G())Q230PrepareRagdolls();
     }
     {
         FQ_PERF_SCOPE(RigidStep);
