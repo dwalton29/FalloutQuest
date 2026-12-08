@@ -173,7 +173,7 @@ static void SkipWithA(){
 }
 static void FarewellWithB(){
   PrepareSynthetic();auto c=gPlayerSession->player.Definitions();auto& d=c.pipboy;
-  d.topics[80].front().flags=0;d.dialogueTopics[91].editor="GOODBYE";d.dialogueTopics[91].type=1;
+  d.topics[80].front().flags=0;d.formNames["goodbye"]=91;d.dialogueTopics[91].editor="GOODBYE";d.dialogueTopics[91].type=1;
   auto bye=d.topics[80].front();bye.id=92;bye.topic=91;bye.type=1;bye.responses={{0,1,"Farewell"}};bye.end.source="RewardKarma 7";d.topics[91]={bye};
   gPlayerSession=std::make_unique<Session>(c);assert(StartFo3Dialogue(42));Speak();auto& p=gPlayerSession->player;
   assert(gDialogue.phase==fo3dialogue::Phase::Choices);Tick(false,true);const auto token=gDialogue.audioToken;
@@ -662,7 +662,14 @@ static void OriginalSarahApproach(const fo3player::Catalog& original,const char*
   for(unsigned n=0;n<4800&&!gDialogue.Active();++n){clockTime+=.025;Q240UpdateNpcPackage(live,clockTime);}
   assert(live.aiPackage==greet&&gDialogue.info==0x228a0&&gDialogue.Active());
   Speak();assert(gDialogue.choices.size()==3&&player.Snapshot().pipboy.quests.at(mq).stage==60);
-  EndFo3Dialogue("route complete");gQ230NpcActors.clear();activePackageTargets=&packageTargets;
+  const auto thanks=std::find_if(gDialogue.choices.begin(),gDialogue.choices.end(),[](const auto& choice){return choice.info==0xa6d43;});
+  assert(thanks!=gDialogue.choices.end());Choose(size_t(thanks-gDialogue.choices.begin()));
+  const auto farewell=std::find_if(gDialogue.choices.begin(),gDialogue.choices.end(),[](const auto& choice){return choice.text=="I have to go now.";});
+  assert(farewell!=gDialogue.choices.end()&&farewell->info==0xa6f45);
+  gDialogueCursor.selected=size_t(farewell-gDialogue.choices.begin());Tick(true);
+  assert(gDialogue.info==0xa6f45&&gDialogue.Subtitle(player.Definitions().pipboy)=="Watch yourself out there.");
+  Tick(false);Speak();assert(!gDialogue.Active());
+  gQ230NpcActors.clear();activePackageTargets=&packageTargets;
   gSceneCenterXQ1730=oldScene[0];gSceneCenterYQ1730=oldScene[1];gSceneFloorZQ1730=oldScene[2];
   std::cout<<"Sarah walked Chevy Chase NAVM and opened three replies through her original greeting package\n";
 }

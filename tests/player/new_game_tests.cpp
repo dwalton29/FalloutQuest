@@ -1382,7 +1382,8 @@ static void OriginalIdentity(const fo3player::Catalog& catalog,bool female,const
   for(unsigned tick=0;tick<80&&p.Snapshot().pipboy.quests.at(teen).stage==5;++tick){p.SetScriptRuntimeClock(1300+tick*.1,.1);p.PumpWorldAwareGameMode(.1,{d.formNames.at("cg03dadref")},[&](auto plan){return p.CommitScriptTransaction(*plan);});queuedSpeech();}
   assert(p.Snapshot().pipboy.quests.at(teen).stage==6);
   {auto ctx=context(d.formNames.at("cg03dadref"));fo3dialogue::Session voice;configure(voice);Check(voice.Start(ctx,p),"original exam greeting");finish(voice,ctx);
-    assert(p.PlayerControlDisabled(0));Check(voice.RequestGoodbye(ctx,p),"original exam farewell");assert(voice.topic==d.formNames.at("goodbye")&&p.PlayerControlDisabled(0));finish(voice,ctx);assert(!voice.Active());}
+    assert(p.PlayerControlDisabled(0));const auto farewell=std::find_if(voice.choices.begin(),voice.choices.end(),[](const auto& choice){return choice.text=="Bye, Dad.";});
+    assert(farewell!=voice.choices.end());Check(voice.Choose(size_t(farewell-voice.choices.begin()),ctx,p),"select original exam farewell");assert(voice.topic==d.formNames.at("goodbye")&&p.PlayerControlDisabled(0));finish(voice,ctx);assert(!voice.Active());}
   assert(p.Snapshot().pipboy.quests.at(teen).stage==10&&!p.PlayerControlDisabled(0)&&p.Snapshot().pipboy.quests.at(teen).objectives.at(10).displayed);
 }
 int main(int argc,char** argv){

@@ -149,7 +149,15 @@ bool Session::Enter(const fo3pipdata::Info& i,const Context&,fo3player::Player& 
 }
 bool Session::Choose(size_t index,const Context& ctx,fo3player::Player& p) {
   if(phase!=Phase::Choices||index>=choices.size())return false;
-  auto t=choices[index].topic;auto i=ResolveChoice(t,ctx,true);if(!i)return false;
+  const auto& choice=choices[index];
+  const auto t=choice.topic;
+  if(GoodbyeTopic(p.Definitions().pipboy,t)){
+    const auto& replies=p.Definitions().pipboy.topics.at(t);
+    for(const auto& reply:replies)
+      if(reply.id==choice.info&&Eligible(reply,ctx))return Enter(reply,ctx,p);
+    return false;
+  }
+  auto i=ResolveChoice(t,ctx,true);if(!i)return false;
   if(diagnostic)diagnostic("DIALOGUE CHOICE actor="+Id(actor)+" topic="+Id(t)+" index="+std::to_string(index));
   if(i->flags&0x80){
     const auto& d=p.Definitions().pipboy;
@@ -180,20 +188,31 @@ bool Session::RequestGoodbye(const Context& ctx,fo3player::Player& p){
   // A pending result still owns this dialogue. Repeated exit input must not
   // drop its transaction, or restart an already speaking farewell.
   if(phase==Phase::Results||GoodbyeTopic(p.Definitions().pipboy,topic))return true;
-  std::vector<uint32_t> topics;
-  for(const auto& t:p.Definitions().pipboy.dialogueTopics)if(t.second.editor=="GOODBYE")topics.push_back(t.first);
-  std::sort(topics.begin(),topics.end());
-  for(auto t:topics)if(const auto* line=Resolve(t,ctx,true))return Enter(*line,ctx,p);
+  if(phase==Phase::Choices){
+    for(size_t index=0;index<choices.size();++index)
+      if(GoodbyeTopic(p.Definitions().pipboy,choices[index].topic))return Choose(index,ctx,p);
+  }
+  const auto& names=p.Definitions().pipboy.formNames;
+  const auto farewell=names.find("goodbye");
+  if(farewell!=names.end())
+    if(const auto* line=Resolve(farewell->second,ctx,true))return Enter(*line,ctx,p);
   return false;
 }
 void Session::BuildChoices(const Context& ctx) {
   choices.clear();const auto& d=ctx.player->Definitions().pipboy;auto i=Current(d);if(!i)return;
   auto topics=i->links;
-  if(topics.empty()) {topics=d.topLevelTopics;for(auto t:ctx.player->Snapshot().pipboy.knownTopics)topics.push_back(t);}
+  if(topics.empty()){
+    topics=d.topLevelTopics;
+    for(auto t:ctx.player->Snapshot().pipboy.knownTopics)topics.push_back(t);
+    const auto farewell=d.formNames.find("goodbye");
+    if(farewell!=d.formNames.end())topics.push_back(farewell->second);
+  }
   std::unordered_set<uint32_t> seen;
   for(auto t:topics) {
-    auto td=d.dialogueTopics.find(t);if(td==d.dialogueTopics.end()||td->second.type!=0||!seen.insert(t).second)continue;
-    auto chosen=ResolveChoice(t,ctx);if(!chosen)continue;
+    auto td=d.dialogueTopics.find(t);if(td==d.dialogueTopics.end()||!seen.insert(t).second)continue;
+    const bool farewell=GoodbyeTopic(d,t);
+    if(td->second.type!=0&&!farewell)continue;
+    auto chosen=farewell?Resolve(t,ctx,true):ResolveChoice(t,ctx);if(!chosen)continue;
     const auto& text=chosen->prompt.empty()?td->second.text:chosen->prompt;
     if(text.empty())continue;
     if(chosen->flags&0x80){

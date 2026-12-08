@@ -154,7 +154,7 @@ static void Farewell(){
   fo3player::Catalog c;c.initial.baseHealth=100;c.pipboy.targets[100].base=10;c.weapons.actors[10].health=100;
   c.pipboy.dialogueActors[10].voice=30;c.pipboy.voices[30]="Voice";c.pipboy.greetings={40};c.pipboy.quests[20].flags=1;
   fo3pipdata::Info greeting;greeting.id=50;greeting.topic=40;greeting.quest=20;greeting.responses={{0,1,"Hello"}};c.pipboy.topics[40]={greeting};
-  c.pipboy.dialogueTopics[41].editor="GOODBYE";c.pipboy.dialogueTopics[41].type=1;
+  c.pipboy.formNames["goodbye"]=41;c.pipboy.dialogueTopics[41].editor="GOODBYE";c.pipboy.dialogueTopics[41].type=1;
   auto bye=greeting;bye.id=51;bye.topic=41;bye.type=1;bye.responses={{0,1,"Farewell"}};bye.end.source="RewardKarma 5";c.pipboy.topics[41]={bye};
   fo3player::Player p(c);Context ctx;ctx.player=&p;ctx.speaker={100,10};ctx.target={fo3player::PlayerRef,7};Session voice;
   assert(voice.Start(ctx,p));const auto interrupted=voice.audioToken;assert(voice.RequestGoodbye(ctx,p)&&voice.topic==41&&voice.info==51);
