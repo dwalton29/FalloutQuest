@@ -8092,6 +8092,8 @@ void DrawSceneObject(const GpuObject& object, bool environmentPassQ2050 = false,
     }
     const bool genePreview=object.geneScreen&&gFo3AppearanceTexture&&object.refFormId==gFo3AppearanceScreenRef;
     const float pipGain=object.pipScreen ? (Fo3PipboyFocus()? .85f : .012f) : 1.f;
+    // Motion capture needs the same alpha policy as both material paths.
+    const bool q2025ApplyVertexAlpha=object.useVertexAlpha && !object.q2024TerrainLod;
     bool materialSubmitted=false;
 #ifdef FQ_ENABLE_VULKAN
     if(fqrender::nativeOnly && fqgl::state.program.known && fqgl::state.program.value==gProgram &&
@@ -8112,8 +8114,6 @@ void DrawSceneObject(const GpuObject& object, bool environmentPassQ2050 = false,
         // not apply it to landscape LOD colour/alpha.
         const bool q2025ApplyVertexColor =
             object.useVertexColor && !object.q2024TerrainLod && !genePreview;
-        const bool q2025ApplyVertexAlpha =
-            object.useVertexAlpha && !object.q2024TerrainLod;
         glUniform1f(gUseVertexColorLocationQ1020,
                     q2025ApplyVertexColor ? 1.0f : 0.0f);
         glUniform1f(gUseVertexAlphaLocationQ1020,
