@@ -1523,6 +1523,8 @@ GLuint CreateQ6HProgram() {
         out vec3 vNormal;
         out highp float vFogFactorQ1532;
         out highp vec3 vSp17LightEncodedQ1540;
+        // Vulkan specialises this constant only for exact zero specular weight.
+        const bool fqMatte = false;
         out highp vec3 vSp17HalfQ1630;
         out vec3 vTangent;
         out vec3 vBitangent;
@@ -1592,16 +1594,20 @@ GLuint CreateQ6HProgram() {
 
             // PC SLS: normalize(EyePosition - vertex), add LightData, normalize,
             // project the half vector into T/B/N, then normalize before oT3.
-            vec3 q1630ViewWorld =
-                normalize(uEyePositionVertexQ1630 - q2016WorldPosition.xyz);
-            vec3 q1630HalfWorld = normalize(q1630ViewWorld + q1540LightData);
-            vec3 q1630HalfTangent = vec3(
-                dot(q2016Tangent, q1630HalfWorld),
-                dot(q2016Bitangent, q1630HalfWorld),
-                dot(q2016Normal, q1630HalfWorld));
-            float q1630HalfLen2 = dot(q1630HalfTangent, q1630HalfTangent);
-            vSp17HalfQ1630 = q1630HalfTangent *
-                inversesqrt(max(q1630HalfLen2, 1.0e-12));
+            if (fqMatte) {
+                vSp17HalfQ1630 = vec3(0.0);
+            } else {
+                vec3 q1630ViewWorld =
+                    normalize(uEyePositionVertexQ1630 - q2016WorldPosition.xyz);
+                vec3 q1630HalfWorld = normalize(q1630ViewWorld + q1540LightData);
+                vec3 q1630HalfTangent = vec3(
+                    dot(q2016Tangent, q1630HalfWorld),
+                    dot(q2016Bitangent, q1630HalfWorld),
+                    dot(q2016Normal, q1630HalfWorld));
+                float q1630HalfLen2 = dot(q1630HalfTangent, q1630HalfTangent);
+                vSp17HalfQ1630 = q1630HalfTangent *
+                    inversesqrt(max(q1630HalfLen2, 1.0e-12));
+            }
             vPosition = q2016WorldPosition.xyz;
             vColor = aColor;
             vShadowCoord = uLightMvp * q2016WorldPosition;
@@ -1625,6 +1631,8 @@ GLuint CreateQ6HProgram() {
         in highp vec3 vPosition;
         in highp float vFogFactorQ1532;
         in highp vec3 vSp17LightEncodedQ1540;
+        // Vulkan specialises this constant only for exact zero specular weight.
+        const bool fqMatte = false;
         in highp vec3 vSp17HalfQ1630;
         in vec4 vColor;
         in vec4 vShadowCoord;
@@ -1838,16 +1846,19 @@ GLuint CreateQ6HProgram() {
             // Q15.13: instruction-for-instruction SP17 specular structure from
             // the captured Megaton shader. No synthetic 0.32 attenuation and no
             // material RGB multiplier exist in this PC permutation.
-            vec3 q1630Sp17Half = normalize(vSp17HalfQ1630);
-            float q1630RawNdotL = dot(q1540Sp17Normal, q1540Sp17Light);
-            float q1630NdotH = clamp(dot(q1540Sp17Normal, q1630Sp17Half), 0.0, 1.0);
             float q1630Exponent = clamp(uGlossiness, 0.0, 128.0);
-            float q1630SpecBase = normalGloss.a * pow(q1630NdotH, q1630Exponent);
-            float q1630SpecLow = q1630SpecBase * clamp(q1630RawNdotL + 0.5, 0.0, 1.0);
-            float q1630Spec = q1630RawNdotL <= 0.2 ? q1630SpecLow : q1630SpecBase;
-            vec3 q1630SpecularRgb = clamp(uSunlightColor * q1630Spec, 0.0, 1.0)
-                                  * uSpecularEnabled
-                                  * (1.0 - uTerrainLodModeQ2024);
+            vec3 q1630SpecularRgb = vec3(0.0);
+            if (!fqMatte) {
+                vec3 q1630Sp17Half = normalize(vSp17HalfQ1630);
+                float q1630RawNdotL = dot(q1540Sp17Normal, q1540Sp17Light);
+                float q1630NdotH = clamp(dot(q1540Sp17Normal, q1630Sp17Half), 0.0, 1.0);
+                float q1630SpecBase = normalGloss.a * pow(q1630NdotH, q1630Exponent);
+                float q1630SpecLow = q1630SpecBase * clamp(q1630RawNdotL + 0.5, 0.0, 1.0);
+                float q1630Spec = q1630RawNdotL <= 0.2 ? q1630SpecLow : q1630SpecBase;
+                q1630SpecularRgb = clamp(uSunlightColor * q1630Spec, 0.0, 1.0)
+                                      * uSpecularEnabled
+                                      * (1.0 - uTerrainLodModeQ2024);
+            }
             float q1050SunVisibility = Q1050ShadowVisibility(vShadowCoord, mappedNormal, lightDirection);
             vec3 q1630Sp17Lighting = max(
                 uAmbientColor + uSunlightColor * lambert, vec3(0.0));
@@ -1862,7 +1873,7 @@ GLuint CreateQ6HProgram() {
                 q1630Sp17Lighting = max(uAmbientColor + uSunlightColor * dot(lodNormal,lodLight), vec3(0.0));
             }
 
-            if (uInteriorMode != 0) {
+            if (!fqMatte && uInteriorMode != 0) {
                 vec3 H = normalize(lightDirection + normalize(uEyePosition-vPosition));
                 float ndl = dot(mappedNormal,lightDirection);
                 float sp = normalGloss.a * pow(max(dot(mappedNormal,H),0.0),q1630Exponent);
@@ -1894,7 +1905,7 @@ GLuint CreateQ6HProgram() {
                     : pow(edge, max(uLocalLightColorFalloff[i].w, 0.25));
                 vec3 localColor = uLocalLightColorFalloff[i].rgb;
                 lit += baseColor * localColor * localLambert * attenuation;
-                if (uInteriorMode != 0) {
+                if (!fqMatte && uInteriorMode != 0) {
                     vec3 H = normalize(L + normalize(uEyePosition-vPosition));
                     float ndl = dot(mappedNormal,L);
                     float sp = normalGloss.a * pow(max(dot(mappedNormal,H),0.0),q1630Exponent);
@@ -8079,46 +8090,57 @@ void DrawSceneObject(const GpuObject& object, bool environmentPassQ2050 = false,
         glUniform1i(gNativeLodClipCellCountLocationQ1900,
                     q1900LodClipCount);
     }
-    glUniform1f(gGlossinessLocation, object.glossiness);
     const bool genePreview=object.geneScreen&&gFo3AppearanceTexture&&object.refFormId==gFo3AppearanceScreenRef;
-    glUniform1f(gNoLightingLocationQ1020, (object.noLighting||genePreview) ? 1.0f : 0.0f);
-    glUniform1f(gPipGain,object.pipScreen ? (Fo3PipboyFocus()? .85f : .012f) : 1.f);
-    glUniform1f(gNoLightingFalloffLocationQ1160, object.noLightingFalloff ? 1.0f : 0.0f);
-    glUniform4fv(gNoLightingFalloffParamsLocationQ1160, 1, object.noLightingFalloffParams);
-    // Q20.25: landscape-LOD NIF vertex colours are not the detailed LAND
-    // material colour path. Multiplying them into the diffuse was driving far
-    // terrain towards black. Keep the authored stream for diagnostics, but do
-    // not apply it to landscape LOD colour/alpha.
-    const bool q2025ApplyVertexColor =
-        object.useVertexColor && !object.q2024TerrainLod && !genePreview;
-    const bool q2025ApplyVertexAlpha =
-        object.useVertexAlpha && !object.q2024TerrainLod;
-    glUniform1f(gUseVertexColorLocationQ1020,
-                q2025ApplyVertexColor ? 1.0f : 0.0f);
-    glUniform1f(gUseVertexAlphaLocationQ1020,
-                q2025ApplyVertexAlpha ? 1.0f : 0.0f);
-    glUniform1f(gSpecularEnabledLocationQ1020, object.specularEnabled ? 1.0f : 0.0f);
-    glUniform3fv(gSpecularColorLocationQ1020, 1, object.specularColor);
-    if (gEnvironmentPassLocationQ2050 >= 0)
-        glUniform1f(gEnvironmentPassLocationQ2050, environmentPassQ2050 ? 1.0f : 0.0f);
-    if (gEnvironmentScaleLocationQ2050 >= 0)
-        glUniform1f(gEnvironmentScaleLocationQ2050, object.environmentMapScaleQ2050);
-    if (gEnvironmentCustomMaskLocationQ2050 >= 0)
-        glUniform1f(gEnvironmentCustomMaskLocationQ2050,
-                    object.realEnvironmentMask ? 1.0f : 0.0f);
-    glUniform3fv(gEmissiveColorLocationQ1020, 1, object.emissiveColor);
-    glUniform1f(gEmissiveMultLocationQ1020, object.emissiveMult);
-    glUniform1f(gGlowEnabledLocationQ1020, object.realGlow ? 1.0f : 0.0f);
-    glUniform1f(gExternalEmittanceEnabledLocationQ1380,
-                object.externalEmittanceEnabledQ1380 ? 1.0f : 0.0f);
-    glUniform3fv(gExternalEmittanceColorLocationQ1380, 1,
-                 object.externalEmittanceColorQ1380);
-    glUniform1f(gNormalStrengthLocation, object.realNormal ? 1.0f : 0.0f);
-    glUniform1f(gMaterialAlphaLocation, object.materialAlpha);
-    glUniform4fv(gScriptDiffuseRowULocation,1,object.scriptDiffuseRows[0]);
-    glUniform4fv(gScriptDiffuseRowVLocation,1,object.scriptDiffuseRows[1]);
-    glUniform1f(gAlphaTestLocation, object.alphaTest ? 1.0f : 0.0f);
-    glUniform1f(gAlphaThresholdLocation, object.alphaThreshold);
+    const float pipGain=object.pipScreen ? (Fo3PipboyFocus()? .85f : .012f) : 1.f;
+    bool materialSubmitted=false;
+#ifdef FQ_ENABLE_VULKAN
+    if(fqrender::nativeOnly && fqgl::state.program.known && fqgl::state.program.value==gProgram &&
+       fqvk::hooks.worldMaterial) {
+        materialSubmitted=fqvk::hooks.worldMaterial(gProgram,
+            fqvk::WorldMaterial::From(object,genePreview,environmentPassQ2050,pipGain));
+    }
+#endif
+    if(!materialSubmitted) {
+        glUniform1f(gGlossinessLocation, object.glossiness);
+        glUniform1f(gNoLightingLocationQ1020, (object.noLighting||genePreview) ? 1.0f : 0.0f);
+        glUniform1f(gPipGain,pipGain);
+        glUniform1f(gNoLightingFalloffLocationQ1160, object.noLightingFalloff ? 1.0f : 0.0f);
+        glUniform4fv(gNoLightingFalloffParamsLocationQ1160, 1, object.noLightingFalloffParams);
+        // Q20.25: landscape-LOD NIF vertex colours are not the detailed LAND
+        // material colour path. Multiplying them into the diffuse was driving far
+        // terrain towards black. Keep the authored stream for diagnostics, but do
+        // not apply it to landscape LOD colour/alpha.
+        const bool q2025ApplyVertexColor =
+            object.useVertexColor && !object.q2024TerrainLod && !genePreview;
+        const bool q2025ApplyVertexAlpha =
+            object.useVertexAlpha && !object.q2024TerrainLod;
+        glUniform1f(gUseVertexColorLocationQ1020,
+                    q2025ApplyVertexColor ? 1.0f : 0.0f);
+        glUniform1f(gUseVertexAlphaLocationQ1020,
+                    q2025ApplyVertexAlpha ? 1.0f : 0.0f);
+        glUniform1f(gSpecularEnabledLocationQ1020, object.specularEnabled ? 1.0f : 0.0f);
+        glUniform3fv(gSpecularColorLocationQ1020, 1, object.specularColor);
+        if (gEnvironmentPassLocationQ2050 >= 0)
+            glUniform1f(gEnvironmentPassLocationQ2050, environmentPassQ2050 ? 1.0f : 0.0f);
+        if (gEnvironmentScaleLocationQ2050 >= 0)
+            glUniform1f(gEnvironmentScaleLocationQ2050, object.environmentMapScaleQ2050);
+        if (gEnvironmentCustomMaskLocationQ2050 >= 0)
+            glUniform1f(gEnvironmentCustomMaskLocationQ2050,
+                        object.realEnvironmentMask ? 1.0f : 0.0f);
+        glUniform3fv(gEmissiveColorLocationQ1020, 1, object.emissiveColor);
+        glUniform1f(gEmissiveMultLocationQ1020, object.emissiveMult);
+        glUniform1f(gGlowEnabledLocationQ1020, object.realGlow ? 1.0f : 0.0f);
+        glUniform1f(gExternalEmittanceEnabledLocationQ1380,
+                    object.externalEmittanceEnabledQ1380 ? 1.0f : 0.0f);
+        glUniform3fv(gExternalEmittanceColorLocationQ1380, 1,
+                     object.externalEmittanceColorQ1380);
+        glUniform1f(gNormalStrengthLocation, object.realNormal ? 1.0f : 0.0f);
+        glUniform1f(gMaterialAlphaLocation, object.materialAlpha);
+        glUniform4fv(gScriptDiffuseRowULocation,1,object.scriptDiffuseRows[0]);
+        glUniform4fv(gScriptDiffuseRowVLocation,1,object.scriptDiffuseRows[1]);
+        glUniform1f(gAlphaTestLocation, object.alphaTest ? 1.0f : 0.0f);
+        glUniform1f(gAlphaThresholdLocation, object.alphaThreshold);
+    }
     const auto diffuse=genePreview?gFo3AppearanceTexture:
         object.pipScreen&&fo3pipui::State().ready?fo3pipui::State().texture:object.diffuse;
     fqgl::BindTextureUnit(GL_TEXTURE0, GL_TEXTURE_2D, diffuse);

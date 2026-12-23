@@ -67,6 +67,14 @@ class VulkanShaders(unittest.TestCase):
                 self.assertEqual(len(samplers),9)
                 self.assertIn('textureGrad(diffuseMap',converted[1])
                 self.assertLess(converted[1].index('uvDx = dFdx'),converted[1].index('if (fqPaintCount == 0)'))
+    def test_matte_pair(self):
+        vertex,fragment=vkbuild.port(vkbuild.sources()['world'])[0]
+        for stage in (vertex,fragment):
+            self.assertEqual(stage.count('layout(constant_id=6) const bool fqMatte = false;'),1)
+        self.assertIn('if (fqMatte)',vertex)
+        self.assertEqual(fragment.count('if (!fqMatte && uInteriorMode != 0)'),2)
+        self.assertIn('if (!fqMatte)',fragment)
+        self.assertIn('lit += baseColor * localColor * localLambert * attenuation;',fragment)
     def test_compile_link_validate(self):
         compiler=os.environ.get('FQ_SHADER_COMPILER') or shutil.which('glslangValidator')
         self.assertIsNotNone(compiler,'Set FQ_SHADER_COMPILER or install glslang-tools')
@@ -80,6 +88,18 @@ class VulkanShaders(unittest.TestCase):
                         subprocess.run(['spirv-val','--target-env','vulkan1.1',str(file)],check=True)
                 subprocess.run([compiler,'-V','--target-env','vulkan1.1','-l',str(out/f'{name}.vert'),str(out/f'{name}.frag'),'-o',str(out/f'{name}-linked.spv')],check=True)
             if shutil.which('spirv-opt') and shutil.which('spirv-dis'):
+                # Check the specialisation actually removes work in both stages.
+                for stage in ('vert','frag'):
+                    costs=[]
+                    for flag in ('false','true'):
+                        binary=out/f'matte-{flag}-{stage}.spv'
+                        subprocess.run(['spirv-opt','--set-spec-const-default-value',f'6:{flag}',
+                            '--freeze-spec-const','--fold-spec-const-op-composite','-O',
+                            str(out/f'world.{stage}.spv'),'-o',str(binary)],check=True)
+                        code=subprocess.check_output(['spirv-dis',str(binary)],text=True)
+                        costs.append(code.count('OpDot ') if stage=='vert' else code.count(' Pow '))
+                    print(f'World {stage} full vs matte: {costs}',flush=True)
+                    self.assertLess(costs[1],costs[0])
                 counts={}
                 for name,defaults in [('dynamic',[]),('unlit',['--set-spec-const-default-value','0:1 1:true 2:true'])]:
                     file=out/f'{name}-specialized.spv'

@@ -120,6 +120,12 @@ def port(pair,kind="world"):
             sampler_text+='\n'+'\n'.join('vec4 fqSample_'+name+'(vec2 uv){return texture('+name+',vec3(uv,'+
                 ('0.0' if kind=='adapt' else 'float(gl_ViewIndex)')+'));}' for name,_ in samplers)
         text=header+sampler_text+'\n'+source
+        if kind=='world':
+            # One draw key controls both halves of the SP17 specular path.
+            marker='const bool fqMatte = false;'
+            if text.count(marker)!=1:
+                raise ValueError('Missing world specular guard')
+            text=text.replace(marker,'layout(constant_id=6) '+marker)
         if stage==0 and kind=='world':
             # The native pipeline already distinguishes these vertex streams.
             # Let the driver eliminate unused inputs, palette fetches and matrix branches.

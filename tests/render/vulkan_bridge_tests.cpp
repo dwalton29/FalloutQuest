@@ -2,7 +2,33 @@
 #include "rendering/gl-state-cache.h"
 #include <cassert>
 #include <cstring>
+static void TestWorldMaterial() {
+    struct Sample {
+        float glossiness=42,materialAlpha=.7f,alphaThreshold=.3f,environmentMapScaleQ2050=.1f,emissiveMult=2;
+        float noLightingFalloffParams[4]{1,2,3,4},specularColor[3]{5,6,7},emissiveColor[3]{8,9,10};
+        float externalEmittanceColorQ1380[3]{11,12,13},scriptDiffuseRows[2][4]{{14,15,16,17},{18,19,20,21}};
+        bool alphaTest=true,noLighting=false,noLightingFalloff=true,realNormal=true,realGlow=true;
+        bool specularEnabled=false,useVertexColor=true,useVertexAlpha=true,q2024TerrainLod=false;
+        bool realEnvironmentMask=false,externalEmittanceEnabledQ1380=true;
+    } o;
+    auto packet=fqvk::WorldMaterial::From(o,true,false,.85f);
+    assert(packet.surface.unlit[0]==1 && !packet.surface.vertexColor[0] && packet.surface.vertexAlpha[0]);
+    assert(packet.surface.pipGain[0]==.85f && packet.surface.externalColor[2]==13);
+    std::array<uint8_t,21*16> surface{};
+    std::array<uint8_t,32> script{};
+    assert(packet.Apply(surface.data(),script.data()));
+    assert(!packet.Apply(surface.data(),script.data()));
+    script[4]^=1;
+    assert(packet.Apply(surface.data(),script.data()));
+    assert(!std::memcmp(&packet.script,script.data(),script.size()));
+    o.q2024TerrainLod=true;o.specularEnabled=true;
+    packet=fqvk::WorldMaterial::From(o,false,true,1.f);
+    assert(!packet.surface.vertexAlpha[0] && !packet.surface.vertexColor[0]);
+    assert(packet.surface.specular[0] && packet.surface.environment[0] && packet.script.v[3]==21);
+    assert(packet.Apply(surface.data(),script.data()));
+}
 int main() {
+    TestWorldMaterial();
     fqgl::Reset();driverCalls.clear();unsigned writes=0,draws=0;
     static unsigned* uniformWrites=&writes;static unsigned* drawWrites=&draws;
     fqvk::hooks.uniform=[](uint32_t program,int location,int,int bytes,const void* data){

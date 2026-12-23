@@ -2,6 +2,7 @@
 // Transitional resource/command boundary. CPU asset decoders and gameplay do
 // not depend on Vulkan headers. Disabled bridge is a no-op for normal GLES.
 #include "rendering/render-submission.h"
+#include "fo3-world-material.h"
 #include "rendering/geometry-detail.h"
 #include <cstddef>
 #include <cstdint>
@@ -17,6 +18,7 @@ struct PostSettings {
 struct Hooks {
     uint64_t (*flushUploads)()=nullptr;
     bool (*uploadsComplete)(uint64_t)=nullptr;
+    bool (*worldMaterial)(uint32_t,const WorldMaterial&)=nullptr;
     void (*uniform)(uint32_t,int,int,int,const void*)=nullptr;
     void (*draw)(const fqrender::DrawCommand&)=nullptr;
     void (*texture)(uint32_t,int,int,const uint8_t*,unsigned)=nullptr;
