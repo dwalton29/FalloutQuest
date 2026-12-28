@@ -237,6 +237,19 @@ inline std::string AidEffectText(const fo3player::Player& p,uint32_t form){
   }
   return result;
 }
+inline std::string PipModifier(const fo3player::Player& p,uint32_t av,float amount){
+  const auto& d=p.Definitions().pipboy;
+  std::string label;
+  if(av>=5&&av<=11)label=d.special[av-5].name;
+  else if(av>=32&&av<=45)label=d.skills[av-32].name;
+  else switch(av){
+    case 12:label="AP";break;case 13:label="Carry Weight";break;
+    case 14:label="Critical Chance";break;case 16:label="HP";break;
+    case 18:label="DR";break;case 20:label="Rad Resist";break;
+    case 52:label="Fire Resist";break;case 56:label="Unarmed Damage";break;default:return {};
+  }
+  return label+" "+(amount>0?"+":"")+Decimal(amount);
+}
 inline void StatsAidEffects(fo3menu::Layout& l,const fo3player::Player& p,size_t offset){
   const auto& state=p.Snapshot();
   const auto& data=p.Definitions().pipboy;
@@ -249,10 +262,37 @@ inline void StatsAidEffects(fo3menu::Layout& l,const fo3player::Player& p,size_t
       rows.emplace_back(p.Definitions().items.at(active.source).name,
                         magic->second.name+" "+AidMagnitude(magic->second,active.magnitude));
   }
-  for(auto spell:state.addictions)
-    if(p.WithdrawalActive(spell))rows.emplace_back(data.effectSpells.at(spell).name,"");
-  const auto radiation=data.effectSpells.find(p.RadiationSickness());
-  if(radiation!=data.effectSpells.end())rows.emplace_back(radiation->second.name,"");
+  auto addSpell=[&](uint32_t id){
+    auto spell=data.effectSpells.find(id);
+    if(spell==data.effectSpells.end())return;
+    auto count=rows.size();
+    for(auto& effect:spell->second.effects){
+      auto magic=data.magic.find(effect.id);
+      if(magic==data.magic.end())continue;
+      auto text=PipModifier(p,effect.av,(magic->second.flags&fo3pipdata::MagicDetrimental?-1.f:1.f)*effect.magnitude);
+      if(!text.empty())rows.emplace_back(spell->second.name,text);
+    }
+    if(count==rows.size())rows.emplace_back(spell->second.name,"");
+  };
+  for(auto spell:state.addictions)if(p.WithdrawalActive(spell))addSpell(spell);
+  addSpell(p.RadiationSickness());
+  for(auto& stack:state.inventory)if(stack.equipped&&stack.condition>0){
+    const auto& item=p.Definitions().items.at(stack.formId);
+    for(uint32_t av=5;av<=56;++av)if(auto boost=p.ArmourBonus(item,av)){
+      auto text=PipModifier(p,av,boost);
+      if(!text.empty())rows.emplace_back(item.name,text);
+    }
+  }
+  for(unsigned av=5;av<=56;++av){
+    const auto delta=p.ConditionalPerkModifier(av);
+    if(delta){
+      auto text=PipModifier(p,av,delta);
+      if(!text.empty())rows.emplace_back("Perks",text);
+    }
+  }
+  const char* injuries[]={"Head","Torso","Left Arm","Right Arm","Left Leg","Right Leg"};
+  for(int i=0;i<6;++i)if(state.bodyDamage[i]>=100)
+    rows.emplace_back(std::string("Crippled ")+injuries[i],i==0?"Perception -4":i==1?"Stagger":i<4?"Reduced accuracy":"Reduced speed");
   std::sort(rows.begin(),rows.end());
   l.Set("stats_no_effects","visible",double(rows.empty()));
   if(rows.empty())return;
@@ -287,6 +327,16 @@ inline void ItemCards(fo3menu::Layout &l, int parent,
         AidEffectText(p,item.formId);
     Card(l,parent,"EffectsInfo",effects,!effects.empty());
   }
+  if(item.kind==fo3player::ItemKind::Armour){
+    std::string effects;
+    for(uint32_t av=5;av<=56;++av)if(auto boost=p.ArmourBonus(item,av)){
+      auto text=PipModifier(p,av,boost);
+      if(text.empty())continue;
+      if(!effects.empty())effects+=", ";
+      effects+=text;
+    }
+    Card(l,parent,"EffectsInfo",effects,!effects.empty());
+  }
   Card(l, parent, "ValueInfo", Number(item.value), item.valueKnown);
   Card(l, parent, "ConditionInfo", "", item.maxCondition > 0);
   l.Set(l.Find("ConditionInfo", parent), "user5", stack->condition);
@@ -316,7 +366,7 @@ inline std::vector<Row> InventoryRows(const fo3player::Player &p,
       continue;
     const auto &item = p.Definitions().items.at(s->formId);
     rows.push_back(
-        {item.name +
+        {(id==menu.keyRow?std::string("Keyring"):item.name) +
              (menu.inventoryCounts.at(id) > 1 ? " (" + std::to_string(menu.inventoryCounts.at(id)) + ")" : ""),
          "", s->equipped, false});
   }
@@ -532,12 +582,46 @@ inline bool Pipboy(fo3pip::Menu &menu, const fo3player::Player &p,
           Label(p, "sInventoryAid"), Label(p, "sInventoryMisc"),
           Label(p, "sInventoryAmmoTab")},
          menu.page);
-    // Repair/drop/hotkey controls are only shown when the gameplay action is
-    // connected. The existing VR A action still binds equip/use and B backs
-    // out.
-    for (const char *name :
-         {"IM_RepairButton", "IM_DropButton", "IM_HotkeyButton"})
-      l.Set(name, "visible", 0.);
+    using Mode=fo3pip::Menu::Mode;
+    const auto* def=stack?&p.Definitions().items.at(stack->formId):nullptr;
+    const bool key=stack&&stack->id==menu.keyRow;
+    if(key){
+      l.Set("IM_ItemIcon","filename","Interface\\Icons\\PipboyImages\\Items\\item_keyring.dds");
+      l.Set("IM_ItemIcon","visible",1.);
+      l.Set("IM_EquipButton","string","Open");
+      l.Set("IM_EquipButton","target",1.);
+      ItemCards(l,l.Find("IM_ItemInfoRect"),p,nullptr);
+    }
+    const bool use=def&&(fo3pip::Equippable(*def)||fo3pip::Consumable(*def));
+    const bool repair=def&&def->repairList&&stack->condition<1;
+    const bool drop=def&&!key&&!def->cannotDrop&&!def->questItem&&!def->script&&!stack->equipmentLocked&&
+        !stack->scriptInstance&&!stack->ownership.explicitOwner&&!def->groundModel.empty()&&!p.IsQuestObject(stack->formId);
+    l.Set("IM_EquipButton","visible",double(key||use));
+    l.Set("IM_DropButton","visible",double(drop));
+    l.Set("IM_DropButton","target",double(drop));
+    l.Set("IM_DropButton","string","X  Drop");
+    l.Set("IM_RepairButton","visible",double(repair));
+    l.Set("IM_RepairButton","target",double(repair));
+    l.Set("IM_RepairButton","string","Y  Repair");
+    l.Set("IM_HotkeyButton","visible",double(use));
+    l.Set("IM_HotkeyButton","string","RT  Hotkey");
+    if(menu.mode==Mode::Quick||menu.mode==Mode::Assign){
+      l.Set("IM_HotKeyWheel","visible",1.);
+      l.Set("IM_ItemIcon","visible",0.);
+      l.Set("IM_ItemInfoRect","visible",0.);
+      l.Set("IM_HotKeyWheel","_SelectedHotkey",double(menu.option));
+      for(int slot=0;slot<8;++slot){
+        const auto form=state.pipboy.hotkeys[slot];
+        const auto item=p.Definitions().items.find(form);
+        const bool has=item!=p.Definitions().items.end()&&p.ItemCount(form)>0;
+        const auto name="HK_Item_"+std::to_string(slot);
+        l.Set(name,"_HotKeyAssigned",double(has));
+        if(has)l.Set(name,"_HotKeyIcon",item->second.icon);
+        if(slot==menu.option)l.Set("IM_HotKeyWheel","_SelectedText",
+            std::string(menu.mode==Mode::Quick?"Use  ":"Assign  ")+Number(slot+1)+"  "+(has?item->second.name:"Empty"));
+      }
+      l.Set("IM_HotkeyIcon","filename",def&&menu.mode==Mode::Assign?def->icon:"");
+    }
   } else if (menu.tab == fo3pip::Tab::Stats) {
     l.Set(l.Root(), "user0", double(menu.page));
     l.Set("stats_status_container", "user0", double(menu.statusMode));
@@ -589,11 +673,41 @@ inline bool Pipboy(fo3pip::Menu &menu, const fo3player::Player &p,
       }
     } else if (menu.page == 4) {
       list = "stats_general_container";
-      rows.push_back({"Locations Discovered",
-                      Number(state.pipboy.discovered.size()), false, false});
+      const auto& b=state.pipboy;
+      auto stat=[&](const char* name,size_t count){rows.push_back({name,Number(count),false,false});};
+      stat("Quests Completed",std::count_if(b.quests.begin(),b.quests.end(),[](auto& q){return q.second.status==fo3pipdata::Completion::Complete;}));
+      stat("Locations Discovered",b.discovered.size());
+      size_t npcs=0,creatures=0;
+      for(auto& kill:state.actorKillers)if(kill.second==fo3player::PlayerRef){
+        auto actor=p.ActorCategory(kill.first,1);
+        if(actor)(actor->creature?creatures:npcs)++;
+      }
+      stat("People Killed",npcs);stat("Creatures Killed",creatures);
+      stat("Locks Picked",std::count_if(state.locks.begin(),state.locks.end(),[](auto& entry){return entry.second.change==fo3player::LockChange::Picked;}));
+      stat("Stimpaks Taken",b.stimpaksUsed);stat("Items Repaired",b.itemsRepaired);
+      stat("Bobbleheads Found",b.bobbleheadsFound);stat("Corpses Eaten",b.devoured.size());
+      stat("Robots Disabled",b.robotsDisabled);stat("Sandman Kills",b.sandmanKills);
+      const int rank=state.karma>=p.PerkSetting("fAlignVeryGoodMinKarma",750)?4:
+          state.karma>=p.PerkSetting("fAlignGoodMinKarma",250)?3:
+          state.karma<=p.PerkSetting("fAlignVeryEvilMaxKarma",-750)?0:
+          state.karma<=p.PerkSetting("fAlignEvilMaxKarma",-250)?1:2;
+      const char* names[]={"Very Evil","Evil","Neutral","Good","Very Good"};
+      const char* images[]={"evil","bad","neutral","good","saintly"};
+      l.Set("stats_karma_alignment","string",names[rank]);
+      l.Set("stats_karma_image","filename",std::string("Interface\\Icons\\PipboyImages\\Karma icons\\karma_")+images[rank]+".dds");
+      auto title=std::string("sKarmicTitle")+(rank<2?"Evil":rank>2?"Good":"Neutral")+
+        (state.level<10?"0":"")+Number(state.level);
+      l.Set("stats_karma_title","string",Label(p,title));
     }
-    if (!list.empty())
-      List(l, list, "stats_list_template", rows, menu.selected);
+    if (!list.empty()){
+      auto ids=List(l,list,"stats_list_template",rows,menu.selected);
+      if(menu.page==1||menu.page==2)for(size_t i=0;i<ids.size();++i){
+        const auto index=i==12?13:i;
+        float delta=menu.page==1?p.EffectiveSpecial(index)-state.special[index]:p.EffectiveSkill(index)-state.skills[index];
+        l.Set(ids[i],"user0",double(delta!=0));
+        l.Set(ids[i],"user2",delta>0?"(+)":"(-)");
+      }
+    }
     l.Set("stats_description", "string", description);
     l.Set("stats_icon", "filename", icon);
     l.Set("stats_icon", "visible", double(!icon.empty()));
@@ -608,10 +722,35 @@ inline bool Pipboy(fo3pip::Menu &menu, const fo3player::Player &p,
       for (int i = 0; i < 6; ++i) {
         std::string name = std::string("stats_player_") + tiles[i];
         l.Set(name, "filename",
-              std::string("Interface\\Stats\\") + files[i] + ".dds");
+              std::string("Interface\\Stats\\") + files[i] + (state.bodyDamage[i]>=100?"_broken.dds":".dds"));
+        if(menu.mode==fo3pip::Menu::Mode::Limb){
+          l.Set(name,"alpha",menu.option==i?255.:96.);
+          l.Set(name+"_pct_meter","alpha",menu.option==i?255.:96.);
+        }
         l.Set(name+"_pct_meter","_Value",1.f-state.bodyDamage[size_t(i)]/100.f);
       }
-      l.Set("stats_player_face", "visible", 0.);
+      l.Set("stats_player_face","visible",1.);
+      const int face=std::clamp(1+int((1-p.Health()/std::max(1.f,p.MaxHealth()))*10),1,10);
+      l.Set("stats_player_face","filename",std::string("Interface\\Stats\\face_")+(face<10?"0":"")+Number(face)+".dds");
+      l.Set("stats_player_name","string",p.PlayerName());
+      auto button=[&](const char* id,const char* key,const char* editor){
+        const auto form=menu.Form(p,editor);
+        const int count=form?p.ItemCount(form):0;
+        const auto it=p.Definitions().items.find(form);
+        if(it==p.Definitions().items.end()){l.Set(id,"visible",0.);return;}
+        l.Set(id,"string",std::string(key)+"  "+it->second.name+" ("+Number(count)+")");
+        l.Set(id,"target",double(count>0));l.Set(id,"_line_alpha",count?255.:128.);
+      };
+      button("stats_stimpak_button","A","stimpak");
+      button("stats_radaway_button","A","radaway");
+      button("stats_radx_button","X","radx");
+      l.Set("stats_healing_mode","visible",double(menu.statusMode==0));
+      l.Set("stats_healing_mode","string","X  Limbs");
+      if(menu.mode==fo3pip::Menu::Mode::Limb){
+        const char* names[]={"Head","Torso","Left Arm","Right Arm","Left Leg","Right Leg"};
+        l.Set("stats_healing_mode","string",std::string("B  Back"));
+        l.Set("stats_player_name","string",std::string(names[menu.option])+"  "+Number(100-state.bodyDamage[menu.option])+"%    A  Treat");
+      }
       if(menu.statusMode==2)StatsAidEffects(l,p,menu.textScroll);
       if(menu.statusMode==1){
         float resistance=0;
@@ -619,8 +758,7 @@ inline bool Pipboy(fo3pip::Menu &menu, const fo3player::Player &p,
         l.Set("stats_rad_resist_level","string",Number(resistance)+"%");
       }
     }
-    for (const auto *name : {"stats_stimpak_button", "stats_healing_mode"})
-      l.Set(name, "visible", 0.);
+
   } else {
     l.Set("MM_Headline_TimeDateInfo", "string", TimeDate(p));
     l.Set("MM_Headline_LocationInfo", "string",
@@ -651,9 +789,10 @@ inline bool Pipboy(fo3pip::Menu &menu, const fo3player::Player &p,
     if (menu.page >= 2) {
       auto ids = List(l, list, "MM_ListMarkerTemplate", rows, menu.selected);
       for (size_t i = 0; i < ids.size(); ++i) {
-        if (menu.page == 2 &&
-            state.pipboy.quests.at(uint32_t(menu.rows[i])).status !=
-                fo3pipdata::Completion::Active)
+        const auto id=uint32_t(menu.rows[i]);
+        if ((menu.page==2&&state.pipboy.quests.at(id).status!=fo3pipdata::Completion::Active)||
+            (menu.page==3&&state.pipboy.readNotes.count(id))||
+            (menu.page==4&&std::find(menu.stations.begin(),menu.stations.end(),id)==menu.stations.end()))
           l.Set(ids[i], "_TextAlpha", 128.);
         l.Set(ids[i], "_selected", double(rows[i].marked));
         l.Set(ids[i], "_ShowEmptyMarker", 1.);
@@ -667,16 +806,20 @@ inline bool Pipboy(fo3pip::Menu &menu, const fo3player::Player &p,
           state.pipboy.quests.count(id)) {
         std::vector<Row> objectives;
         std::vector<bool> finished;
-        for (auto index : d.quests.at(id).objectiveOrder) {
+        for (bool past:{false,true})for (auto index : d.quests.at(id).objectiveOrder) {
           auto o = state.pipboy.quests.at(id).objectives.find(index);
           if (o == state.pipboy.quests.at(id).objectives.end() ||
               !o->second.displayed)
             continue;
           const bool done = o->second.status != fo3pipdata::Completion::Active;
+          if(done!=past)continue;
           objectives.push_back(
               {d.quests.at(id).objectives.at(index).text, "", false, done});
           finished.push_back(done);
         }
+        const size_t skip=std::min(menu.textScroll,objectives.empty()?size_t(0):objectives.size()-1);
+        objectives.erase(objectives.begin(),objectives.begin()+skip);
+        finished.erase(finished.begin(),finished.begin()+skip);
         auto ids = List(l, "MM_QuestObjectivesList", "MM_ListMarkerTemplate",
                         objectives, SIZE_MAX);
         for (size_t i = 0; i < ids.size(); ++i) {
@@ -697,6 +840,9 @@ inline bool Pipboy(fo3pip::Menu &menu, const fo3player::Player &p,
           type = 3;
       }
     }
+    if(menu.page==3)l.Set("MM_ButtonX","string",menu.questNotes?"X  All Notes":"X  Active Quest Notes");
+    if(menu.page==2)l.Set("MM_ButtonX","string","X  Show on Map");
+    if(menu.page==0&&!menu.hoveredDoor.empty())l.Set("MM_Headline_LocationInfo","string",menu.hoveredDoor);
     l.Set("MM_DataText", "string", text);
     l.Set("MM_DataImage", "filename", image);
     l.Set("MM_TextScrollbar", "_current_value", double(menu.textScroll));
@@ -712,7 +858,18 @@ inline bool Pipboy(fo3pip::Menu &menu, const fo3player::Player &p,
   if (animatedRadio)
     doc.surface.Animate(menu.radioPhase);
   doc.surface.Render(mvp);
-  if (menu.travelPrompt && d.markers.count(menu.travelMarker))
+  using Mode=fo3pip::Menu::Mode;
+  const auto* target=menu.Stack(p,menu.pending);
+  if(menu.mode==Mode::Drop&&target){
+    Notice(mvp,"Drop "+p.Definitions().items.at(target->formId).name+"?\n"+
+        Number(menu.option+1)+" / "+Number(target->count)+"\nA  Drop     B  Cancel",p,false);
+  }else if(menu.mode==Mode::Repair&&target&&size_t(menu.option)<menu.donors.size()){
+    const auto* part=menu.Stack(p,menu.donors[menu.option]);
+    if(part)Notice(mvp,"Repair "+p.Definitions().items.at(target->formId).name+"\n"+
+      Number(100*target->condition)+"%  >  "+Number(100*p.RepairResult(target->id,part->id))+"%\nUse "+
+      p.Definitions().items.at(part->formId).name+" ("+Number(100*part->condition)+"%)\n"+
+      Number(menu.option+1)+" / "+Number(menu.donors.size())+"     A  Repair     B  Cancel",p,false);
+  }else if (menu.travelPrompt && d.markers.count(menu.travelMarker))
     Notice(mvp,
            Label(p, "sTravelQuestion") + "\n" +
                d.markers.at(menu.travelMarker).name + "?",

@@ -2,6 +2,7 @@
 #include "player/fo3-stack-group.h"
 // Physical device policy and canonical player view. No XR, GL, or asset I/O.
 #include "pipboy/fo3-map-runtime.h"
+#include "pipboy/fo3-quest-navigation.h"
 #include "player/fo3-player-state.h"
 #include <algorithm>
 #include <cmath>
@@ -89,6 +90,9 @@ enum class Action {
   Up,
   Down,
   Accept,
+  Alternate,
+  Secondary,
+  Shortcut,
   Back
 };
 enum class Tab { Stats, Items, Data };
@@ -172,7 +176,10 @@ inline uint64_t PresentationRevision(const fo3player::Player &p) {
     add(marker);
   add(b.selectedQuest);
   add(b.tunedRadio);
-  add(b.aidUsed);
+  add(b.aidUsed);add(b.stimpaksUsed);add(b.itemsRepaired);add(b.bobbleheadsFound);
+  add(b.devoured.size());add(b.sandmanKills);add(b.robotsDisabled);add(b.light);
+  add(b.readNotes.size());add(b.knownStations.size());
+  for(auto id:b.hotkeys)add(id);
   for(float damage:s.bodyDamage)real(damage);
   for(const auto& effect:s.activeAid){
     add(effect.source);add(effect.index);real(effect.magnitude);
@@ -189,6 +196,21 @@ struct Menu {
   double radioUpdated=0;
   Tab tab = Tab::Stats;
   int page = 0,statusMode=0;
+  static constexpr int GeneralRows=11;
+  enum class Mode { Browse, Limb, Drop, Repair, Assign, Quick };
+  Mode mode=Mode::Browse;
+  int option=0;
+  uint64_t pending=0;
+  bool questNotes=false,keyring=false;
+  uint64_t keyRow=0;
+  std::vector<uint64_t> donors;
+  fo3weapon::WorldPose dropPose{};
+  bool dropReady=false;
+  std::string hoveredDoor;
+  uint32_t aidSound=0;
+  void CancelPrompt(){
+    mode=Mode::Browse;option=0;pending=0;donors.clear();actionError.clear();
+  }
   size_t selected = 0;
   bool inPage = false, dirty = true;
   size_t textScroll = 0;
@@ -215,7 +237,7 @@ struct Menu {
   }
   void RebuildRows(const fo3player::Player &p) {
     uint64_t keep = selected < rows.size() ? rows[selected] : 0;
-    rows.clear();inventoryCounts.clear();
+    rows.clear();inventoryCounts.clear();keyRow=0;
     std::map<fo3player::InventoryGroupKey,uint64_t> groups;
     if (tab == Tab::Items)
       for (const auto &s : p.Snapshot().inventory) {
@@ -223,6 +245,14 @@ struct Menu {
         if (s.count > 0 && i != p.Definitions().items.end() &&
             i->second.playable && i->second.kind != fo3player::ItemKind::Note &&
             (Consumable(i->second)?2:Category(i->second.kind)) == page){
+          if(page==3){
+            if(i->second.kind==fo3player::ItemKind::Key){
+              if(!keyring){
+                if(!keyRow){keyRow=s.id;rows.push_back(s.id);}
+                inventoryCounts[keyRow]+=s.count;continue;
+              }
+            }else if(keyring)continue;
+          }
           auto group=groups.emplace(fo3player::InventoryGroup(s),s.id);
           if(group.second)rows.push_back(s.id);
           inventoryCounts[group.first->second]+=s.count;
@@ -242,11 +272,23 @@ struct Menu {
     if (tab == Tab::Data && page == 3)
       for (auto &i : p.Snapshot().inventory)
         if (p.Definitions().pipboy.notes.count(i.formId) &&
-            std::find(rows.begin(), rows.end(), i.formId) == rows.end())
-          rows.push_back(i.formId);
-    if (tab == Tab::Data && page == 4)
-      for (auto id : stations)
-        rows.push_back(id);
+            std::find(rows.begin(), rows.end(), i.formId) == rows.end()){
+          const auto& links=p.Definitions().pipboy.noteQuests;
+          const auto qs=links.find(i.formId);
+          if(!questNotes||(qs!=links.end()&&std::find(qs->second.begin(),qs->second.end(),
+              p.Snapshot().pipboy.selectedQuest)!=qs->second.end()))rows.push_back(i.formId);
+        }
+    if(tab==Tab::Data&&page==4){
+      std::unordered_set<uint32_t> bases;
+      auto station=[&](uint32_t id){
+        const auto& defs=p.Definitions().pipboy;
+        auto t=defs.transmitters.find(id);
+        if(t!=defs.transmitters.end()&&defs.stations.count(t->second.base)&&bases.insert(t->second.base).second)
+          rows.push_back(id);
+      };
+      for(auto id:stations)station(id);
+      for(auto id:p.Snapshot().pipboy.knownStations)station(id);
+    }
     auto name = [&](uint64_t id) -> std::string {
       if (tab == Tab::Items) {
         auto stack = Stack(p, id);
@@ -263,6 +305,11 @@ struct Menu {
           .name;
     };
     std::stable_sort(rows.begin(), rows.end(), [&](auto a, auto b) {
+      if(tab==Tab::Data&&page==2){
+        const auto& q=p.Snapshot().pipboy.quests;
+        const bool x=q.at(a).status==fo3pipdata::Completion::Active,y=q.at(b).status==fo3pipdata::Completion::Active;
+        if(x!=y)return x;
+      }
       auto x = name(a), y = name(b);
       return x == y ? a < b : x < y;
     });
@@ -287,7 +334,22 @@ struct Menu {
   }
   bool MapInteraction() const { return tab == Tab::Data && page < 2 && inPage; }
   void FocusMapMarker(const fo3player::Player& p){
-    selectedMarker=0;if(tab!=Tab::Data||page!=1||!map.mapWorld)return;
+    selectedMarker=0;hoveredDoor.clear();
+    if(tab==Tab::Data&&page==0&&map.local){
+      const auto& defs=p.Definitions().pipboy;
+      auto doors=defs.doors.find(map.location.cell);
+      float nearest=.04f/map.zoom;
+      if(doors!=defs.doors.end())for(const auto& door:doors->second){
+        if(!fo3pipdata::Enabled(defs,door))continue;
+        auto point=map.local->Project((door.x-map.localOrigin.x)/70.f,(door.y-map.localOrigin.y)/70.f-map.sceneForward);
+        const auto distance=std::hypot(point.x-map.centre.x,point.y-map.centre.y);
+        const auto dest=defs.targets.find(door.teleportRef);
+        if(distance<nearest&&dest!=defs.targets.end()){
+          nearest=distance;hoveredDoor=p.CellFullName(dest->second.cell);
+        }
+      }
+    }
+    if(tab!=Tab::Data||page!=1||!map.mapWorld)return;
     const auto& d=p.Definitions().pipboy;const auto world=d.worlds.find(map.mapWorld);if(world==d.worlds.end())return;
     const float aspect=std::max(.01f,float(world->second.width)/std::max(1,world->second.height));
     float closest=32*32;
@@ -317,10 +379,98 @@ struct Menu {
     map.centre.y = std::clamp(map.centre.y + dy, 0.f, 1.f);
     dirty = true;
   }
+  uint32_t Form(const fo3player::Player& p,const char* name)const{
+    const auto& forms=p.Definitions().pipboy.formNames;
+    auto it=forms.find(name);return it==forms.end()?0:it->second;
+  }
+  bool Dose(fo3player::Player& p,const char* name,int limb=-1){
+    const auto form=Form(p,name);
+    for(const auto& s:p.Snapshot().inventory)if(s.formId==form&&s.count>0){
+      const auto& aid=p.Definitions().pipboy.aid;
+      if(aid.count(form))aidSound=aid.at(form).sound;
+      if(!p.Use(s.id,&actionError,limb))return false;
+      CancelPrompt();Refresh(p);return true;
+    }
+    actionError="None available.";return false;
+  }
+  bool UseShortcut(fo3player::Player& p,unsigned slot){
+    if(slot>=8)return false;
+    const auto form=p.Snapshot().pipboy.hotkeys[slot];
+    if(!form||!p.Definitions().items.count(form))return false;
+    const auto& item=p.Definitions().items.at(form);
+    const fo3player::Stack* best=nullptr;
+    for(const auto& s:p.Snapshot().inventory)if(s.formId==form&&(!best||s.equipped||(!best->equipped&&s.condition>best->condition)))best=&s;
+    if(!best)return false;
+    if(Consumable(item))return p.Use(best->id,&actionError);
+    return Equippable(item)&&(best->equipped?p.Unequip(best->id):p.Equip(best->id));
+  }
   bool Invoke(Action a, fo3player::Player &p) {
     bool mutation = false;
     dirty = true;
-    actionError.clear();
+    actionError.clear();aidSound=0;
+    if(mode!=Mode::Browse){
+      if(a==Action::Back){CancelPrompt();return false;}
+      const auto* item=Stack(p,pending);
+      const int limit=mode==Mode::Limb?6:mode==Mode::Repair?int(donors.size()):
+        mode==Mode::Drop?(item?item->count:0):8;
+      if(!limit||(mode!=Mode::Limb&&mode!=Mode::Quick&&!item)){CancelPrompt();return false;}
+      const int step=a==Action::Down?1:a==Action::Up?-1:a==Action::NextPage?10:a==Action::PreviousPage?-10:0;
+      option=mode==Mode::Drop?int(std::clamp(int64_t(option)+step,int64_t(0),int64_t(limit-1))):
+        (option+limit+(step>0?1:step<0?-1:0))%limit;
+      if(a!=Action::Accept)return false;
+      if(mode==Mode::Limb)return Dose(p,"stimpak",option);
+      if(mode==Mode::Repair)mutation=p.CombineGear(pending,donors[option]);
+      if(mode==Mode::Drop)mutation=dropReady&&p.DropPipItem(pending,option+1,dropPose);
+      if(mode==Mode::Assign)mutation=p.BindHotkey(option,item->formId);
+      if(mode==Mode::Quick)mutation=UseShortcut(p,option);
+      CancelPrompt();
+      if(mutation)Refresh(p);else actionError="Action unavailable.";
+      return mutation;
+    }
+    if(a==Action::Secondary&&tab!=Tab::Items)return p.TogglePipLight();
+    if(a==Action::Shortcut||a==Action::Secondary||a==Action::Alternate){
+      if(tab==Tab::Stats&&page==0&&a==Action::Alternate){
+        if(statusMode==1)return Dose(p,"radx");
+        if(statusMode==0){
+          const auto& limbs=p.Snapshot().bodyDamage;
+          option=int(std::max_element(limbs.begin(),limbs.end())-limbs.begin());
+          if(!p.ItemCount(Form(p,"stimpak")))actionError="No Stimpaks.";
+          else if(!limbs[option])actionError="All limbs healthy.";
+          else mode=Mode::Limb;
+        }
+      }else if(tab==Tab::Items&&selected<rows.size()&&rows[selected]!=keyRow){
+        const auto* item=Stack(p,rows[selected]);if(!item)return false;
+        const auto& def=p.Definitions().items.at(item->formId);
+        pending=item->id;option=0;
+        if(a==Action::Shortcut){
+          if(Equippable(def)||Consumable(def))mode=Mode::Assign;
+        }else if(a==Action::Secondary){
+          donors.clear();
+          for(const auto& other:p.Snapshot().inventory)
+            if(p.RepairResult(pending,other.id)>0)donors.push_back(other.id);
+          if(donors.empty())actionError="No suitable repair items.";
+          else mode=Mode::Repair;
+        }else if(!def.cannotDrop&&!def.questItem&&!item->equipmentLocked&&!p.IsQuestObject(item->formId)&&
+                 !def.script&&!item->scriptInstance&&!item->ownership.explicitOwner&&!def.groundModel.empty())mode=Mode::Drop;
+        else actionError="This item cannot be dropped.";
+      }else if(tab==Tab::Data&&page==3){
+        questNotes=!questNotes;inPage=false;textScroll=selected=0;RebuildRows(p);
+      }else if(tab==Tab::Data&&page==2&&selected<rows.size()){
+        const auto id=uint32_t(rows[selected]);
+        if(!p.SelectQuest(id))return false;
+        page=1;inPage=true;map.zoom=worldZoom;map.centre=map.player;
+        for(auto ref:fo3pipdata::NavigationTargets(p)){
+          fo3pipdata::Location loc;if(!p.ScriptReferenceLocation(ref,loc))continue;
+          if(!loc.world)loc=fo3pipdata::ExteriorEntrance(p.Definitions().pipboy,loc.cell,loc.x,loc.y);
+          if(loc.world){map.centre=fo3pipdata::MapProject(p.Definitions().pipboy,loc.world,loc.x,loc.y);break;}
+        }
+        RebuildRows(p);return true;
+      }else if(MapInteraction()&&!travelPrompt&&p.Snapshot().pipboy.waypoint.world){
+        return p.SetWaypoint(0,0,0);
+      }
+      return false;
+    }
+    if(a==Action::NextTab||a==Action::PreviousTab||a==Action::NextPage||a==Action::PreviousPage)keyring=false;
     if (a == Action::NextTab || a == Action::PreviousTab) {
       tab = Tab((int(tab) + (a == Action::NextTab ? 1 : 2)) % 3);
       page = 0;map.zoom=localZoom;
@@ -338,12 +488,13 @@ struct Menu {
         map.centre = map.player;map.zoom=page==1?worldZoom:localZoom;
       }
     } else if (a == Action::Back) {
+      if(keyring){keyring=false;RebuildRows(p);return false;}
       if(travelPrompt){travelPrompt=false;travelMarker=0;return false;}
       inPage = false;
       textScroll = 0;
     } else if (a == Action::Up || a == Action::Down) {
       int delta = a == Action::Up ? -1 : 1;
-      if(tab==Tab::Stats&&page==0&&inPage){statusMode=(statusMode+delta+3)%3;textScroll=0;}
+      if(tab==Tab::Stats&&page==0&&!(statusMode==2&&inPage)){statusMode=(statusMode+delta+3)%3;textScroll=0;}
       else if(tab==Tab::Stats&&page==0&&statusMode==2){
         if(delta<0&&textScroll)--textScroll;
         if(delta>0)++textScroll;
@@ -361,17 +512,26 @@ struct Menu {
       } else {
         size_t count = rows.size();
         if (tab == Tab::Stats)
-          count = page == 1 ? 7 : page == 2 ? 13 : page == 4 ? 1 : count;
+          count = page == 1 ? 7 : page == 2 ? 13 : page == 4 ? GeneralRows : count;
         if (delta < 0 && selected)
           --selected;
         if (delta > 0 && selected + 1 < count)
           ++selected;
       }
     } else if (a == Action::Accept) {
-      if (tab == Tab::Data && page < 2) {
+      if(tab==Tab::Stats&&page==0){
+        if(statusMode==0)return Dose(p,"stimpak");
+        if(statusMode==1)return Dose(p,"radaway");
+        inPage=!inPage;textScroll=0;
+      }else if (tab == Tab::Data && page < 2) {
         if (!inPage)
           inPage = true;
-        else if (page == 1 && map.mapWorld) {
+        else if(page==0&&map.local&&map.location.world){
+          const auto& l=*map.local;
+          const float wx=map.localOrigin.x+70*(l.minX+map.centre.x*(l.maxX-l.minX));
+          const float wy=map.localOrigin.y+70*(l.maxY-map.centre.y*(l.maxY-l.minY)+map.sceneForward);
+          mutation=p.SetWaypoint(map.location.world,wx,wy);
+        }else if (page == 1 && map.mapWorld) {
           if(travelPrompt){
             if(p.CanFastTravel(travelMarker,map.location.cell,map.location.world,actionError))travelRequest=travelMarker;
             travelPrompt=false;travelMarker=0;
@@ -386,6 +546,7 @@ struct Menu {
           }
         }
       } else if (tab == Tab::Items && selected < rows.size()) {
+        if(keyRow&&rows[selected]==keyRow){keyring=true;selected=0;RebuildRows(p);return false;}
         auto s = Stack(p, rows[selected]);
         if (s) {
           auto &i = p.Definitions().items.at(s->formId);
@@ -397,15 +558,20 @@ struct Menu {
         }
       } else if (tab == Tab::Data && page == 4 && selected < rows.size()) {
         auto id = uint32_t(rows[selected]);
+        if(p.Snapshot().pipboy.tunedRadio!=id&&std::find(stations.begin(),stations.end(),id)==stations.end()){
+          actionError="Out of range.";return false;
+        }
         mutation = p.TuneRadio(p.Snapshot().pipboy.tunedRadio == id ? 0 : id);
       } else if (tab == Tab::Data && page == 2 && selected < rows.size()) {
         inPage = true;
-        mutation = p.SelectQuest(uint32_t(rows[selected]));
+        auto id=uint32_t(rows[selected]);
+        mutation = p.SelectQuest(p.Snapshot().pipboy.selectedQuest==id?0:id);
       } else if (tab == Tab::Data && page == 3 && selected < rows.size()) {
         if (!inPage) {
           inPage = true;
           textScroll = 0;
           auto id = uint32_t(rows[selected]);
+          mutation=p.ReadPipNote(id);
           auto &n = p.Definitions().pipboy.notes.at(id);
           if (n.type == 0 || n.type == 3)
             playingNote = id;

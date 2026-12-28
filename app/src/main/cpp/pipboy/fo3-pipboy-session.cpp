@@ -135,6 +135,16 @@ void EncodeState(const SessionState &s, std::vector<uint8_t> &b) {
     Put(b,s.paralysis.size());
     for(auto id:Keys(s.paralysis)){Put(b,id);Put(b,Bits(s.paralysis.at(id)));}
   }
+  if(!s.readNotes.empty()||!s.knownStations.empty()||s.light||s.stimpaksUsed||s.itemsRepaired||
+     std::any_of(s.hotkeys.begin(),s.hotkeys.end(),[](uint32_t id){return id!=0;})){
+    Put(b,0x31495550); // PUI1, optional so older saves need no migration.
+    Put(b,s.light);Put(b,s.stimpaksUsed);Put(b,s.itemsRepaired);
+    for(auto form:s.hotkeys)Put(b,form);
+    for(const auto* set:{&s.readNotes,&s.knownStations}){
+      std::vector<uint32_t> ids(set->begin(),set->end());std::sort(ids.begin(),ids.end());
+      Put(b,ids.size());for(auto id:ids)Put(b,id);
+    }
+  }
   if(!s.referenceVariables.empty()){
     Put(b,0x52454631); // REF1. Form IDs retain all 32 bits.
     std::vector<uint64_t> slots;
@@ -287,6 +297,15 @@ bool DecodeState(SessionState &out, const Definitions &d, const uint8_t *p,
       if(!d.targets.count(id)||!std::isfinite(duration)||duration<=0||duration>30||
          !s.paralysis.emplace(id,duration).second)return fail();
     }
+  }
+  if(r.ok&&n-r.at>=4&&fo3esm::ReadU32(p+r.at)==0x31495550){
+    r.U();auto light=r.U();if(light>1)return fail();
+    s.light=light!=0;s.stimpaksUsed=r.U();s.itemsRepaired=r.U();
+    for(auto& form:s.hotkeys)form=r.U();
+    const auto notes=r.Count(100000);
+    for(uint32_t i=0;i<notes&&r.ok;++i){auto id=r.U();if(!d.notes.count(id)||!s.readNotes.insert(id).second)return fail();}
+    const auto stations=r.Count(10000);
+    for(uint32_t i=0;i<stations&&r.ok;++i){auto id=r.U();if(!d.transmitters.count(id)||!s.knownStations.insert(id).second)return fail();}
   }
   if(r.ok&&r.at<n){
     if(r.U()!=0x52454631)return fail();

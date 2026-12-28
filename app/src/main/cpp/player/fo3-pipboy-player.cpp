@@ -1,4 +1,5 @@
 #include "fo3-player-state.h"
+#include "weapons/fo3-weapon-hit.h"
 #include "dialogue/fo3-dialogue-conditions.h"
 #include "pipboy/fo3-map-runtime.h"
 #include "player/fo3-levelup-rules.h"
@@ -385,6 +386,7 @@ bool Player::TuneRadio(uint32_t ref) {
   }
   return true;
 }
+#include "fo3-pipboy-actions.inc"
 #include "fo3-aid-player.inc"
 } // namespace fo3player
 

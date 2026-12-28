@@ -1084,7 +1084,7 @@ GLint gPipGain=-1;
 fo3vr::PipboyTracking gVrPipTracking;
 uint64_t gPipRadioRefresh=0;
 void RefreshFo3PipboyRadio(){++gPipRadioRefresh;gPipMenu.dirty=true;}
-void ResetFo3Pipboy(){gVrPipTracking.Reset();gPipActivation.Reset();gPipSolved=false;gPipMenu.dirty=true;}
+void ResetFo3Pipboy(){gPipMenu.CancelPrompt();gPipMenu.travelPrompt=false;gVrPipTracking.Reset();gPipActivation.Reset();gPipSolved=false;gPipMenu.dirty=true;}
 bool Fo3PipboyFocus(){return gPipActivation.Focus()&&!Fo3PlayerDead();}
 float gQ210Head[4]{0.0f, 0.0f, 0.0f, 0.0f};
 float gQ210LeftHand[3]{0.0f, 0.0f, 0.0f};
@@ -8060,6 +8060,19 @@ bool gQ230DetailedObjectPrevalidated=false;
 bool Q241Hidden(const GpuObject& object);
 GLuint gFo3AppearanceTexture=0;
 uint32_t gFo3AppearanceScreenRef=0;
+int WithPipLight(int count,float* positions,float* colours){
+    if(!gPipAppearanceWorn||!gPlayerSession||!gPlayerSession->player.Snapshot().pipboy.light)return count;
+    const auto& light=gPlayerSession->player.Definitions().pipLight;
+    if(!light[3])return count;
+    const int slot=std::min(count,int(FO3_SHADER_LIGHTS)-1);
+    for(int i=0;i<3;++i){
+        positions[4*slot+i]=gQ210LeftHandValid?gQ210LeftHand[i]:gQ210Head[i];
+        colours[4*slot+i]=light[i];
+    }
+    positions[4*slot+3]=light[3]/FO3_UNITS_PER_METRE;
+    colours[4*slot+3]=0;
+    return slot+1;
+}
 #ifdef FQ_ENABLE_VULKAN
 float SceneryShadingBlend(const GpuObject& o) {
     if(!fqrender::distantShading || !gExteriorStreamingActiveQ1890 || gFo3Environment.interior ||
@@ -8129,7 +8142,7 @@ void DrawSceneObject(const GpuObject& object, bool environmentPassQ2050 = false,
             for(int c=0;c<3;++c){positions[i*4+c]=l.position[c];colours[i*4+c]=l.colour[c];}
             positions[i*4+3]=l.radius;
         }
-        glUniform1i(gLocalLightCountLocationQ1010,object.interiorLights.count);
+        glUniform1i(gLocalLightCountLocationQ1010,WithPipLight(object.interiorLights.count,positions,colours));
         glUniform4fv(gLocalLightPosRadiusLocationQ1010,FO3_SHADER_LIGHTS,positions);
         glUniform4fv(gLocalLightColorFalloffLocationQ1010,FO3_SHADER_LIGHTS,colours);
     }
@@ -8219,7 +8232,7 @@ void DrawSceneObject(const GpuObject& object, bool environmentPassQ2050 = false,
                     q1900LodClipCount);
     }
     const bool genePreview=object.geneScreen&&gFo3AppearanceTexture&&object.refFormId==gFo3AppearanceScreenRef;
-    const float pipGain=object.pipScreen ? (Fo3PipboyFocus()? .85f : .012f) : 1.f;
+    const float pipGain=object.pipScreen ? (Fo3PipboyFocus()? 1.1f+.008f*std::sin(float(gStereoFrame%720)*.8726646f) : .012f) : 1.f;
     // Motion capture needs the same alpha policy as both material paths.
     const bool q2025ApplyVertexAlpha=object.useVertexAlpha && !object.q2024TerrainLod;
     bool materialSubmitted=false;
@@ -14555,11 +14568,14 @@ void RenderScene(const float* mvp) {
 
 
     glUniform3fv(gEyePositionLocationQ1010, 1, gFo3EyePosition);
-    glUniform1i(gLocalLightCountLocationQ1010, gFo3SelectedLightCount);
-    glUniform4fv(gLocalLightPosRadiusLocationQ1010, FO3_SHADER_LIGHTS,
-                 gFo3SelectedLightPosRadius);
-    glUniform4fv(gLocalLightColorFalloffLocationQ1010, FO3_SHADER_LIGHTS,
-                 gFo3SelectedLightColorFalloff);
+    {
+        float positions[FO3_SHADER_LIGHTS*4],colours[FO3_SHADER_LIGHTS*4];
+        std::copy_n(gFo3SelectedLightPosRadius,FO3_SHADER_LIGHTS*4,positions);
+        std::copy_n(gFo3SelectedLightColorFalloff,FO3_SHADER_LIGHTS*4,colours);
+        glUniform1i(gLocalLightCountLocationQ1010,WithPipLight(gFo3SelectedLightCount,positions,colours));
+        glUniform4fv(gLocalLightPosRadiusLocationQ1010,FO3_SHADER_LIGHTS,positions);
+        glUniform4fv(gLocalLightColorFalloffLocationQ1010,FO3_SHADER_LIGHTS,colours);
+    }
     if (gFogPowerLocationQ1410 >= 0) glUniform1f(gFogPowerLocationQ1410, GetFo3FogPower());
     if (!q1000Env.interior) Q1590UploadPcSp17LightConstants();
 

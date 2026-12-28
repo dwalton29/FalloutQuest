@@ -73,10 +73,9 @@ void ApplyPauseRequest() {
         if(rest && !NearAvailableBed(player)){
             pause.Result("Stand beside an available bed to rest.");return;
         }
-        if(pause.duration<1 || pause.duration>24 || !player.AdvanceGameHours(pause.duration)){
+        if(pause.duration<1 || pause.duration>24 || !(rest?player.RestInBed(pause.duration):player.AdvanceGameHours(pause.duration))){
             pause.Result("Could not advance time.");return;
         }
-        if(rest)player.RestoreHealth(player.MaxHealth());
         const bool save=fqsettings::options[rest?fqsettings::Rest:fqsettings::Wait];
         const bool saved=save && WriteFo3Checkpoint(pausePose_);
         pause.Close();

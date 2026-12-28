@@ -190,6 +190,36 @@ Model* Ensure(uint32_t form){
     int(out.asset.ReloadInteraction(item.weapon)),out.asset.muzzle[0],out.asset.muzzle[1],out.asset.muzzle[2]);
   return out.ready?&out:nullptr;
 }
+// Ground models use the normal placement loader. They must not depend on
+// a first-person skeleton, an aim clip, or firearm reload attachments.
+Model* GroundModel(uint32_t form){
+  const auto& item=gPlayerSession->player.Definitions().items.at(form);
+  if(item.weapon.Physical())return Ensure(form);
+  auto& out=models[form];
+  if(out.attempted)return out.ready?&out:nullptr;
+  out.attempted=true;
+  if(item.groundModel.empty())return nullptr;
+  Fo3WorldPlacement place;place.modelPath=item.groundModel;place.baseFormId=form;
+  place.baseRecordType="MISC";place.scale=1;
+  std::vector<CpuObject> parts;
+  if(!BuildCpuObjects(place,parts,false,false))return nullptr;
+  V lo{INFINITY,INFINITY,INFINITY},hi{-INFINITY,-INFINITY,-INFINITY};
+  for(auto& part:parts){
+    if(!out.rigidBody)out.rigidBody=part.rigidBody;
+    const auto& vertices=part.mesh.positions;
+    for(size_t i=0;i+2<vertices.size();i+=3){
+      auto v=GamePoint({vertices[i],vertices[i+1],vertices[i+2]});
+      lo={std::min(lo.x,v.x),std::min(lo.y,v.y),std::min(lo.z,v.z)};
+      hi={std::max(hi.x,v.x),std::max(hi.y,v.y),std::max(hi.z,v.z)};
+    }
+    GpuObject gpu;if(!UploadCpuObject(part,0,0,0,gpu))continue;
+    gpu.physicalWeapon=true;gpu.refFormId=0;out.objects.push_back(std::move(gpu));
+    out.magazines.push_back(0);out.slides.push_back(0);out.bones.push_back(-1);
+  }
+  out.centre=(lo+hi)*.5f;out.half=(hi-lo)*.5f;
+  out.ready=!out.objects.empty()&&std::isfinite(out.centre.x);
+  return out.ready?&out:nullptr;
+}
 Matrix ToScene(const fo3weapon::WorldPose&p){
   fo3anim::Transform t;t.rotation={p.rotation[3],p.rotation[0],p.rotation[1],p.rotation[2]};auto m=fo3anim::ToMatrix(t);
   // Persist absolute FO3 world positions; frame origin changes across CELLs.
@@ -266,16 +296,11 @@ void ActorImpact(fo3player::Player& p,uint32_t attacker,uint32_t target,
   if(attacker==fo3player::PlayerRef)damage+=p.CriticalBonus(base,target,Random()*100.f,vats);
   const float hpBefore=target==fo3player::PlayerRef?p.Health():0;
   if(!p.ApplyAttack(attacker,base,target,damage,part,provoke,targetInCombat))return;
-  if(target==fo3player::PlayerRef&&region>=1&&region<=6){
-    const auto& defs=p.Definitions();
-    const auto body=defs.weapons.bodyParts.find(defs.weapons.humanoidBodyParts);
-    if(body!=defs.weapons.bodyParts.end())for(const auto& limb:body->second){
-      if(!limb.healthPercent||uint8_t(fo3weapon::BoneRegion(limb.target))!=region)continue;
-      const float capacity=p.MaxHealth()*limb.healthPercent/100.f;
-      const float dealt=(hpBefore-p.Health())*defs.items.at(base).weapon.limbDamageMult;
-      if(capacity>0&&dealt>0)p.ChangeActorValueDamage(target,24u+region,p.AidEntryPoint(6,100.f*dealt/capacity),false);
-      break;
-    }
+  if(target==fo3player::PlayerRef){
+    const float lost=hpBefore-p.Health();
+    const auto mult=p.Definitions().items.at(base).weapon.limbDamageMult;
+    if(region)p.DamageLimb(region,lost,mult);
+    else for(unsigned limb=1;limb<=6;++limb)p.DamageLimb(limb,lost/6.f,mult);
   }
   if(attacker==fo3player::PlayerRef&&target!=fo3player::PlayerRef){
     const double eventTime=std::chrono::duration<double>(Fo3GameplayNow().time_since_epoch()).count();
@@ -329,7 +354,11 @@ void Detonate(fo3player::Player& player,uint32_t explosion,uint32_t attacker,uin
     if(target==direct)damage+=contactDamage;
     if(damage<=0)return;
     if(target==attacker && target==fo3player::PlayerRef)
+    {
+      const float hp=player.Health();
       player.DamageHealth(damage*fqsettings::DamageScale(false,true)*(1-player.DamageResistance(target)/100.f));
+      for(unsigned i=1;i<=6;++i)player.DamageLimb(i,(hp-player.Health())/6.f,1);
+    }
     else ActorImpact(player,attacker,target,weapon,damage,target==direct?region:0,source);
   };
   for(auto& actor:gQ230NpcActors){
@@ -416,7 +445,7 @@ void EmitShot(uint64_t instance,uint32_t attacker,uint32_t base,const fo3weapon:
   const auto q=defs.projectiles.find(d.projectile);if(q==defs.projectiles.end())return;
   const auto& projectile=q->second;
   for(unsigned pellet=0;pellet<d.pellets;++pellet){
-    const float angle=Random()*2*fo3vr::Pi,spread=std::tan(d.minSpread*fo3vr::Pi/180)*std::sqrt(Random());
+    const float angle=Random()*2*fo3vr::Pi,spread=std::tan((d.minSpread+(attacker==fo3player::PlayerRef?gPlayerSession->player.ArmSpread():0.f))*fo3vr::Pi/180)*std::sqrt(Random());
     const auto direction=fo3vr::Unit(forward+right*(std::cos(angle)*spread)+up*(std::sin(angle)*spread));
     const float limit=projectile.range/FO3_UNITS_PER_METRE;
     const float damage=shotDamage/d.pellets;
@@ -791,7 +820,7 @@ void WeaponUpdate(double now,bool backButton,bool modal){
   // Cache owned and saved-world resources independently of trigger events.
   for(const auto&i:p.Snapshot().inventory){const auto definition=p.Definitions().items.find(i.formId);if(definition!=p.Definitions().items.end()&&definition->second.weapon.Physical())Ensure(i.formId);}
   for(const auto&w:p.Snapshot().worldWeapons)if(Resident(w.pose)){
-    auto*m=Ensure(w.instance.formId);if(!m)continue;
+    auto*m=GroundModel(w.instance.formId);if(!m)continue;
     auto found=world.find(w.instance.id);if(found==world.end()){
       World v;v.id=w.instance.id;v.pose=ToScene(w.pose);v.cell=w.pose.cell;v.world=w.pose.world;v.motion.linearVelocity={w.pose.velocity[0],w.pose.velocity[1],w.pose.velocity[2]};v.motion.angularVelocity={w.pose.angularVelocity[0],w.pose.angularVelocity[1],w.pose.angularVelocity[2]};world.emplace(w.instance.id,v);
     }else if(!Resident(ToSave(found->second)))p.UpdateWorldWeapon(w.instance.id,ToSave(found->second));
@@ -1035,7 +1064,9 @@ void WeaponUpdate(double now,bool backButton,bool modal){
     else if(gWeaponPalmValid[1]){
       uint64_t best=0;float distance=.16f;
       for(const auto&w:p.Snapshot().worldWeapons){auto v=world.find(w.instance.id);if(v==world.end())continue;auto model=models.find(w.instance.formId);if(model==models.end())continue;float d=fo3weapon::BoxDistance(Rotation(v->second.pose),Position(v->second.pose),hand,model->second.centre,model->second.half);if(d<distance){best=w.instance.id;distance=d;}}
-      if(best&&p.PickupWorldWeapon(best)){fo3rigid::Live().Remove(fo3rigid::WeaponId(best));world.erase(best);s=p.EquippedWeapon();Draw(s->id,s->formId);Log("PICKUP",s->id,s->formId,best);}
+      if(best&&p.PickupWorldWeapon(best)){fo3rigid::Live().Remove(fo3rigid::WeaponId(best));world.erase(best);s=p.EquippedWeapon();
+        if(s&&s->id==best){Draw(s->id,s->formId);Log("PICKUP",s->id,s->formId,best);}
+        FlushFo3PlayerState();}
       else {uint32_t ref=0;Vec3 centre;float surface=0;if(Q220FindNearestLooseRef(gWeaponPalm[1],ref,centre,surface)){
         const auto r=p.Definitions().references.find(ref);
         if(r!=p.Definitions().references.end()){auto item=p.Definitions().items.find(r->second.base);
@@ -1060,4 +1091,16 @@ void WeaponUpdate(double now,bool backButton,bool modal){
     std::snprintf(ammoText,sizeof(ammoText),"%u / %d",s->loadedRounds,p.AmmoReserve(d.ammo));
   }
   fo3ammoui::Prepare(ammoText);
+}
+
+bool PreparePipDrop(uint32_t form,fo3weapon::WorldPose& pose){
+  if(!gPlayerSession||!gSceneReady||!gQ210RightHandValid)return false;
+  auto* model=weaponruntime::GroundModel(form);
+  if(!model)return false;
+  weaponruntime::World item;item.cell=gCurrentCellFormId;item.world=gExteriorWorldspaceQ1890;
+  item.pose[12]=gQ210RightHand[0]-model->centre.x;
+  item.pose[13]=(model->rigidBody?gQ210RightHand[1]:FLOOR_Y+model->half.y)-model->centre.y;
+  item.pose[14]=gQ210RightHand[2]-model->centre.z;
+  pose=weaponruntime::ToSave(item);
+  return fo3weapon::ValidPose(pose);
 }

@@ -320,6 +320,7 @@ struct Definitions {
   std::unordered_map<uint32_t, Quest> quests;
   std::unordered_map<uint32_t, Perk> perks;
   std::unordered_map<uint32_t, Note> notes;
+  std::unordered_map<uint32_t,std::vector<uint32_t>> noteQuests;
   std::unordered_map<uint32_t, MessageDefinition> messages;
   std::unordered_map<uint32_t, Ingestible> aid;
   std::unordered_map<uint32_t, Magic> magic;

@@ -97,9 +97,10 @@ bool RequestFo3MapTravel(uint32_t marker,double now){
   Q6H_LOGI("FAST TRAVEL QUEUED marker=%08X name=%s hours=%.3f",marker,destination.name.c_str(),hours);
   return true;
 }
+bool PreparePipDrop(uint32_t form,fo3weapon::WorldPose& pose);
 void UpdateFo3Pipboy(uint64_t frame, double now, const float *headPose,
                      bool available, float x, float y, bool a, bool b,
-                     float grip,float zoomTrigger) {
+                     float grip,float zoomTrigger,bool alternate,bool secondary,float rightGrip) {
   if (!gPipMenu.BeginFrame(frame))
     return;
   const auto started = fqopaque::Clock::now();
@@ -201,6 +202,7 @@ void UpdateFo3Pipboy(uint64_t frame, double now, const float *headPose,
              view.raised);
     if (old == fo3pip::Phase::Active || Fo3PipboyFocus()) {
       gPipMenu.dirty = true;
+      if(!Fo3PipboyFocus()){gPipMenu.CancelPrompt();gPipMenu.inPage=false;gPipMenu.travelPrompt=false;}
       fo3audio::NamedSound(Fo3PipboyFocus() ? "UIPipBoyAccessUp"
                                             : "UIPipBoyAccessDown");
     }
@@ -244,6 +246,7 @@ void UpdateFo3Pipboy(uint64_t frame, double now, const float *headPose,
         radioLocation.y = gPipMenu.map.exterior.y;
       }
       auto stations = fo3pipdata::AvailableStations(defs, radioLocation,[&](uint32_t id){bool disabled=true;std::string error;return session->player.ReferenceDisabled(id,disabled,error)&&!disabled;});
+      if(!session->saveBlocked&&!IsFo3LoadingVisible()&&gSceneReady)session->player.LearnStations(stations);
       if (stations != gPipMenu.stations) {
         gPipMenu.stations = std::move(stations);
         gPipMenu.RebuildRows(session->player);
@@ -315,9 +318,12 @@ void UpdateFo3Pipboy(uint64_t frame, double now, const float *headPose,
     }
     lastPan = now;
     gPipMenu.Refresh(session->player);
-    gPipInput.Step(
-        Fo3PipboyFocus(), x, y, a, b, grip, now, gPipMenu.MapInteraction(),
-        [&](fo3pip::Action action) {
+    auto dispatch=[&](fo3pip::Action action) {
+          if(session->saveBlocked)return;
+          if(gPipMenu.mode==fo3pip::Menu::Mode::Drop&&action==fo3pip::Action::Accept){
+            const auto* s=gPipMenu.Stack(session->player,gPipMenu.pending);
+            gPipMenu.dropReady=s&&PreparePipDrop(s->formId,gPipMenu.dropPose);
+          }
           uint32_t aidSound=0;
           const auto used=session->player.Snapshot().pipboy.aidUsed;
           if(action==fo3pip::Action::Accept&&gPipMenu.tab==fo3pip::Tab::Items&&
@@ -330,7 +336,8 @@ void UpdateFo3Pipboy(uint64_t frame, double now, const float *headPose,
           }
           bool mutation = gPipMenu.Invoke(action, session->player);
           if (mutation) {
-            if(session->player.Snapshot().pipboy.aidUsed!=used)fo3audio::SoundEvent(aidSound);
+            if(session->player.Snapshot().pipboy.aidUsed!=used)
+              fo3audio::SoundEvent(gPipMenu.aidSound?gPipMenu.aidSound:aidSound);
             FlushFo3PlayerState();
             SynchronizeFo3PipboyEquipment();
           }
@@ -347,7 +354,28 @@ void UpdateFo3Pipboy(uint64_t frame, double now, const float *headPose,
                                        action == fo3pip::Action::PreviousPage
                                    ? "UIPipBoyTab"
                                    : "UIPipBoyHighlight");
-        });
+        };
+    // Latch all secondary controls across focus changes just like A/B.
+    static bool oldX=false,oldY=false,oldRt=false,oldGrip=false;
+    const bool wasActive=gPipInput.focus;
+    const bool wheel=gPipMenu.mode==fo3pip::Menu::Mode::Assign||gPipMenu.mode==fo3pip::Menu::Mode::Quick;
+    if(wheel&&Fo3PipboyFocus()&&std::hypot(x,y)>.6f){
+      int slot=(int(std::round(std::atan2(x,y)*4/3.14159265f))+8)%8;
+      if(slot!=gPipMenu.option){gPipMenu.option=slot;gPipMenu.dirty=true;}
+    }
+    gPipInput.Step(Fo3PipboyFocus(),wheel?0:x,wheel?0:y,a,b,grip,now,gPipMenu.MapInteraction(),dispatch);
+    if(Fo3PipboyFocus()&&wasActive&&!a&&!b&&gPipMenu.mode==fo3pip::Menu::Mode::Browse){
+      if(alternate&&!oldX)dispatch(fo3pip::Action::Alternate);
+      else if(secondary&&!oldY)dispatch(fo3pip::Action::Secondary);
+      else if(zoomTrigger>.7f&&!oldRt&&gPipMenu.tab==fo3pip::Tab::Items)dispatch(fo3pip::Action::Shortcut);
+      else if(rightGrip>.7f&&!oldGrip){
+        gPipMenu.tab=fo3pip::Tab::Items;gPipMenu.mode=fo3pip::Menu::Mode::Quick;
+        gPipMenu.page=0;gPipMenu.option=0;gPipMenu.inPage=false;gPipMenu.keyring=false;
+        gPipMenu.RebuildRows(session->player);gPipMenu.dirty=true;
+      }
+    }
+    oldX=alternate;oldY=secondary;
+    oldRt=zoomTrigger>(oldRt?.3f:.7f);oldGrip=rightGrip>(oldGrip?.3f:.7f);
     if(gPipMenu.travelRequest){const auto marker=gPipMenu.travelRequest;gPipMenu.travelRequest=0;RequestFo3MapTravel(marker,now);}
     auto tuned = session->player.Snapshot().pipboy.tunedRadio;
     if (tuned) {

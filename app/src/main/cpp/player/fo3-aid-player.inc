@@ -147,6 +147,15 @@ bool Player::SetAddiction(uint32_t spell,bool enabled) {
 float Player::AidModifier(const State& state,uint32_t av) const {
   const auto& data=catalog_->pipboy;
   float result=PerkModifier(state,av);
+  if(av==6&&state.bodyDamage[0]>=100){
+    auto spell=data.effectSpells.find(PerkForm(data,"headcrippleeffect"));
+    if(spell!=data.effectSpells.end())for(const auto& effect:spell->second.effects)
+      if(effect.av==av)result-=effect.magnitude;
+  }
+  for(const auto& stack:state.inventory)if(stack.equipped&&stack.condition>0){
+    auto it=catalog_->items.find(stack.formId);
+    if(it!=catalog_->items.end())result+=ArmourBonus(it->second,av);
+  }
   for(const auto& active:state.activeAid){
     const auto* effect=SourceEffect(data,active);
     if(!effect||effect->id==UsageMonitorEffect)continue;
@@ -274,11 +283,17 @@ bool Player::CanUse(uint64_t id,std::string* reason) const {
   return AidEffects(stack->formId,effects,reason);
 }
 
-bool Player::Use(uint64_t id,std::string* reason) {
+bool Player::Use(uint64_t id,std::string* reason,int limb) {
+  if(limb < -1 || limb>=6)return false;
+  if(limb>=0&&state_.bodyDamage[limb]<=0){
+    if(reason)*reason="This limb is already healthy.";
+    return false;
+  }
   if(!CanUse(id,reason))return false;
   const auto found=std::find_if(state_.inventory.begin(),state_.inventory.end(),
                                [&](const Stack& stack){return stack.id==id;});
   const uint32_t form=found->formId;
+  if(limb>=0&&form!=PerkForm(catalog_->pipboy,"stimpak"))return false;
   const int bookSkill=catalog_->items.at(form).bookSkill;
   if(bookSkill>=0){
     auto skills=state_.skills;
@@ -328,9 +343,13 @@ bool Player::Use(uint64_t id,std::string* reason) {
       if(magic.archetype==MagicScript){
         if(!p.RunSourceEventDirect(magic.script,"ScriptEffectStart",PlayerRef,PlayerRef,failure))return false;
       }else if(magic.archetype==MagicStimpak){
-        if(!p.RestoreHealth(applied.magnitude))return false;
-        // General Aid use distributes a small part of the dose to the limbs.
-        for(uint32_t av=25;av<=30;++av)p.ChangeActorValueDamage(PlayerRef,av,applied.magnitude*.1f,true);
+        if(limb>=0){
+          if(!p.ChangeActorValueDamage(PlayerRef,25+limb,applied.magnitude,true))return false;
+        }else{
+          if(!p.RestoreHealth(applied.magnitude))return false;
+          for(uint32_t av=25;av<=30;++av)p.ChangeActorValueDamage(PlayerRef,av,applied.magnitude*.1f,true);
+        }
+        ++state.pipboy.stimpaksUsed;
       }else{
         if(!p.ChangeActorValueDamage(PlayerRef,magic.av,applied.magnitude,(magic.flags&MagicDetrimental)==0))return false;
       }

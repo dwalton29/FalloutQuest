@@ -38,6 +38,10 @@ struct SessionState {
   std::unordered_set<uint32_t> devoured;
   std::unordered_map<uint32_t,float> paralysis;
   uint32_t robotsDisabled=0,sandmanKills=0;
+  std::unordered_set<uint32_t> readNotes,knownStations;
+  std::array<uint32_t,8> hotkeys{};
+  uint32_t stimpaksUsed=0,itemsRepaired=0;
+  bool light=false;
   float radiation = 0;
   std::unordered_set<uint32_t> talkedActors, knownTopics;
   std::unordered_set<uint64_t> saidInfos; // actor reference + INFO (Say Once is per actor)

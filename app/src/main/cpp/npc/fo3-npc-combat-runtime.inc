@@ -939,8 +939,17 @@ static void Q230SimulateActor(Q230ActorVisual& actor,double now) {
         weaponruntime::EmitShot(instance,actor.source.refFormId,form,d,{muzzle[0],muzzle[1],muzzle[2]},aim,right,up,damage);
         Q6H_LOGI("NPC FIRE actor=%08X target=%08X weapon=%08X",actor.source.refFormId,s.combatTarget,form);
       }
-    }else if(visible&&distance<=d.maxRange&&p.ApplyAttack(actor.source.refFormId,form,s.combatTarget,damage))
+    }else if(visible&&distance<=d.maxRange){
+      const float hp=p.Health();
+      if(!p.ApplyAttack(actor.source.refFormId,form,s.combatTarget,damage))return;
+      if(s.combatTarget==fo3player::PlayerRef){
+        // The melee target point is the eye anchor. Use the contact
+        // height instead so every melee blow does not cripple the head.
+        const unsigned region=muzzle[1]>gQ210Head[1]-.15f?1:2;
+        p.DamageLimb(region,hp-p.Health(),d.limbDamageMult);
+      }
       Q6H_LOGI("NPC HIT actor=%08X target=%08X weapon=%08X damage=%.3f",actor.source.refFormId,s.combatTarget,form,damage);
+    }
     return;
   }
   if(now<s.actionUntil){if(!movingFire)s.animation=fo3npc::Animation::Attack;Q230ActionSounds(actor,now);return;}

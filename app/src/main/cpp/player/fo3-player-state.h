@@ -81,6 +81,8 @@ struct Item {
   int8_t bookSkill=-1;
   bool playable = true, questItem = false, cannotDrop = false,
        valueKnown = true, powerArmor = false;
+  uint32_t repairList=0;
+  std::string groundModel{};
 };
 // Original XOWN/XRNK or COED owner + rank/global union. A missing owner
 // inherits CELL ownership. A null owner is not an ownership exemption.
@@ -368,6 +370,7 @@ struct DestructibleDefinition {
   std::vector<DestructionStage> stages;
 };
 struct Catalog {
+  std::array<float,4> pipLight{}; // LIGH colour and radius in game units
   bool goreDisabled=false;
   std::unordered_map<uint32_t,ExplosionDefinition> explosions;
   std::unordered_map<uint32_t,DestructibleDefinition> destructibles;
@@ -636,6 +639,7 @@ public:
   bool CanSelectPerk(uint32_t id,const std::array<uint8_t,14>& chosen) const;
   bool HasPerk(const char* editor) const;
   float PerkModifier(uint32_t av) const {return PerkModifier(state_,av);}
+  float ConditionalPerkModifier(uint32_t av) const {return PerkModifier(state_,av)-PerkModifier(state_,av,true);}
   float CombatPerkValue(uint8_t entry,float base,const fo3weapon::Definition& weapon,
                         uint32_t form=0,uint32_t target=0,int part=-1)const;
   float CriticalBonus(uint32_t form,uint32_t target,float roll,bool vats=false) const;
@@ -885,7 +889,19 @@ public:
   bool BeginPlacedEnchantment(uint32_t enchantment,uint32_t target,std::string& error);
   bool AdvancePlacedEffects(double seconds,std::string& error);
   bool CanUse(uint64_t stack,std::string* reason=nullptr) const;
-  bool Use(uint64_t stack,std::string* reason=nullptr);
+  bool Use(uint64_t stack,std::string* reason=nullptr,int limb=-1);
+  float ArmourBonus(const Item&,uint32_t av)const;
+  float LegSpeed()const;
+  float ArmSpread()const;
+  void DamageLimb(unsigned region,float hpLost,float weaponMult);
+  bool RestInBed(unsigned hours);
+  bool ReadPipNote(uint32_t id);
+  void LearnStations(const std::vector<uint32_t>& stations);
+  bool BindHotkey(unsigned slot,uint32_t form);
+  bool TogglePipLight();
+  float RepairResult(uint64_t target,uint64_t donor)const;
+  bool CombineGear(uint64_t target,uint64_t donor);
+  bool DropPipItem(uint64_t stack,int count,const fo3weapon::WorldPose& pose);
   bool Add(uint32_t formId, int32_t count, float condition = 1);
   bool Remove(uint64_t stackId, int32_t count);
   bool Equip(uint64_t stackId,bool scripted=false);

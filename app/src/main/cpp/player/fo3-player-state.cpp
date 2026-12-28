@@ -112,11 +112,12 @@ bool DecodeItem(uint32_t form, uint32_t flags, ItemKind kind,
   if(kind==ItemKind::Ammo)item.shortName=Text(subs,"ONAM");
   item.model = Text(subs, "MODL");
   item.femaleModel = Text(subs, "MOD3");
+  item.groundModel=kind==ItemKind::Armour?Text(subs,"MOD2"):item.model;
   item.icon = Text(subs, "ICON");
   item.femaleIcon = Text(subs, "ICO2");
   for (const auto &pair :
        {std::pair<const char *, uint32_t *>{"SCRI", &item.script},
-        {"EITM", &item.enchantment}}) {
+        {"REPL", &item.repairList}, {"EITM", &item.enchantment}}) {
     if (const auto *s = Find(subs, pair.first)) {
       if (s->size != 4)
         return false;
@@ -389,6 +390,13 @@ bool LoadCatalog(const std::string &path, Catalog &out, std::string &error,const
         return fail("Malformed ESM subrecord");
       fo3pipdata::Decode(next.pipboy,type,form,flags,payload,groupCells.empty()?0:groupCells.back(),groupWorlds.empty()?0:groupWorlds.back(),groupTopics.empty()?0:groupTopics.back());
       fo3weapon::Decode(next.weapons,type,form,payload);
+      if(type=="LIGH" && Text(subs,"EDID")=="PipboyLight640"){
+        const auto raw=Find(subs,"DATA");
+        if(raw&&raw->size>=12){
+          const auto* b=raw->data;
+          next.pipLight={b[8]/255.f,b[9]/255.f,b[10]/255.f,float(fo3esm::ReadU32(b+4))};
+        }
+      }
       if(type=="EXPL"){
         const auto raw=Find(subs,"DATA");
         if(raw&&raw->size>=36){
@@ -1746,7 +1754,9 @@ bool Player::Save(const std::string &path, std::string &error) const {
     Put64(payload, w.instance.id);
     Put32(payload, w.instance.formId);
     PutFloat(payload, w.instance.condition);
-    Put32(payload, w.instance.loadedRounds | (w.instance.needsAction ? 0x10000u : 0));
+    // Non-weapon stacks have no magazine. Reuse that word for their count.
+    Put32(payload, catalog_->items.at(w.instance.formId).kind==ItemKind::Weapon?
+          w.instance.loadedRounds | (w.instance.needsAction ? 0x10000u : 0):uint32_t(w.instance.count));
     Put32(payload, w.pose.cell);
     Put32(payload, w.pose.world);
     for (float f : w.pose.position) PutFloat(payload, f);
@@ -2466,12 +2476,14 @@ bool Player::Restore(const std::string &path, std::string &error) {
         const auto item = catalog_->items.find(w.instance.formId);
         if (!w.instance.id || w.instance.id >= next.nextStackId ||
             !ids.insert(w.instance.id).second || item == catalog_->items.end() ||
-            item->second.kind != ItemKind::Weapon || !item->second.weapon.Physical() ||
+            (!item->second.weapon.Physical()&&item->second.groundModel.empty()) ||
             !item->second.playable || item->second.script || item->second.questItem ||
             item->second.cannotDrop || !std::isfinite(w.instance.condition) ||
             w.instance.condition < 0 || w.instance.condition > 1 ||
             (item->second.maxCondition == 0 && w.instance.condition != 1) ||
-            !setRounds(w.instance, fo3esm::ReadU32(p + at + 16)))
+            (item->second.kind==ItemKind::Weapon?
+              !setRounds(w.instance, fo3esm::ReadU32(p + at + 16)):
+              (w.instance.count=I32(p+at+16))<=0))
           return fail("Invalid saved world weapon");
         w.pose.cell = fo3esm::ReadU32(p + at + 20);
         w.pose.world = fo3esm::ReadU32(p + at + 24);

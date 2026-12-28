@@ -781,6 +781,7 @@ private:
         if (!CreateAction("pipboy_back", "Pip-Boy Back", XR_ACTION_TYPE_BOOLEAN_INPUT,
                           1, &handPaths_[1], &pipBackAction_)) return false;
 
+        if(!CreateAction("pipboy_secondary","Pip-Boy Repair / Light",XR_ACTION_TYPE_BOOLEAN_INPUT,1,&handPaths_[0],&pipYAction_))return false;
         if(!CreateAction("barter_confirm", "Accept Trade", XR_ACTION_TYPE_BOOLEAN_INPUT,1,&handPaths_[0],&barterConfirmAction_))return false;
 
         // Q24.0 cleanup: controller triggers are gameplay input, not renderer
@@ -813,7 +814,7 @@ private:
         XrPath rightStickY = XR_NULL_PATH;
         XrPath rightStickClick = XR_NULL_PATH;
         XrPath rightA = XR_NULL_PATH;
-        XrPath leftX = XR_NULL_PATH;
+        XrPath leftX = XR_NULL_PATH, leftY = XR_NULL_PATH;
         XrPath rightB = XR_NULL_PATH;
         XrPath leftMenu = XR_NULL_PATH;
         XrPath leftTriggerValue = XR_NULL_PATH;
@@ -841,6 +842,7 @@ private:
             !Path("/user/hand/right/input/thumbstick/y", &rightStickY) ||
             !Path("/user/hand/right/input/thumbstick/click", &rightStickClick) ||
             !Path("/user/hand/left/input/x/click", &leftX) ||
+            !Path("/user/hand/left/input/y/click", &leftY) ||
             !Path("/user/hand/right/input/a/click", &rightA) ||
             !Path("/user/hand/right/input/b/click", &rightB) ||
             !Path("/user/hand/left/input/menu/click", &leftMenu) ||
@@ -861,7 +863,7 @@ private:
 
         XrPath leftHaptic=XR_NULL_PATH,rightHaptic=XR_NULL_PATH;
         if(!Path("/user/hand/left/output/haptic",&leftHaptic)||!Path("/user/hand/right/output/haptic",&rightHaptic))return false;
-        const std::array<XrActionSuggestedBinding, 29> bindings{{
+        const std::array<XrActionSuggestedBinding, 30> bindings{{
             {weaponHapticAction_,leftHaptic}, {weaponHapticAction_,rightHaptic},
             {poseAction_, leftAim},
             {poseAction_, rightAim},
@@ -874,6 +876,7 @@ private:
             {lootScrollAction_, rightStickY},
             {activateAction_, rightA},
             {barterConfirmAction_,leftX},
+            {pipYAction_,leftY},
             {pipBackAction_, rightB},
             {pauseAction_, leftMenu},
             {fingerTriggerAction_, leftTriggerValue},
@@ -1716,7 +1719,13 @@ private:
         const float c = std::cos(headYaw);
         const float s = std::sin(headYaw);
         const float sneakSpeed=gPlayerSession&&gPlayerSession->player.IsSneaking()?fo3sneak::Setting(gPlayerSession->player.Definitions().sneakSettings,"fMoveSneakMult"):1.f;
-        const float velocity = MOVE_SPEED_METRES_PER_SECOND * sneakSpeed * characterScale * static_cast<float>(dt);
+        // A crippled torso interrupts stick movement on impact. Never move the tracked camera.
+        const float currentHp=gPlayerSession?gPlayerSession->player.Health():0;
+        if(resetSupport||!gPlayerSession||gPlayerSession->player.Snapshot().bodyDamage[1]<100)
+            staggerUntil_=0;
+        else if(currentHp>0&&currentHp<previousHp_)staggerUntil_=seatNow+.35;
+        previousHp_=currentHp;
+        const float velocity = MOVE_SPEED_METRES_PER_SECOND * (seatNow<staggerUntil_?0.f:sneakSpeed) * (gPlayerSession?gPlayerSession->player.LegSpeed():1.f) * characterScale * static_cast<float>(dt);
 
         const float requestedDx = (strafe * c - forward * s) * velocity;
         const float requestedDz = (-strafe * s - forward * c) * velocity;
@@ -2010,7 +2019,9 @@ private:
         // Acquisition latches this even when the whole reservation completes
         // between frames. Rebase locomotion and require neutral raw controls.
         if(gFo3ResidentXrClock.Paused()&&!Fo3VatsFocus()){
-            lastFrameTime_=0;residentInputBarrier_.Allow(true,false);
+            if(!Fo3PipboyFocus()){
+                lastFrameTime_=0;residentInputBarrier_.Allow(true,false);
+            }
         }
         const bool focusBlocked=sessionState_!=XR_SESSION_STATE_FOCUSED||!frameState.shouldRender;
         if(focusBlocked&&!gFo3FocusPaused)PauseFo3ResidentGameplayTime();
@@ -2124,7 +2135,7 @@ private:
                 static int64_t previousWorldClockNs=0;
                 if(!IsFo3LoadingVisible() && !gFo3Title.open) {
                 {FQ_PERF_SCOPE(Scripts);
-                if (!Fo3GameplayBlocked() && gPlayerSession && !gPlayerSession->saveBlocked && gSceneReady &&
+                if (!Fo3GameplayBlocked() && gPlayerSession && !Fo3PipboyFocus() && !gPlayerSession->saveBlocked && gSceneReady &&
                     !IsFo3LoadingVisible() && sessionState_==XR_SESSION_STATE_FOCUSED &&
                     previousWorldClockNs>0 && clockNs>previousWorldClockNs) {
                     const double seconds=std::clamp(double(clockNs-previousWorldClockNs)*1e-9,0.0,0.25);
@@ -2378,14 +2389,15 @@ private:
                         q210RightValid&&pipBackDown_,
                         sessionState_==XR_SESSION_STATE_FOCUSED);
                     fqperf::Scope pipboyUpdate(fqperf::PipboyUpdate);
-                    UpdateFo3Pipboy(gStereoFrame,gameplaySeconds,pipHead.m,
+                    UpdateFo3Pipboy(gStereoFrame,double(frameState.predictedDisplayTime)*1e-9,pipHead.m,
                         gVrPipTracking.Step(gSceneReady&&gPipAppearanceWorn&&!weaponInHand&&!(Fo3LockpickFocus()||Fo3TerminalFocus())&&!Fo3LevelUpFocus(),IsFo3LoadingVisible(),sessionState_==XR_SESSION_STATE_FOCUSED,
                             headTracking,{gripHandPoseValid_[0],gripHandTracked_[0]},{handPoseValid_[0],pipLeftAimTracked_},
                             gameplaySeconds),
                         q210RightValid&&!Fo3LevelUpFocus()?turnX_:0,
                         q210RightValid&&!Fo3LevelUpFocus()?lootScrollY_:0,
                         q210RightValid&&!Fo3LevelUpFocus()&&activateDownQ1700_,
-                        q210RightValid&&!Fo3LevelUpFocus()&&pipBackDown_,fingerGripValue_[0],fingerTriggerValue_[1]);
+                        q210RightValid&&!Fo3LevelUpFocus()&&pipBackDown_,fingerGripValue_[0],fingerTriggerValue_[1],
+                        q210LeftValid&&barterConfirmDown_,q210LeftValid&&ReadBoolActionQ1699(pipYAction_,handPaths_[0]),fingerGripValue_[1]);
                     pipboyUpdate.Finish();
                     const bool terminalControls=Fo3TerminalFocus();
                     UpdateFo3Terminal(gameplaySeconds,q210RightValid?turnX_:0,q210RightValid?lootScrollY_:0,
@@ -3393,6 +3405,7 @@ private:
     XrAction activateAction_{XR_NULL_HANDLE};
     XrAction pauseAction_=XR_NULL_HANDLE;
     XrAction pipBackAction_{XR_NULL_HANDLE};
+    XrAction pipYAction_{XR_NULL_HANDLE};
     XrAction barterConfirmAction_{XR_NULL_HANDLE};
     uint32_t gTransferCell_=0;
     bool transferXDown_=false,transferADown_=false,transferBDown_=false;
@@ -3437,6 +3450,8 @@ private:
     float playerYaw_{0.0f};
     bool snapTurnLatched_{false};
     XrTime lastFrameTime_{0};
+    float previousHp_=0;
+    double staggerUntil_=0;
 
     EGLDisplay eglDisplay_{EGL_NO_DISPLAY};
     EGLConfig eglConfig_{nullptr};

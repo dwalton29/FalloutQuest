@@ -460,6 +460,7 @@ void Decode(Definitions &d, const std::string &t, uint32_t id, uint32_t flags,
     d.perks[id] = std::move(p);
   } else if (t == "NOTE") {
     Note n;
+    for(const auto& link:s)if(link.type=="ONAM"&&link.n==4)d.noteQuests[id].push_back(U(&link));
     n.name = Text(s, "FULL");
     n.icon = Text(s, "ICON");
     n.image = Text(s, "XNAM");

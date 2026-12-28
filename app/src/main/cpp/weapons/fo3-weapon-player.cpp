@@ -86,14 +86,13 @@ bool Player::PickupWorldWeapon(uint64_t id) {
                        [&](const WorldWeapon &w) {return w.instance.id == id;});
   if (it == state_.worldWeapons.end() || state_.inventory.size() >= 10000) return false;
   const auto item = catalog_->items.find(it->instance.formId);
-  if (item == catalog_->items.end() || item->second.kind != ItemKind::Weapon ||
-      !item->second.weapon.Physical() || !item->second.playable ||
-      it->instance.count != 1) return false;
+  if (item == catalog_->items.end() || !item->second.playable || it->instance.count<1) return false;
   const Stack instance = it->instance;
   state_.inventory.push_back(instance);
   state_.worldWeapons.erase(it);
-  // Preserve the original instance when drawing the picked-up weapon.
-  return Equip(id);
+  ++revision_;
+  if(item->second.weapon.Physical())Equip(id);
+  return true;
 }
 bool Player::UpdateWorldWeapon(uint64_t id, const fo3weapon::WorldPose &pose) {
   if (!fo3weapon::ValidPose(pose)) return false;
