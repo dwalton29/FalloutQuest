@@ -1995,6 +1995,8 @@ private:
         const int64_t gameplayFrameTime=Fo3GameplayXrTime(
             static_cast<int64_t>(frameState.predictedDisplayTime));
         const double gameplaySeconds=static_cast<double>(gameplayFrameTime)*1e-9;
+        fqpreview::clock.Tick(gameplaySeconds, !focusBlocked && gPlayerSession && gSceneReady &&
+            !IsFo3LoadingVisible() && !gSceneLoad.active && !Fo3GameplayBlocked() && !Fo3MovieFocus());
         const uint64_t catalogStarted=fqloadprofile::NowUs();
         if(startup_.Game() && !startup_.Showing())fo3loadingvr::PrepareCatalog();
         const uint64_t catalogUs=fqloadprofile::NowUs()-catalogStarted;
@@ -2590,6 +2592,11 @@ private:
                         std::copy(vp.m,vp.m+16,frame.viewProjection[eye].begin());}
                     spacewarpHistory_.Begin(frame);spacewarpCoverage_={};
                 }
+                if(fqpreview::pending)
+                    fqpreview::Frame(gSceneLoad.generation,!focusBlocked && gSceneReady && !gSceneLoad.active &&
+                        !IsFo3LoadingVisible() && !Fo3GameplayBlocked() && !Fo3PlayerDead() &&
+                        !Fo3MovieFocus() && !Fo3PipboyFocus() && !Fo3DialogueFocus() && !Fo3TerminalFocus() &&
+                        !Fo3AppearanceFocus() && !Fo3ScriptMessageFocus() && !Fo3VatsFocus());
 #ifdef FQ_ENABLE_VULKAN
                 if(fqvk::WorldProbeActive()) {
                     Mat4 matrices[2];XrPosef poses[2];
@@ -3009,6 +3016,8 @@ private:
             bool motionDepthReady=q1280PostActive&&q1280PostFbo&&q1370PostDepth;
             Q1350CompositeEyePostQ1350(eyeIndex, framebuffer_, eye.width, eye.height,
                                        q234LateDepthWritesPossible);
+            if(!vulkanGameplay_ && eyeIndex==0 && fqpreview::Requested())
+                fqpreview::CaptureEye(framebuffer_,eye.width,eye.height);
             if(spacewarpProducerReady_&&glGetError()!=GL_NO_ERROR)motionDepthReady=false;
             const auto motionLateUiBefore=fqgl::counters.draws;
             if(showHud&&!IsFo3LoadingVisible()) {

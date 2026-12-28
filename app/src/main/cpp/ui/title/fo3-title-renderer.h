@@ -17,7 +17,15 @@ inline void Head(float x, float y, float z, float qx, float qy, float qz,
     anchored = true;
   }
 }
+inline GLuint previewTexture=0;
+inline void ClearPreview() {
+  if(!previewTexture)return;
+  fo3menuui::Shared().dynamicImages.erase(fo3title::PreviewImage);
+  glDeleteTextures(1,&previewTexture);
+  previewTexture=0;
+}
 inline void Retry() {
+  ClearPreview();
   document.surface.Shutdown();
   document = {};
   background.Shutdown();
@@ -68,7 +76,17 @@ inline bool Prepare(const fo3title::Model &model) {
   if (document.Ensure("menus\\options\\start_menu.xml", 1280, 960) &&
       document.revision != model.revision) {
     document.revision = model.revision;
-    fo3title::Bind(document.layout, model);
+    ClearPreview();
+    if(model.page==fo3title::Model::Page::Load && model.selected<model.saves.size()){
+      const auto& selected=model.saves[model.selected];
+      const auto rgba=fqpreview::Image(selected.path,selected.details);
+      if(!rgba.empty()){
+        fo3hudrenderer::CachedStateGuard guard;
+        previewTexture=fo3hudassets::UploadTexture(fqpreview::Width,fqpreview::Height,rgba.data());
+        if(previewTexture)fo3menuui::Shared().dynamicImages[fo3title::PreviewImage]=previewTexture;
+      }
+    }
+    fo3title::Bind(document.layout, model,previewTexture!=0);
     document.Build();
   }
   // Background alone is not a usable title. Require visible glyph geometry
@@ -95,6 +113,7 @@ inline void Render(const float *vp) {
   fo3menuui::World(document.surface, document.layout, m.m);
 }
 inline void Shutdown() {
+  ClearPreview();
   document.surface.Shutdown();
   document = {};
   background.Shutdown();

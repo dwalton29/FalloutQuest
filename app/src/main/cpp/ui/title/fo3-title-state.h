@@ -1,4 +1,5 @@
 #pragma once
+#include "fo3-save-preview.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -16,6 +17,8 @@ inline constexpr const char *SaveRoot =
 struct Save {
   std::string path, label;
   int64_t modified = 0;
+  fqpreview::Details details{};
+  uint32_t displayNumber = 0;
 };
 // Keep the original single save discoverable. New games get independent files;
 // starting one never renames, truncates or deletes an existing playthrough.
@@ -46,9 +49,17 @@ inline std::vector<Save> Saves(const std::string &root) {
          int64_t(st.st_mtime)});
   }
   closedir(dir);
+  for (auto& save : result)
+    if (fqpreview::Read(save.path,save.details))
+      fqpreview::latest = std::max(fqpreview::latest,save.details.number);
   std::sort(result.begin(), result.end(), [](const Save &a, const Save &b) {
     return a.modified != b.modified ? a.modified > b.modified : a.path > b.path;
   });
+  // Old playthroughs have no original counter. Number those chronologically.
+  uint32_t ordinal = 0;
+  for (auto it=result.rbegin(); it!=result.rend(); ++it)
+    it->displayNumber = it->details.number ? it->details.number : ++ordinal;
+  fqpreview::latest = std::max(fqpreview::latest,ordinal);
   return result;
 }
 inline std::string NewPath(const std::string &root, uint64_t stamp) {

@@ -102,10 +102,21 @@ inline bool Parse(const std::string &source, std::vector<Xml> &roots,
             pos = finish + 1;
           }
           if (!self) {
-            size_t textStart = at;
-            while (at < source.size() && source[at] != '<')
-              ++at;
-            node.text = Trim(source.substr(textStart, at - textStart));
+            // Text may follow an XML comment (StartMenu save-detail
+            // coordinates). Comments are not child expressions.
+            while (at < source.size()) {
+              const size_t start = at;
+              while (at < source.size() && source[at] != '<') ++at;
+              node.text.append(source, start, at - start);
+              if (source.compare(at, 4, "<!--") != 0) break;
+              const auto endComment = source.find("-->", at + 4);
+              if (endComment == source.npos) {
+                error = "unterminated menu comment";
+                return false;
+              }
+              at = endComment + 3;
+            }
+            node.text = Trim(std::move(node.text));
             if (!read(node.children, node.tag, depth + 1))
               return false;
           }

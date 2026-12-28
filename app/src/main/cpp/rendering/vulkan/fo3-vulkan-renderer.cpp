@@ -1,5 +1,6 @@
 #include "ui/fo3-system-colour.h"
 #include "fo3-vulkan-renderer.h"
+#include "ui/title/fo3-save-preview.h"
 #include "fo3-vulkan-bridge.h"
 #include "fo3-vulkan-shaders.h"
 #include "rendering/spacewarp/fo3-motion-vectors.h"
@@ -390,6 +391,9 @@ public:
         VkCommandBuffer poseCommands{};VkDescriptorPool poseDescriptors{};unsigned poseSets=0;
         VkCommandPool pool{};VkCommandBuffer command{};VkFence fence{};VkQueryPool queries{};
         Buffer depthReadback;
+        PostTarget saveTarget;
+        Buffer saveRead;
+        fqpreview::Shot saveShot;
         std::vector<fqprobe::Candidate> probeCandidates;
         unsigned probeWidth=0,probeHeight=0;
         Buffer arena,stereo;VkDescriptorPool descriptors{};
@@ -439,6 +443,7 @@ public:
     }
     void DestroySlot(FrameSlot& slot) {
         if(slot.poseDescriptors)vkDestroyDescriptorPool(device,slot.poseDescriptors,nullptr);
+        Destroy(slot.saveRead);DestroyPost(slot.saveTarget);
         Destroy(slot.depthReadback);Destroy(slot.arena);Destroy(slot.stereo);
         if(slot.descriptors)vkDestroyDescriptorPool(device,slot.descriptors,nullptr);
         if(slot.queries)vkDestroyQueryPool(device,slot.queries,nullptr);
@@ -453,7 +458,7 @@ public:
             if(oldest==frameSlots.size())return;
             const auto status=vkGetFenceStatus(device,SlotFence(oldest));if(status==VK_NOT_READY)return;
             Check(status,"poll frame fence");auto& slot=frameSlots[oldest];slot.pending=false;
-            graphicsCompleted=slot.serial;FinishDepthProbe(slot);ReportFrame(slot.sample,SlotQueries(oldest));
+            graphicsCompleted=slot.serial;FinishPreview(slot);FinishDepthProbe(slot);ReportFrame(slot.sample,SlotQueries(oldest));
         }
     }
     void WaitSlot(size_t index) {
@@ -1663,6 +1668,7 @@ public:
         // OpenXR requires COLOR_ATTACHMENT_OPTIMAL on release, not PRESENT_SRC_KHR.
         target.initialized=!compositor;
     }
+    #include "fo3-vulkan-save-preview.inc"
     void PostProcess(const PostSettings& settings) {
         if(!begun||!passOpen||failed||postDone)return;
         DrainDraws();CreatePost();EndPass();RetainWorldDepth();
@@ -1704,6 +1710,8 @@ public:
              {"uTintColor",{settings.tint[0],settings.tint[1],settings.tint[2]}},{"uTintValue",{settings.tintValue}},
              {"uTargetLumQ1520",{settings.targetLum}},{"uPcBloomReadyQ1670",{1}}},directOutput||compactFrame);
         if(compactFrame)compactFinal.initialized=true;
+        if(gameplay && !offscreen && !loadingFrame && fqpreview::Requested())
+            CapturePreview({sample(color),sample(adapted[next].image,true),sample(bloom[1].image)});
         }
         postDone=true;
         // Notifications, XP, pause and performance HUD are deliberately drawn

@@ -77,6 +77,50 @@ static void Persistence() {
   Pose p{0x123, 0x3c, 12, 34, 56, .8f, true}, out;
   assert(WritePose(save, p));
   assert(ReadPose(save, out));
+  fqpreview::Clock timer;
+  timer.Restore(save,false);
+  assert(timer.partial && timer.elapsed==0);
+  timer.Restore(save,true);
+  timer.Tick(1,true);timer.Tick(11,true);timer.Tick(21,false);
+  timer.Tick(41,true);timer.Tick(46,true);
+  assert(!timer.partial && timer.elapsed==15);
+  fqpreview::Details d;
+  assert(fqpreview::Time(d)=="Play Time: --");
+  assert(SaveIdentity(save,d.id));
+  d.level=8;d.number=59;d.seconds=15;
+  assert(fqpreview::Commit(save,".preview",d));
+  timer.Restore(save,false);
+  assert(!timer.partial && timer.elapsed==15 && timer.last<0);
+  assert(fqpreview::Location("",0x3c,"Wasteland")=="The Capital Wasteland");
+  assert(fqpreview::Location("Vault 101",0x3c,"Wasteland")=="Vault 101");
+  assert(fqpreview::Level(1,-250)=="Level 1: Vault Delinquent");
+  assert(fqpreview::Level(1,250)=="Level 1: Vault Guardian");
+  assert(fqpreview::Level(1,249)!=fqpreview::Level(1,250));
+  fqpreview::Queue({save,d,4});
+  fqpreview::Frame(4,false);
+  assert(!fqpreview::Requested());
+  fqpreview::Frame(5,true);
+  assert(!fqpreview::Requested());
+  fqpreview::Queue({save,d,5});
+  fqpreview::Frame(5,true);
+  assert(fqpreview::Requested());
+  auto shot=fqpreview::Take();
+  assert(!fqpreview::Requested());
+  std::vector<uint8_t> rgb(fqpreview::Pixels*3,5);
+  rgb[0]=128;
+  assert(fqpreview::WriteImage(shot,rgb));
+  auto rgba=fqpreview::Image(save,d);
+  assert(rgba.size()==fqpreview::Pixels*4 && rgba[0]==128 && rgba[1]==5 && rgba[3]==255);
+  ++d.number;
+  d.partial=1;
+  assert(fqpreview::Commit(save,".preview",d));
+  assert(!fqpreview::WriteImage(shot,rgb) && fqpreview::Image(save,d).empty());
+  assert(fqpreview::WriteImage({save,d,6},rgb));
+  timer.Restore(save,false);
+  assert(timer.partial && timer.elapsed==15);
+  assert(truncate((save+".thumbnail").c_str(),sizeof(d)+12)==0);
+  assert(fqpreview::Image(save,d).empty() && ReadPose(save,out));
+  assert(fqpreview::WriteImage({save,d,6},rgb));
   assert(out.cell == p.cell && out.x == p.x && out.z == p.z);
   // Changing the canonical save invalidates an older arrival even if a crash
   // occurs between the two atomic replacements. It must never teleport into
@@ -87,6 +131,9 @@ static void Persistence() {
     f.put('X');
   }
   assert(!ReadPose(save, out));
+  assert(!fqpreview::Read(save,d) && fqpreview::Image(save,d).empty());
+  assert(!fqpreview::Commit(save,".preview",d));
+  assert(fqpreview::Display(0)==0 && fqpreview::Display(1)==255);
   Model m;
   m.volume = {.5f, .2f, .7f, .8f};
   assert(WriteVolumes(m, root));
@@ -100,7 +147,7 @@ static void Persistence() {
   auto before = loaded.volume;
   ReadVolumes(loaded, root);
   assert(loaded.volume == before);
-  for (const auto &name : {save, save + ".arrival", newPath,
+  for (const auto &name : {save, save + ".arrival", save + ".preview", save + ".thumbnail", newPath,
                            std::string(root) + "/menu-audio.cfg"})
     std::remove(name.c_str());
   rmdir(root);
@@ -167,10 +214,24 @@ static void Original(const char *path) {
   m.selected = 25;
   Bind(l, m);
   auto count = l.Nodes().size();
-  l.Paint();
+  auto& d=m.saves[m.selected].details;
+  d.level=10;d.karma=250;d.seconds=691658;d.number=12;
+  std::snprintf(d.name,sizeof(d.name),"Jonesy");
+  Bind(l,m,true);
+  int visible=0,details=0;
+  for(const auto& draw:l.Paint()){
+    if(draw.text=="Jonesy" || draw.text=="Level 10: Exemplar" || draw.text=="Play Time: 192.07.38"){
+      assert(draw.box.y>=367 && draw.box.y<=449 && draw.alpha>0);
+      ++details;
+    }
+    if(draw.file==PreviewImage){assert(draw.box.y==79 && draw.box.h==288);++details;}
+    if(draw.text.rfind("Game ",0)==0 && draw.box.y>=500 && draw.box.y<700)++visible;
+  }
+  assert(visible==4 && details==4);
+  m.selected=24;
   Bind(l, m);
   assert(count == l.Nodes().size());
-  assert(l.N(l.Find("lb_scrollbar", l.Find("main_container")),
+  assert(l.N(l.Find("lb_scrollbar", l.Find("saveload_container")),
              "_current_value") > 0);
 }
 static void AimSelection() {

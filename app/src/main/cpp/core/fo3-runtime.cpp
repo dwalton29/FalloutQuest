@@ -136,6 +136,7 @@ extern void PumpFo3AndroidEventsQ1860();
 #include "player/fo3-development-clock.h"
 #include "ui/pause/fo3-debug-menu.h"
 #include "ui/title/fo3-title-state.h"
+#include "ui/title/fo3-legacy-preview.h"
 #include "ui/title/fo3-title-save-pose.h"
 #include <ctime>
 #include "audio/fo3-audio.h"
@@ -4753,7 +4754,26 @@ void SaveFo3Arrival(const Fo3CellTransitionRequestQ74& request) {
     if(!gPlayerSession->Flush(error)) Q6H_LOGE("PLAYER SAVE: %s",error.c_str());
     else if(!fo3title::WritePose(gPlayerSession->savePath,arrival))
         Q6H_LOGE("PLAYER SAVE: arrival metadata write failed; state preserved");
-    else Q6H_LOGI("PLAYER CHECKPOINT cell=%08X world=%08X",arrival.cell,arrival.world);
+    else {
+        Q6H_LOGI("PLAYER CHECKPOINT cell=%08X world=%08X",arrival.cell,arrival.world);
+        const auto& player=gPlayerSession->player;
+        const auto& path=gPlayerSession->savePath;
+        fqpreview::Details d;
+        d.level=player.Snapshot().level;
+        d.karma=player.Snapshot().karma;
+        d.number=++fqpreview::latest;
+        d.seconds=static_cast<uint32_t>(std::min(fqpreview::clock.elapsed,double(UINT32_MAX)));
+        d.partial=fqpreview::clock.partial;
+        std::snprintf(d.name,sizeof(d.name),"%s",player.PlayerName().c_str());
+        const auto& worlds=player.Definitions().pipboy.worlds;
+        const auto w=worlds.find(arrival.world);
+        const auto location=fqpreview::Location(player.CellFullName(arrival.cell),arrival.world,
+                                               w==worlds.end()?"":w->second.name);
+        std::snprintf(d.location,sizeof(d.location),"%s",location.c_str());
+        if(fo3title::SaveIdentity(path,d.id) && fqpreview::Commit(path,".preview",d))
+            fqpreview::Queue({path,d,gSceneLoad.generation});
+        else Q6H_LOGE("PLAYER CHECKPOINT preview metadata unavailable");
+    }
 }
 void FlushFo3DeferredPlayerState() {
     if(gFo3WeaponSyncPending&&!Fo3ResidentFrameBlocked())FlushFo3PlayerState();
@@ -5503,6 +5523,7 @@ bool ProcessQ74TransitionRequest() {
         }
         CancelFo3NotePlayback();
         gPlayerSession = std::move(prepared.playerSession);
+        if(!gSceneLoad.deathReload)fqpreview::clock.Restore(gPlayerSession->savePath,gFo3StartupNew);
         gPlayerSession->player.SetInventoryScriptPublisher([](auto plan){
             std::string error;return gPlayerSession&&PublishFo3DialogueReferences(gPlayerSession->player,*plan,error);
         });
@@ -16544,6 +16565,7 @@ bool GetFo3PcLightDirection(float out[3]) {
 // Loading owns its GL state and depth target. Compile it before legacy world
 // GL interception macros (notably forced depth-test and framebuffer teardown).
 #include "ui/loading/fo3-loading-vr.h"
+#include "ui/title/fo3-gles-save-preview.h"
 
 #define glGenFramebuffers Q6HGenFramebuffers
 #define glDeleteFramebuffers Q6HDeleteFramebuffers

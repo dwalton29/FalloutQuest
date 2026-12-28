@@ -1,5 +1,6 @@
 #pragma once
 #include "fo3-title-state.h"
+#include "fo3-karma-label.h"
 #include "ui/menu/fo3-menu-layout.h"
 #include "ui/menu/fo3-menu-strings.h"
 namespace fo3title {
@@ -10,7 +11,8 @@ inline std::string Label(const std::string &key) {
 // Native bindings for StartMenu's source-defined dynamic list and warning
 // slots. Geometry, text styling, highlights and scrolling remain in the
 // original XML.
-inline void Bind(fo3menu::Layout &l, const Model &m) {
+inline constexpr const char* PreviewImage="FQSavePreview";
+inline void Bind(fo3menu::Layout &l, const Model &m, bool hasImage=false) {
   l.Reset();
   l.strings = [](const std::string &key) -> fo3menu::Value {
     return Label(key);
@@ -43,8 +45,47 @@ inline void Bind(fo3menu::Layout &l, const Model &m) {
     labels.push_back(Label("sQuit"));
     break;
   case Page::Load:
-    for (const auto &save : m.saves)
-      labels.push_back(save.label);
+    if (m.selected < m.saves.size()) {
+      const auto& detail = m.saves[m.selected].details;
+      const int list = l.Find("saveload_container");
+      l.Set(list,"visible",1.);
+      l.Set(list,"_alpha",255.);
+      l.Set(list,"_enabled",1.);
+      l.Set(list,"_number_of_visible_items",4.);
+      const float height=l.N(l.Root(),"_item_height");
+      const size_t first=m.selected<4?0:m.selected-3;
+      const double scroll=double(first)*height;
+      const int bar=l.Find("lb_scrollbar",list);
+      l.Set(bar,"_current_value",scroll);
+      l.Set(bar,"_total_height",height*double(m.saves.size()));
+      l.Set(bar,"_number_of_items",double(m.saves.size()));
+      l.Set(list,"_scroll_delta",1.);
+      l.Set(list,"_selected_height",height);
+      l.Set(list,"_highlight_y",double(m.selected-first)*height);
+      for(size_t i=first;i<std::min(first+4,m.saves.size());++i){
+        const auto& save=m.saves[i];
+        int row=l.Instantiate("lb_saveload_template",list);
+        l.Set(row,"user0","#"+std::to_string(save.displayNumber));
+        l.Set(row,"user1",save.details.location[0]?std::string(save.details.location):save.label);
+        l.Set(row,"listindex",double(i));
+        l.Set(row,"_y",double(i)*height);
+        l.Set(row,"_enabled",1.);
+        l.Set(row,"_selected",double(i==m.selected));
+        l.Set(row,"mouseover",double(i==m.selected));
+      }
+      l.Set("saveload_screenshot","filename",std::string(PreviewImage));
+      l.Set("saveload_screenshot","width",512.);
+      l.Set("saveload_screenshot","height",288.);
+      l.Set("saveload_screenshot","visible",double(hasImage));
+      for(auto name:{"saveload_playername","saveload_playerlevel","saveload_playtime"})
+        l.Set(name,"visible",double(detail.level!=0));
+      l.Set("saveload_playername","string",std::string(detail.name));
+      l.Set("saveload_playerlevel","string",fqpreview::Level(detail.level,detail.karma));
+      l.Set("saveload_playtime","string",fqpreview::Time(detail));
+    }
+    // Keep the main column visible next to the original save list.
+    labels={Label("sContinue"),Label("sNew"),Label("sLoad"),Label("sSettings"),"Credits",Label("sQuit")};
+    l.Set("main_container","_enabled",0.);
     break;
   case Page::Settings:
     labels = {Label("sAudio"), Label("sControls"), "Recenter"};
@@ -85,7 +126,8 @@ inline void Bind(fo3menu::Layout &l, const Model &m) {
     break;
   }
   const int parent = l.Find("main_container");
-  l.Set(parent, "width", m.page == Page::Load ? 460. : 300.);
+  const size_t highlighted=m.page==Page::Load?2:m.selected;
+  l.Set(parent, "width", m.page == Page::Load ? 230. : 300.);
   l.Set(parent, "_number_of_visible_items",
         double(std::min<size_t>(labels.size(), 8)));
   float offset = 0, chosen = 0;
@@ -98,9 +140,9 @@ inline void Bind(fo3menu::Layout &l, const Model &m) {
     l.Set(row, "_enabled",
           double(!(m.page == Page::Main && (i == 0 || i == 2) &&
                    m.saves.empty())));
-    l.Set(row, "_selected", double(i == m.selected));
-    l.Set(row, "mouseover", double(i == m.selected));
-    if (i == m.selected)
+    l.Set(row, "_selected", double(i == highlighted));
+    l.Set(row, "mouseover", double(i == highlighted));
+    if (i == highlighted)
       chosen = offset;
     offset += height;
   }

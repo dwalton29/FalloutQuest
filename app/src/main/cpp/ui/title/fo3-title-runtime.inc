@@ -1,10 +1,45 @@
 namespace {
 bool gFo3TitleInitialized = false, gFo3TitleMenuDown = false;
+std::future<std::vector<fo3title::Save>> legacyTitles;
+void BeginLegacyTitles() {
+  const auto& saves = gFo3Title.saves;
+  if (std::none_of(saves.begin(), saves.end(), [](const auto& s){return !s.details.number;}))
+    return;
+  try {
+    legacyTitles = std::async(std::launch::async, [list=saves, master=std::string(fo3assets::FalloutMasterPath())]() mutable {
+      struct Entry { fo3title::Pose pose{}; uint32_t message=0; };
+      std::vector<Entry> entries(list.size());
+      fqpreview::Names names;
+      for(size_t i=0; i<list.size(); ++i) {
+        auto& s=list[i];
+        if(s.details.number)continue;
+        auto& e=entries[i];
+        fo3title::ReadPose(s.path,e.pose);
+        if(!fqpreview::Legacy(s.path,s.details,e.pose.cell,e.message))continue;
+        for(auto id:{e.pose.cell,e.pose.world,e.message})if(id)names[id]="";
+      }
+      if(!names.empty())fqpreview::Resolve(master,names);
+      for(size_t i=0; i<list.size(); ++i) {
+        auto& d=list[i].details;
+        if(d.number || !d.level)continue;
+        if(!d.name[0])std::snprintf(d.name,sizeof(d.name),"Player");
+        const auto& e=entries[i];
+        const auto& cell=names[e.message].empty()?names[e.pose.cell]:names[e.message];
+        const auto location=fqpreview::Location(cell,e.pose.world,names[e.pose.world]);
+        std::snprintf(d.location,sizeof(d.location),"%s",location.c_str());
+      }
+      return std::move(list);
+    });
+  } catch(const std::exception& e) {
+    Q6H_LOGE("Load details unavailable: %s",e.what());
+  }
+}
 void InitializeFo3Title() {
   if (gFo3TitleInitialized)
     return;
   gFo3TitleInitialized = true;
   gFo3Title.saves = fo3title::Saves(fo3title::SaveRoot);
+  BeginLegacyTitles();
   fo3title::ReadVolumes(gFo3Title, fo3title::SaveRoot);
   fo3audio::Volumes(gFo3Title.volume);
   auto path =
@@ -29,6 +64,20 @@ void UpdateFo3Title(bool menu, bool a, bool b, float x, float y, double now,
   if (!gFo3Title.open)
     return;
   InitializeFo3Title();
+  if(legacyTitles.valid() && legacyTitles.wait_for(std::chrono::seconds(0))==std::future_status::ready){
+    try {
+      auto list=legacyTitles.get();
+      auto& current=gFo3Title.saves;
+      if(std::equal(list.begin(),list.end(),current.begin(),current.end(),[](const auto& a,const auto& b){
+           return a.path==b.path && a.modified==b.modified;
+         })){
+        current=std::move(list);
+        ++gFo3Title.revision;
+      }
+    } catch(const std::exception& e) {
+      Q6H_LOGE("Load details unavailable: %s",e.what());
+    }
+  }
   if (menu && !gFo3TitleMenuDown && focused)
     fo3titleui::Recenter();
   gFo3TitleMenuDown = menu;
