@@ -2,7 +2,7 @@
 #include "ui/title/fo3-title-layout.h"
 #include "ui/title/fo3-title-save-pose.h"
 #include <cassert>
-#include "ui/title/startup-state.h"
+#include "ui/title/startup-pointer.h"
 #include <fstream>
 #include <iostream>
 #include <unistd.h>
@@ -173,6 +173,82 @@ static void Original(const char *path) {
   assert(l.N(l.Find("lb_scrollbar", l.Find("main_container")),
              "_current_value") > 0);
 }
+static void AimSelection() {
+  using namespace fqstartup;
+  struct Pose {
+    struct { float x, y, z, w; } orientation;
+    struct { float x, y, z; } position;
+  };
+  auto panel=fo3loadingpose::Anchor(0,1.55f,0,0,0,0,1);
+  Pose p{{0,0,0,1},{0,1.55f,0}};
+  auto hit=Project(Page::Games,panel,p);
+  assert(hit.inside && hit.target==Target::None); // Gap between games.
+  p.position.x=(350-640)*PixelMetres;
+  hit=Project(Page::Games,panel,p);
+  assert(hit.target==Target::Fallout && std::abs(hit.x-350)<.01f);
+  p.position.y=1.55f-(740-400)*PixelMetres;
+  assert(Project(Page::Games,panel,p).target==Target::FalloutHelp);
+  p.position.y=1.55f;
+  p.orientation={0,1,0,0};
+  assert(!Project(Page::Games,panel,p).inside); // Pointed away.
+  p.position.z=-3;
+  p.orientation={0,0,0,1};
+  assert(!Project(Page::Games,panel,p).inside); // Behind the panel.
+  // Recenter after turning 90 degrees, with a translated headset and controller.
+  const float q=std::sqrt(.5f);
+  auto turned=fo3loadingpose::Anchor(1,1.5f,2,0,q,0,q);
+  Pose rotated{{0,q,0,q},{1,1.5f,2-(930-640)*PixelMetres}};
+  auto other=Project(Page::Games,turned,rotated);
+  assert(other.target==Target::Vegas && std::abs(other.x-930)<.01f);
+  assert(TargetAt(Page::Recovery,390,680)==Target::Primary);
+  assert(TargetAt(Page::Guide,920,680)==Target::Back);
+  assert(TargetAt(Page::Games,930,720)==Target::VegasHelp);
+  assert(TargetAt(Page::Games,930,85)==Target::None);
+
+  State s;
+  s.Go(Page::Games);
+  s.drawn=true;
+  Pointers ptr;
+  auto press=[&](Hit left,Hit right,float l,float r,bool tracked=true) {
+    bool a=false,b=false;
+    float y=0;
+    ptr.Input(s,{left,right},{tracked,tracked},{l,r},a,b,y);
+    return s.Tick(1,true,a,b,0,y,State::Access|State::Ready);
+  };
+  press(hit,other,1,1); // Held when opening.
+  assert(s.page==Page::Games);
+  press(hit,other,0,0);
+  press(hit,other,0,1);
+  assert(s.selected==1 && s.page==Page::Guide);
+  s.Go(Page::Games);s.drawn=true;
+  ptr.Reset();
+  press({},hit,0,0);
+  press({},{},0,1);
+  press({},hit,0,1);
+  assert(s.page==Page::Games); // Dragging while pressed never confirms.
+  press(hit,{},0,0);
+  press(hit,{},0,0,false);
+  press(hit,{},1,0);
+  assert(s.page==Page::Games); // Tracking loss requires a fresh release.
+  press(hit,{},0,0);
+  assert(press(hit,other,1,0)==Action::Scan && s.selected==0);
+
+  // Help links are distinct from the play targets, even on a ready install.
+  auto tap=[&](Target target) {
+    ptr.Reset();
+    s.drawn=true;
+    Hit h{0,0,true,target};
+    press({},h,0,0);
+    return press({},h,0,1);
+  };
+  s.Go(Page::Games);
+  assert(tap(Target::FalloutHelp)==Action::None && s.page==Page::Guide);
+  assert(tap(Target::Primary)==Action::Scan && s.page==Page::Guide);
+  assert(tap(Target::Back)==Action::None && s.page==Page::Games);
+  s.Go(Page::Recovery);
+  assert(tap(Target::Primary)==Action::Scan && s.page==Page::Checking);
+}
+
 static void Launcher() {
   using namespace fqstartup;
   State s;
@@ -224,6 +300,7 @@ static void Launcher() {
   assert(s.page == Page::Games);
 }
 int main(int argc, char **argv) {
+  AimSelection();
   Launcher();
   Navigation();
   Persistence();

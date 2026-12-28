@@ -1377,6 +1377,7 @@ private:
                     FlushFo3PlayerState();
                 sessionState_ = changed->state;
                 if(gFo3Title.open && sessionState_!=XR_SESSION_STATE_FOCUSED){
+                    startup_.CancelAim();
                     startup_.state.Suspend();
                     gFo3Title.neutral=false;
                 }
@@ -1472,6 +1473,7 @@ private:
         gripHandTracked_={};pipLeftAimTracked_=false;
         if (!CheckXr(xrSyncActions(session_, &sync), "xrSyncActions")) {
             for(int hand=0;hand<2;hand++)handPoseValid_[hand]=gripHandPoseValid_[hand]=false;
+            startup_.CancelAim();
             // A failed sample cannot count as the release needed to rearm.
             residentInputBarrier_.Allow(true,false);gFo3GameplayInputSuppressed=true;
             if(!Fo3GameplayBlocked())ResetFo3Pipboy();
@@ -1485,10 +1487,11 @@ private:
         turnX_ = Deadzone(ReadFloatAction(turnXAction_, handPaths_[1]));
         lootScrollY_ = ReadFloatAction(lootScrollAction_, handPaths_[1]);
 
+        std::array<bool,2> triggerActive{};
         fingerTriggerValue_[0] =
-            ReadFloatAction(fingerTriggerAction_, handPaths_[0]);
+            ReadFloatAction(fingerTriggerAction_, handPaths_[0], &triggerActive[0]);
         fingerTriggerValue_[1] =
-            ReadFloatAction(fingerTriggerAction_, handPaths_[1]);
+            ReadFloatAction(fingerTriggerAction_, handPaths_[1], &triggerActive[1]);
         fingerGripValue_[0] =
             ReadFloatAction(fingerGripAction_, handPaths_[0],&gGripButtonActive[0]);
         fingerGripValue_[1] =
@@ -1514,26 +1517,9 @@ private:
             !sneakDown_&&!activateDownQ1700_&&!pipBackDown_&&!barterConfirmDown_&&fingerTriggerValue_[0]<.2f&&fingerTriggerValue_[1]<.2f&&
             fingerGripValue_[0]<.2f&&fingerGripValue_[1]<.2f;
         vatsRelease_.Filter(fingerTriggerValue_[0],fingerTriggerValue_[1],activateDownQ1700_,pipBackDown_);
-        startup_.Input(menuDown,activateDownQ1700_,pipBackDown_,turnX_,lootScrollY_,
-            double(time)*1e-9,sessionState_==XR_SESSION_STATE_FOCUSED,exitRequested_);
-        if(gFo3Title.open&&exitRequested_)ANativeActivity_finish(app_->activity);
-        if(!gFo3Title.open)UpdateFo3Pause(menuDown,activateDownQ1700_,pipBackDown_,turnX_,lootScrollY_,
-            double(time)*1e-9,sessionState_==XR_SESSION_STATE_FOCUSED&&!Fo3PlayerDead());
-        // The V.A.T.S. clock owns simulation pause while its controls stay live.
-        gFo3GameplayInputSuppressed=!Fo3VatsFocus()&&!residentInputBarrier_.Allow(Fo3GameplayBlocked(),neutral);
-        if(gFo3GameplayInputSuppressed){
-            moveX_=moveY_=turnX_=lootScrollY_=0;
-            fingerTriggerValue_={};fingerGripValue_={};
-            sneakDown_=false;activateDownQ1700_=pipBackDown_=barterConfirmDown_=false;
-        }
-
-        if(gPlayerSession){const auto& p=gPlayerSession->player;
-            // Scripted restrictions affect game controls; tracked head/hands and
-            // the system pause control always remain live for VR comfort.
-            if(p.PlayerControlDisabled(0)||p.Restrained(fo3player::PlayerRef))moveX_=moveY_=0;
-            if(p.PlayerControlDisabled(4)&&!Fo3ScriptMessageFocus()&&!Fo3AppearanceFocus())turnX_=0;
-            if(p.PlayerControlDisabled(6))sneakDown_=false;
-        }
+        // Locate aim poses at this frame's predicted time, before the gameplay
+        // input barrier clears the raw menu triggers.
+        std::array<bool,2> aimTracked{};
         const XrSpaceLocationFlags required = XR_SPACE_LOCATION_POSITION_VALID_BIT |
                                               XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
         for (uint32_t hand = 0; hand < 2; ++hand) {
@@ -1551,7 +1537,8 @@ private:
                     handPoseValid_[hand] =
                         (location.locationFlags & required) == required;
                     if (handPoseValid_[hand]) handLocalPoses_[hand] = location.pose;
-                    if(hand==0)pipLeftAimTracked_=(location.locationFlags & (XR_SPACE_LOCATION_POSITION_TRACKED_BIT|XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT))==(XR_SPACE_LOCATION_POSITION_TRACKED_BIT|XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT);
+                    aimTracked[hand]=(location.locationFlags & (XR_SPACE_LOCATION_POSITION_TRACKED_BIT|XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT))==(XR_SPACE_LOCATION_POSITION_TRACKED_BIT|XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT);
+                    if(hand==0)pipLeftAimTracked_=aimTracked[hand];
                 }
             }
 
@@ -1574,6 +1561,28 @@ private:
                         gripHandLocalPoses_[hand] = gripLocation.pose;
                 }
             }
+        }
+        for(unsigned hand=0;hand<2;++hand)
+            aimTracked[hand]=aimTracked[hand] && handPoseValid_[hand] && triggerActive[hand];
+        startup_.Input(handLocalPoses_,aimTracked,fingerTriggerValue_,menuDown,activateDownQ1700_,pipBackDown_,turnX_,lootScrollY_,
+            double(time)*1e-9,sessionState_==XR_SESSION_STATE_FOCUSED,exitRequested_);
+        if(gFo3Title.open&&exitRequested_)ANativeActivity_finish(app_->activity);
+        if(!gFo3Title.open)UpdateFo3Pause(menuDown,activateDownQ1700_,pipBackDown_,turnX_,lootScrollY_,
+            double(time)*1e-9,sessionState_==XR_SESSION_STATE_FOCUSED&&!Fo3PlayerDead());
+        // The V.A.T.S. clock owns simulation pause while its controls stay live.
+        gFo3GameplayInputSuppressed=!Fo3VatsFocus()&&!residentInputBarrier_.Allow(Fo3GameplayBlocked(),neutral);
+        if(gFo3GameplayInputSuppressed){
+            moveX_=moveY_=turnX_=lootScrollY_=0;
+            fingerTriggerValue_={};fingerGripValue_={};
+            sneakDown_=false;activateDownQ1700_=pipBackDown_=barterConfirmDown_=false;
+        }
+
+        if(gPlayerSession){const auto& p=gPlayerSession->player;
+            // Scripted restrictions affect game controls; tracked head/hands and
+            // the system pause control always remain live for VR comfort.
+            if(p.PlayerControlDisabled(0)||p.Restrained(fo3player::PlayerRef))moveX_=moveY_=0;
+            if(p.PlayerControlDisabled(4)&&!Fo3ScriptMessageFocus()&&!Fo3AppearanceFocus())turnX_=0;
+            if(p.PlayerControlDisabled(6))sneakDown_=false;
         }
     }
 

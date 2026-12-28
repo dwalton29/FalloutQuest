@@ -1,11 +1,13 @@
 #pragma once
-#include "startup-state.h"
+#include "startup-pointer.h"
 #include "fo3-title-renderer.h"
 
 namespace fqstartup {
 class Panel {
-    static constexpr int Width=1280,Height=800;
-    fo3menuui::Surface surface;
+    static constexpr int Width=CanvasWidth,Height=CanvasHeight;
+    fo3menuui::Surface surface,cursor;
+    Pointers pointers;
+    GLuint cursorTexture=0;
     GLuint texture=0;
     int lastPage=-1,lastStatus=-1,lastSelection=-1;
     bool attached=false,sounded=false;
@@ -21,7 +23,31 @@ class Panel {
         int flags=env->CallIntMethod(activity->clazz,command,jint(op));
         return Exception()?0:flags;
     }
+    void PrepareCursor(){
+        if(cursorTexture)return;
+        // One small immutable texture. Moving either reticle only changes its
+        // transform, never the Java canvas or the main menu texture.
+        constexpr int size=48;
+        std::array<uint8_t,size*size*4> pixels{};
+        for(int y=0;y<size;++y)for(int x=0;x<size;++x){
+            const float dx=x-23.5f,dy=y-23.5f,r=std::sqrt(dx*dx+dy*dy);
+            auto* c=&pixels[(y*size+x)*4];
+            c[0]=c[1]=c[2]=(r<6 || (r>=12 && r<19))?255:16;
+            c[3]=uint8_t(255*std::clamp(23.f-r,0.f,1.f));
+        }
+        fo3hudrenderer::CachedStateGuard guard;
+        cursorTexture=fo3hudassets::UploadTexture(size,size,pixels.data());
+        if(!cursorTexture)return;
+        fo3menu::Box box{-12,-12,24,24};
+        cursor.Quad(box,box,{cursorTexture},0);
+        cursor.Upload();
+        cursor.batches.push_back({cursorTexture,0,6,{1,1,1},1,false});
+    }
     void Release(){
+        pointers.Reset();
+        cursor.Shutdown();
+        if(cursorTexture)glDeleteTextures(1,&cursorTexture);
+        cursorTexture=0;
         surface.Shutdown();
         if(texture)glDeleteTextures(1,&texture);
         texture=0;
@@ -65,16 +91,28 @@ public:
         return !Exception()&&command&&draw&&root;
     }
     bool Game() const {return state.page==Page::Title;}
-    void Input(bool menu,bool a,bool b,float x,float y,double now,bool focus,bool& quit){
+    void CancelAim(){pointers.Reset();}
+    void Input(const std::array<XrPosef,2>& poses,const std::array<bool,2>& tracked,
+               const std::array<float,2>& trigger,bool menu,bool a,bool b,
+               float x,float y,double now,bool focus,bool& quit){
         if(!gFo3Title.open)return;
         if(Game() && state.drawn){
             UpdateFo3Title(menu,a,b,x,y,now,focus,quit);
             return;
         }
         if(menu && focus)fo3titleui::Recenter();
+        const auto page=state.page;
+        if(focus && state.drawn && fo3titleui::anchored && !state.recenter &&
+           (page==Page::Games || page==Page::Guide || page==Page::Recovery)){
+            std::array<Hit,2> hits{};
+            for(unsigned i=0;i<2;++i)
+                if(tracked[i])hits[i]=Project(page,fo3titleui::anchor,poses[i]);
+            pointers.Input(state,hits,tracked,trigger,a,b,y);
+        }else CancelAim();
         const int flags=state.page==Page::Games || state.page==Page::Guide ||
                         state.page==Page::Checking || a?Command(0):0;
         auto action=state.Tick(now,focus,a,b,x,y,flags);
+        if(page!=state.page)CancelAim();
         if(action==Action::Exit)quit=true;
         if(action==Action::Scan)Command(1);
         if(action==Action::Access)Command(2);
@@ -124,6 +162,8 @@ public:
         }
         if(!sounded && focused && state.page==Page::Logo){Command(3);sounded=true;}
         if(!Game())state.drawn=true;
+        if(state.page==Page::Games || state.page==Page::Guide || state.page==Page::Recovery)
+            PrepareCursor();
         surface.batches.front().alpha=state.Fade();
     }
     bool Showing() const {return !Game() || !state.drawn;}
@@ -132,7 +172,11 @@ public:
         fo3loadingpose::Matrix view;
         std::copy(vp,vp+16,view.m);
         auto m=fo3loadingpose::Multiply(view,fo3titleui::anchor);
-        fo3menuui::WorldRegion(surface,m.m,{0,0,Width,Height},.00225f);
+        fo3menuui::WorldRegion(surface,m.m,{0,0,Width,Height},PixelMetres);
+        if(cursorTexture)for(const auto& dot:pointers.dots)if(dot.inside){
+            const float scale=dot.target==Target::None?.77f:1.f;
+            fo3menuui::WorldRegion(cursor,m.m,{-dot.x/scale,-dot.y/scale,Width/scale,Height/scale},PixelMetres*scale);
+        }
     }
     void Shutdown(){
         Release();

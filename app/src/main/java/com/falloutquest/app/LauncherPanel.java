@@ -19,8 +19,8 @@ import java.util.concurrent.Executors;
 /** Rasterise only on a page/selection change. XR places the result in both eyes. */
 final class LauncherPanel {
     private static final int W = 1280, H = 800;
-    private static final int GOLD = 0xffffbf30, GREEN = 0xffb5f89a, WHITE = 0xfff4f2e6,
-            MUTED = 0xffb3b9b9, INK = 0xff101519;
+    private static final int GOLD = 0xffffd60a, AMBER = 0xffe07d02, WHITE = 0xffffffff,
+            GREEN = 0xff47cd6d, ORANGE = 0xffff7c21, MUTED = 0xffa8adb1, INK = 0xff111315;
     private final Activity activity;
     private final ExecutorService files = Executors.newSingleThreadExecutor();
     private final File folder = new File(Environment.getExternalStorageDirectory(), "FalloutQuest");
@@ -28,16 +28,17 @@ final class LauncherPanel {
     private int revision;
     private String error;
     private GameInstall.Check fo3, nv;
-    private Bitmap bitmap, logo;
+    private Bitmap bitmap, logo, questLogo;
     private ByteBuffer buffer;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-    private final Typeface bold = Typeface.create("sans-serif-condensed", Typeface.BOLD);
-    private final Typeface regular = Typeface.create("sans-serif", Typeface.NORMAL);
+    private final Typeface bold, regular;
     private Canvas canvas;
     private MediaPlayer latch;
 
     LauncherPanel(Activity activity) {
         this.activity = activity;
+        regular = face(Typeface.NORMAL);
+        bold = face(Typeface.BOLD);
         scan();
     }
     private boolean permitted() {
@@ -130,7 +131,8 @@ final class LauncherPanel {
         if (op == 4) {
             if (bitmap != null) bitmap.recycle();
             if (logo != null) logo.recycle();
-            bitmap = logo = null;
+            if (questLogo != null) questLogo.recycle();
+            bitmap = logo = questLogo = null;
             canvas = null;
             buffer = null;
         }
@@ -150,115 +152,142 @@ final class LauncherPanel {
         GameInstall.Check check = game == 0 ? fo3 : nv;
         return check != null ? check.detail : "Check installation";
     }
-    private void text(String s, float x, float y, int size, int color, float maxWidth, boolean heavy) {
-        paint.setColor(color);
+    private Typeface face(int style) {
+        String suffix = style == Typeface.BOLD ? "Bold" : "Regular";
+        // Prefer an installed Helvetica family. Quest builds without it use
+        // the bundled, metrically compatible sans for consistent line widths.
+        Typeface system = Typeface.create("Helvetica", style);
+        if (!system.equals(Typeface.defaultFromStyle(style))) return system;
+        return Typeface.createFromAsset(activity.getAssets(), "fonts/LiberationSans-" + suffix + ".ttf");
+    }
+
+    private void lettering(String s, float x, float baseline, float size, int color,
+                           float width, boolean heavy, float offset, int shadow) {
         paint.setTypeface(heavy ? bold : regular);
         paint.setTextAlign(Paint.Align.CENTER);
+        paint.setLetterSpacing(offset > 0 ? -.020f : -.012f);
         paint.setTextSize(size);
-        float w = paint.measureText(s);
-        if (w > maxWidth) paint.setTextSize(size * maxWidth / w);
-        canvas.drawText(s, x, y, paint);
-    }
-    private void box(float x, float y, float w, float h, int c) {
-        paint.setColor(c);
-        canvas.drawRect(x, y, x + w, y + h, paint);
-    }
-    private void brand(int top, int size) {
-        if (logo == null) logo = BitmapFactory.decodeResource(activity.getResources(), R.drawable.d29);
-        if (logo != null) canvas.drawBitmap(logo, null,
-                new Rect(640 - size / 2, top, 640 + size / 2, top + size), null);
-    }
-    private void card(int game, int selected) {
-        boolean vegas = game == 1, active = game == selected;
-        boolean ready = !vegas && fo3 != null && fo3.valid();
-        int accent = vegas ? GOLD : GREEN, ink = ready ? accent : MUTED;
-        int left = vegas ? 664 : 56;
-        canvas.save();
-        canvas.translate(left, 172);
-        box(0, 0, 560, 472, active ? accent : 0xff374249);
-        box(4, 4, 552, 464, 0xff151b20);
-        // Original launcher illustrations stay available without installed game art.
-        canvas.save();
-        canvas.clipRect(6, 6, 554, 290);
-        paint.setShader(new LinearGradient(0, 6, 0, 290, 0xff101519,
-                ready ? 0xff56765b : 0xff4d5256, Shader.TileMode.CLAMP));
-        box(6, 6, 548, 284, WHITE);
-        paint.setShader(null);
-        paint.setColor(ready ? 0xffa3cca1 : 0xff71767a);
-        canvas.drawCircle(vegas ? 389 : 175, 179, 95, paint);
-        for (int i = 0; i < 30; ++i) {
-            float h = 20 + (i * 83 % (vegas ? 83 : 30));
-            box(i * 19, 292 - h, 20, h, 0xff252d30);
+        float measured = paint.measureText(s);
+        if (measured > width) paint.setTextSize(size * width / measured);
+        paint.setFakeBoldText(offset > 0);
+        if (offset > 0) {
+            paint.setColor(shadow);
+            canvas.drawText(s, x + offset, baseline + offset, paint);
         }
-        if (vegas) {
-            box(375, 135, 11, 145, INK);
-            box(379, 89, 3, 60, INK);
-            box(351, 148, 59, 17, INK);
-            for (int i = 0; i < 9; ++i) box(90 + i * 19, 217, 6, 7, MUTED);
-        } else {
-            paint.setColor(INK);
-            canvas.drawCircle(279, 249, 62, paint);
-            box(265, 170, 28, 25, INK);
-            box(277, 145, 4, 30, INK);
-            box(181, 244, 196, 46, INK);
-            for (int i = 0; i < 10; ++i) box(193 + i * 18, 255, 6, 23, ink);
-        }
-        for (int y = 6; y < 290; y += 5) box(6, y, 548, 1, 0x24000000);
-        text(vegas ? "NEW VEGAS" : "FALLOUT 3", 280, 110, 76, ready ? WHITE : 0xffd0d2d2, 500, true);
-        canvas.restore();
-        text(detail(game), 280, 345, 31, ink, 510, false);
-        box(38, 377, 484, 63, active ? accent : 0xff30383e);
-        text(ready ? "PLAY  FALLOUT 3" : "INSTALLATION GUIDE", 280, 420, 32,
-                active ? INK : WHITE, 465, true);
-        canvas.restore();
+        paint.setColor(color);
+        canvas.drawText(s, x, baseline, paint);
+        paint.setFakeBoldText(false);
     }
+
+    private void text(String s, int x, int y, int size, int color, int width, boolean heavy) {
+        lettering(s, x, y, size, color, width, heavy, 0, 0);
+    }
+
+    private void wordmark() {
+        lettering("FalloutQuest", 635, 145, 118, GOLD, 1080, true, 118 * .05f, AMBER);
+    }
+
+    // Twelve teeth, circular bore and a single hard offset print.
+    private void cog(float x, float y, float r, int color) {
+        Path gear = new Path();
+        gear.setFillType(Path.FillType.EVEN_ODD);
+        for (int tooth = 0; tooth < 12; ++tooth) {
+            for (int corner = 0; corner < 4; ++corner) {
+                double angle = Math.toRadians(tooth * 30 + (corner == 0 ? -10 : corner == 1 ? -6 : corner == 2 ? 6 : 10));
+                float radius = corner == 0 || corner == 3 ? r * .81f : r;
+                float px = x + radius * (float)Math.cos(angle);
+                float py = y + radius * (float)Math.sin(angle);
+                if (tooth == 0 && corner == 0) gear.moveTo(px, py);
+                else gear.lineTo(px, py);
+            }
+        }
+        gear.close();
+        gear.addCircle(x, y, .46f * r, Path.Direction.CCW);
+        canvas.save();
+        canvas.translate(10, 11);
+        paint.setColor(WHITE);
+        canvas.drawPath(gear, paint);
+        canvas.restore();
+        paint.setColor(color);
+        canvas.drawPath(gear, paint);
+    }
+
+    private void game(int index, int selected) {
+        boolean vegas = index == 1, active = selected == index;
+        boolean playable = !vegas && fo3 != null && fo3.valid();
+        int x = vegas ? 930 : 350;
+        int accent = vegas ? ORANGE : GREEN;
+        cog(x - 5, 367, active ? 134 : 119, accent);
+        lettering(vegas ? "New Vegas" : "Fallout 3", x - 2, 594, 74, accent, 485, true, 4, WHITE);
+        // Keep both brand colours. Disable only the play affordance for missing games.
+        String status = playable ? "Play" : busy ? "Checking…" : !access ? "Allow access" :
+                (vegas && nv != null && nv.valid()) ? "Coming soon" :
+                "Not installed".equals(detail(index)) ? "Not installed" : "Check files";
+        text(status, x, 658, 34, playable ? WHITE : MUTED, 495, true);
+        if (active) {
+            paint.setColor(accent);
+            canvas.drawRoundRect(x - 34, 680, x + 34, 686, 3, 3, paint);
+        }
+        text("Installation guide", x, 747, 27, MUTED, 414, false);
+    }
+
+    private void actions(String primary, int accent) {
+        paint.setColor(accent);
+        canvas.drawRoundRect(125, 644, 616, 741, 48, 48, paint);
+        text(primary, 370, 705, 34, INK, 450, true);
+        paint.setColor(0xff2e3032);
+        canvas.drawRoundRect(664, 644, 1155, 741, 48, 48, paint);
+        text("Back to games", 910, 705, 34, WHITE, 450, true);
+    }
+
     private void guide(int selected) {
         boolean vegas = selected == 1;
-        int accent = vegas ? GOLD : GREEN;
-        text(vegas ? "FALLOUT  •  NEW VEGAS" : "FALLOUT 3", 640, 96, 62, WHITE, 1120, true);
-        text(detail(selected), 640, 161, 37, accent, 1150, true);
-        box(90, 199, 1100, 2, 0xff465057);
-        text("1   Connect your Quest to a PC and allow USB file access.", 640, 264, 34, WHITE, 1170, false);
-        text("2   Copy your PC game's complete Data folder into", 640, 332, 34, WHITE, 1170, false);
-        text("Internal shared storage / FalloutQuest / " + (vegas ? "FalloutNV" : "Fallout3") + " /", 640, 390, 40, accent, 1170, true);
-        text("3   Check Data contains " + (vegas ? "FalloutNV.esm" : "Fallout3.esm") + " and the original archives.", 640, 452, 34, WHITE, 1180, false);
+        int accent = vegas ? ORANGE : GREEN;
+        lettering(vegas ? "New Vegas" : "Fallout 3", 638, 103, 72, accent, 1120, true, 4, WHITE);
+        text(detail(selected), 640, 175, 36, WHITE, 1160, true);
+        text("1   Connect your Quest to a PC and allow USB file access.", 640, 260, 34, WHITE, 1160, false);
+        text("2   Copy your PC game’s complete Data folder into", 640, 326, 34, WHITE, 1160, false);
+        text("Internal shared storage / FalloutQuest / " + (vegas ? "FalloutNV" : "Fallout3") + " /", 640, 385, 39, accent, 1160, true);
+        text("3   Check Data contains " + (vegas ? "FalloutNV.esm" : "Fallout3.esm") + " and the original archives.", 640, 451, 34, WHITE, 1160, false);
         if (!access) {
             text("Enable all files access for FalloutQuest, or run this from a PC", 640, 525, 31, MUTED, 1170, false);
-            text("adb shell appops set --uid com.falloutquest.app MANAGE_EXTERNAL_STORAGE allow", 640, 572, 30, WHITE, 1200, true);
+            text("adb shell appops set --uid com.falloutquest.app MANAGE_EXTERNAL_STORAGE allow", 640, 578, 30, WHITE, 1200, true);
         } else {
             text(vegas ? "New Vegas support is in development. Launch is disabled." :
                     "Include Meshes, Textures, Misc and Voices. Keep only one copy.", 640, 548, 32, MUTED, 1160, false);
         }
-        box(90, 625, 1100, 2, 0xff465057);
-        text((access ? "A   Recheck files" : "A   Allow storage access") + "          B   Back to games", 640, 716, 36, accent, 1150, true);
+        actions(busy ? "Checking…" : access ? "Recheck files" : "Allow storage access", accent);
     }
+
     synchronized ByteBuffer draw(int page, int selected) {
         if (bitmap == null) {
             bitmap = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
             buffer = ByteBuffer.allocateDirect(bitmap.getByteCount());
             canvas = new Canvas(bitmap);
         }
-        canvas.drawColor(page < 2 ? Color.BLACK : 0xff090d10);
+        canvas.drawColor(Color.BLACK);
         switch (page) {
             case 0:
-                brand(157, 354);
-                text("Dwalton29 Presents...", 640, 600, 48, WHITE, 1100, true);
+                if (logo == null) logo = BitmapFactory.decodeResource(activity.getResources(), R.drawable.d29);
+                canvas.drawBitmap(logo, null, new Rect(420, 180, 860, 620), paint);
                 break;
             case 1:
-                text("FalloutQuest", 640, 444, 154, WHITE, 1130, true);
-                box(490, 496, 300, 6, GOLD);
+                if (questLogo == null) questLogo = BitmapFactory.decodeResource(activity.getResources(), R.drawable.falloutquest);
+                // Match the artwork’s outer colour in the letterbox bars.
+                // Keep its 16:9 aspect and original pixels on the 1280-wide panel.
+                canvas.drawColor(questLogo.getPixel(0, 0));
+                canvas.drawBitmap(questLogo, null, new Rect(0, 40, W, H - 40), paint);
                 break;
             case 2:
-                text("FalloutQuest", 640, 108, 80, WHITE, 990, true);
-                card(0, selected);
-                card(1, selected);
-                text("Right stick   Choose      A   Select      Down   Guide      B   Exit", 640, 739, 32, MUTED, 1220, false);
+                wordmark();
+                game(0, selected);
+                game(1, selected);
                 break;
             case 3: guide(selected); break;
             case 4:
                 text("Fallout 3 menu unavailable", 640, 290, 68, WHITE, 1150, true);
                 text("Check the Misc and Textures archives, then try again.", 640, 390, 40, MUTED, 1130, false);
-                text("A   Retry menu         B   Back to games", 640, 545, 39, GREEN, 1120, true);
+                actions("Retry menu", GREEN);
                 break;
             default:
                 text("Checking Fallout 3…", 640, 418, 64, GREEN, 1100, true);

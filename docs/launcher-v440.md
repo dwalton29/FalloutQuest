@@ -1,10 +1,16 @@
 # FalloutQuest startup on Quest
 
-On a cold launch, the D29 splash and FalloutQuest wordmark appear for about
-five seconds in total. A skips once the file scan is complete. Release the
-button between screens. Right stick left or right chooses the game, down opens
-its guide, A selects and B returns or exits. The left controller menu button
-recentres the panel.
+The D29 logo fades in, followed by the original FalloutQuest logo. Press A to
+skip after the game folders have been checked.
+
+Aim either controller at a cog or game name and squeeze its trigger to select.
+The guide links and recovery buttons also accept trigger input. A missing game
+opens its guide. New Vegas remains unavailable even when files are present.
+Release the trigger before choosing again. Press the left controller menu
+button to recenter.
+
+The right stick and A also work. B returns or exits. The original in-game
+Fallout 3 title screen keeps its existing controls and typography.
 
 ## Installation
 
@@ -29,6 +35,8 @@ establish that every archive entry is intact.
 - With both games detected, check that only Fallout 3 offers Play.
 - Hold A during the splash, between pages and after selecting Play. No press
   should carry through into the original menu.
+- Point each hand at both cogs and at the guide and recovery buttons. Press
+  in the gap and move onto a game while holding. No launch should occur.
 - Turn before focus, suspend, resume facing another direction and recenter.
   Confirm both eyes show the same choices.
 - In a test installation with an unreadable title layout, check that three
