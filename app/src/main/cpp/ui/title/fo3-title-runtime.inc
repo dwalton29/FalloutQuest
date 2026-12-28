@@ -59,11 +59,7 @@ void InitializeFo3Title() {
        {"UIMenuFocus", "UIMenuOK", "UIMenuCancel", "UIMenuPrevNext", "MUSDeath"})
     fo3audio::PreloadSound(s);
 }
-void UpdateFo3Title(bool menu, bool a, bool b, float x, float y, double now,
-                    bool focused, bool &quit) {
-  if (!gFo3Title.open)
-    return;
-  InitializeFo3Title();
+void PollLegacyTitles() {
   if(legacyTitles.valid() && legacyTitles.wait_for(std::chrono::seconds(0))==std::future_status::ready){
     try {
       auto list=legacyTitles.get();
@@ -78,6 +74,22 @@ void UpdateFo3Title(bool menu, bool a, bool b, float x, float y, double now,
       Q6H_LOGE("Load details unavailable: %s",e.what());
     }
   }
+}
+std::vector<fo3title::Save> PauseSaveList(){
+  PollLegacyTitles();
+  auto saves=fo3title::Saves(fo3title::SaveRoot);
+  for(auto& slot:saves)if(!slot.details.number){
+    for(const auto& old:gFo3Title.saves)
+      if(slot.path==old.path && slot.modified==old.modified){slot.details=old.details;break;}
+  }
+  return saves;
+}
+void UpdateFo3Title(bool menu, bool a, bool b, float x, float y, double now,
+                    bool focused, bool &quit) {
+  if (!gFo3Title.open)
+    return;
+  InitializeFo3Title();
+  PollLegacyTitles();
   if (menu && !gFo3TitleMenuDown && focused)
     fo3titleui::Recenter();
   gFo3TitleMenuDown = menu;
@@ -93,6 +105,7 @@ void UpdateFo3Title(bool menu, bool a, bool b, float x, float y, double now,
   else if (action == A::Quit) {
     quit = true;
   } else if (action == A::Continue || action == A::NewGame) {
+    gFo3StartupQuest=0;
     gFo3StartupNew = action == A::NewGame;
     gFo3StartupError.clear();
     if(gFo3StartupNew){

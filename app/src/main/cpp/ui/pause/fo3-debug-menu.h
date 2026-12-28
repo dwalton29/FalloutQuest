@@ -1,4 +1,5 @@
 #pragma once
+#include "ui/title/fo3-title-state.h"
 #include "weapons/fo3-reload-policy.h"
 #include "player/fo3-player-state.h"
 #include "player/fo3-vr-height.h"
@@ -14,9 +15,28 @@ inline std::string Time(float hour){char b[16];const int m=int(hour*60+.001f)%14
 // persistence; no highlighted row ever changes canonical player state.
 class Menu {
 public:
-  enum class Page { Root,Settings,VrSettings,Debug,Time,XP,Categories,Items,Hex,Item,Points,Perks,Perk,Special,Quests,Quest };
+  enum class Page { Root,Files,ConfirmFile,ConfirmQuit,Result,Settings,VrSettings,Debug,Time,XP,Categories,Items,Hex,Item,Points,Perks,Perk,Special,Quests,Quest };
   fo3dialogue::Panel panel;
+  enum class Request { None,Save,Load,Quit };
+  Request request=Request::None;
+  fo3title::Model files;
+  std::function<std::vector<fo3title::Save>()> listFiles;
+  bool canSave=true;
   Page page=Page::Root;
+  void Browse(bool save){
+    files.paused=true;files.saving=save;
+    files.saves=listFiles?listFiles():fo3title::Saves(fo3title::SaveRoot);
+    if(save){
+      auto& rows=files.saves;
+      rows.erase(std::remove_if(rows.begin(),rows.end(),[](const auto& row){return !row.manual;}),rows.end());
+      rows.insert(rows.begin(),fo3title::Save{});
+    }
+    files.Go(fo3title::Model::Page::Load);
+    if(files.saves.empty())Result("[NO SAVES FOUND]");
+    else Go(Page::Files);
+  }
+  void Result(const std::string& text){Go(Page::Result);feedback=text;Refresh();}
+  void ConfirmPrompt(Page next){Go(next);selected=1;Refresh();}
   size_t selected=0,itemPage=0,perkPage=0,questPage=0;
   static constexpr size_t PageSize=10;
   fo3player::Player* owner=nullptr;
@@ -35,7 +55,7 @@ public:
   std::string feedback;
   static constexpr const char* SpecialNames[7]={"Strength","Perception","Endurance","Charisma","Intelligence","Agility","Luck"};
   void Open(fo3player::Player& player){owner=&player;panel.visible=true;Go(Page::Root);}
-  void Close(){panel.visible=false;owner=nullptr;}
+  void Close(){panel.visible=false;owner=nullptr;request=Request::None;files.saves.clear();}
   void Go(Page p){page=p;selected=0;feedback.clear();Refresh();}
   void Reject(const char* message){feedback=message;Refresh();}
   void Feedback(bool ok,const char* success){feedback=ok?success:"Rejected: invalid, unsupported, resource limit or insufficient points";Refresh();}
@@ -53,6 +73,23 @@ public:
         }
         add("Debug");
         break;
+      case Page::Files:
+        panel.title=files.saving?"Save":"Load";
+        panel.footer="";
+        break;
+      case Page::ConfirmFile:{
+        const auto& slot=files.saves[files.selected];
+        panel.title=files.saving?"Overwrite this game?":"Load this game?";
+        panel.subtitle=(slot.manual?"#"+std::to_string(slot.displayNumber):std::string("AUTO"))+
+            "  "+(slot.details.location[0]?std::string(slot.details.location):slot.label);
+        if(!files.saving)panel.subtitle+="\nWARNING:  Any unsaved progress will be lost.";
+        add("Yes");add("No");panel.footer="A Confirm    B Back";break;
+      }
+      case Page::ConfirmQuit:
+        panel.title="Quit to the main menu?";
+        panel.subtitle="WARNING:  Any unsaved progress will be lost.";
+        add("Yes");add("No");panel.footer="A Confirm    B Back";break;
+      case Page::Result:panel.title=feedback;panel.subtitle="";add("Back");panel.footer="";break;
       case Page::Settings:panel.title="SETTINGS";add("VR Height and Crouching");break;
       case Page::VrSettings:{
         panel.title="VR HEIGHT AND CROUCHING";
@@ -126,12 +163,9 @@ public:
     selected=std::min(selected,panel.choices.empty()?size_t(0):panel.choices.size()-1);
     panel.selected=selected;panel.revision=++serial;
   }
-  void Move(int direction){if(panel.choices.empty())return;
-    if(page==Page::Root){
-      static constexpr size_t enabled[]={0,3,5};size_t at=0;
-      while(at<2&&enabled[at]!=selected)++at;
-      selected=enabled[(int(at)+direction+3)%3];Refresh();return;
-    }
+  void Move(int direction){
+    if(page==Page::Files){files.Move(direction);return;}
+    if(panel.choices.empty())return;
     selected=size_t((int(selected)+direction+int(panel.choices.size()))%int(panel.choices.size()));Refresh();}
   void Adjust(int direction){
     if(page==Page::VrSettings&&vrSettings){
@@ -163,7 +197,25 @@ public:
     if(!owner)return false;
     auto& p=*owner;const auto index=selected;bool changed=false;
     switch(page){
-      case Page::Root:if(index==0)Close();else if(index==3)Go(Page::Settings);else if(index==5)Go(Page::Debug);break;
+      case Page::Root:
+        if(index==0)Close();
+        else if(index==1){if(canSave)Browse(true);else Result("You cannot save right now.");}
+        else if(index==2)Browse(false);
+        else if(index==3)Go(Page::Settings);
+        else if(index==4)ConfirmPrompt(Page::ConfirmQuit);
+        else if(index==5)Go(Page::Debug);
+        break;
+      case Page::Files:
+        if(files.selected>=files.saves.size())break;
+        if(files.saving && !files.selected)request=Request::Save;
+        else ConfirmPrompt(Page::ConfirmFile);
+        break;
+      case Page::ConfirmFile:
+        if(index==0)request=files.saving?Request::Save:Request::Load;
+        else Back();
+        break;
+      case Page::ConfirmQuit:if(index==0)request=Request::Quit;else Back();break;
+      case Page::Result:Back();break;
       case Page::Settings:Go(Page::VrSettings);break;
       case Page::VrSettings:
         if(!vrSettings)break;
@@ -221,6 +273,11 @@ public:
       case Page::Special:if(index==7){changed=p.SetPlayerAttributes(special,p.Snapshot().skills);Feedback(changed,"SPECIAL applied");}else Adjust(1);break;
     }return changed;
   }
-  void Back(){switch(page){case Page::Root:Close();break;case Page::Settings:Go(Page::Root);break;case Page::VrSettings:Go(Page::Settings);break;case Page::Debug:Go(Page::Root);break;case Page::Items:case Page::Hex:Go(Page::Categories);break;case Page::Quest:Go(Page::Quests);break;case Page::Quests:Go(Page::Debug);break;case Page::Item:Go(Page::Categories);break;case Page::Perk:Go(Page::Perks);break;default:Go(Page::Debug);break;}}
+  void Back(){switch(page){
+    case Page::Files:case Page::Result:case Page::ConfirmQuit:{
+      const auto index=page==Page::ConfirmQuit?4:files.saving?1:2;
+      Go(Page::Root);selected=index;Refresh();break;}
+    case Page::ConfirmFile:Go(Page::Files);break;
+    case Page::Root:Close();break;case Page::Settings:Go(Page::Root);break;case Page::VrSettings:Go(Page::Settings);break;case Page::Debug:Go(Page::Root);break;case Page::Items:case Page::Hex:Go(Page::Categories);break;case Page::Quest:Go(Page::Quests);break;case Page::Quests:Go(Page::Debug);break;case Page::Item:Go(Page::Categories);break;case Page::Perk:Go(Page::Perks);break;default:Go(Page::Debug);break;}}
 };
 }

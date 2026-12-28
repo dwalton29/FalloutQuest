@@ -228,6 +228,19 @@ static void Original(const char *path) {
     if(draw.text.rfind("Game ",0)==0 && draw.box.y>=500 && draw.box.y<700)++visible;
   }
   assert(visible==4 && details==4);
+  m.paused=true;m.saving=true;
+  m.selected=0;
+  m.saves.insert(m.saves.begin(),Save{});
+  m.saves[1].manual=true;m.saves[1].displayNumber=9;
+  Bind(l,m);
+  bool create=false,number=false;
+  for(const auto& draw:l.Paint()){
+    if(draw.text=="[NEW SAVE]")create=draw.box.y==513 && draw.alpha>0;
+    if(draw.text=="#9")number=draw.box.y==561 && draw.alpha>0;
+    assert(draw.file!=PreviewImage);
+  }
+  assert(create && number && l.Unsupported().empty() && !l.N("main_title","visible"));
+  m.saves.erase(m.saves.begin());m.saving=false;m.paused=false;
   m.selected=24;
   Bind(l, m);
   assert(count == l.Nodes().size());

@@ -28,7 +28,7 @@ inline void Bind(fo3menu::Layout &l, const Model &m, bool hasImage=false) {
         "main_back_button", "settings_container", "options_container",
         "saveload_container", "confirm_container"})
     l.Set(name, "visible", 0.);
-  l.Set("main_title", "visible", 1.);
+  l.Set("main_title", "visible", m.paused?0.:1.);
   l.Set("main_title", "alpha", 255.);
   l.Set("main_container", "visible", 1.);
   l.Set("main_container", "alpha", 255.);
@@ -64,9 +64,13 @@ inline void Bind(fo3menu::Layout &l, const Model &m, bool hasImage=false) {
       l.Set(list,"_highlight_y",double(m.selected-first)*height);
       for(size_t i=first;i<std::min(first+4,m.saves.size());++i){
         const auto& save=m.saves[i];
-        int row=l.Instantiate("lb_saveload_template",list);
-        l.Set(row,"user0","#"+std::to_string(save.displayNumber));
-        l.Set(row,"user1",save.details.location[0]?std::string(save.details.location):save.label);
+        const bool create=m.saving && i==0;
+        int row=l.Instantiate(create?"lb_newsave_template":"lb_saveload_template",list);
+        if(create)l.Set(row,"string",std::string("[NEW SAVE]"));
+        else {
+          l.Set(row,"user0",save.manual?"#"+std::to_string(save.displayNumber):std::string("AUTO"));
+          l.Set(row,"user1",save.details.location[0]?std::string(save.details.location):save.label);
+        }
         l.Set(row,"listindex",double(i));
         l.Set(row,"_y",double(i)*height);
         l.Set(row,"_enabled",1.);
@@ -85,6 +89,7 @@ inline void Bind(fo3menu::Layout &l, const Model &m, bool hasImage=false) {
     }
     // Keep the main column visible next to the original save list.
     labels={Label("sContinue"),Label("sNew"),Label("sLoad"),Label("sSettings"),"Credits",Label("sQuit")};
+    if(m.paused)labels={Label("sContinue"),Label("sSave"),Label("sLoad"),Label("sSettings"),Label("sQuit"),"Debug"};
     l.Set("main_container","_enabled",0.);
     break;
   case Page::Settings:
@@ -111,7 +116,7 @@ inline void Bind(fo3menu::Layout &l, const Model &m, bool hasImage=false) {
     labels = {Label("sYes"), Label("sNo")};
     break;
   case Page::ConfirmQuit:
-    message = "Quit FalloutQuest?";
+    message = "Return to game selection?";
     labels = {Label("sYes"), Label("sNo")};
     break;
   case Page::Notice:
@@ -126,7 +131,7 @@ inline void Bind(fo3menu::Layout &l, const Model &m, bool hasImage=false) {
     break;
   }
   const int parent = l.Find("main_container");
-  const size_t highlighted=m.page==Page::Load?2:m.selected;
+  const size_t highlighted=m.page==Page::Load?(m.saving?1:2):m.selected;
   l.Set(parent, "width", m.page == Page::Load ? 230. : 300.);
   l.Set(parent, "_number_of_visible_items",
         double(std::min<size_t>(labels.size(), 8)));

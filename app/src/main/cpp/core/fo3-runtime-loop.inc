@@ -345,6 +345,7 @@ public:
         SetFo3AndroidAppQ1860(app);
         vrSettingsPath_=std::string(app_->activity->internalDataPath)+"/vr-settings.cfg";
         vrSettings_.Load(vrSettingsPath_);
+        gFo3PauseMenu.listFiles=PauseSaveList;
         gFo3PauseMenu.vrSettings=&vrSettings_;
         gFo3PauseMenu.saveVrSettings=[this]{return vrSettings_.Save(vrSettingsPath_);};
         gFo3PauseMenu.calibrateHeight=[this]{
@@ -1567,8 +1568,15 @@ private:
         startup_.Input(handLocalPoses_,aimTracked,fingerTriggerValue_,menuDown,activateDownQ1700_,pipBackDown_,turnX_,lootScrollY_,
             double(time)*1e-9,sessionState_==XR_SESSION_STATE_FOCUSED,exitRequested_);
         if(gFo3Title.open&&exitRequested_)ANativeActivity_finish(app_->activity);
-        if(!gFo3Title.open)UpdateFo3Pause(menuDown,activateDownQ1700_,pipBackDown_,turnX_,lootScrollY_,
-            double(time)*1e-9,sessionState_==XR_SESSION_STATE_FOCUSED&&!Fo3PlayerDead());
+        if(!gFo3Title.open){
+            const bool wasPaused=gFo3PauseOpen;
+            if(!wasPaused && menuDown)gFo3PauseMenu.canSave=CanSaveHere();
+            UpdateFo3Pause(menuDown,activateDownQ1700_,pipBackDown_,turnX_,lootScrollY_,
+                double(time)*1e-9,sessionState_==XR_SESSION_STATE_FOCUSED&&!Fo3PlayerDead());
+            if(!wasPaused && gFo3PauseOpen)pausePose_=CurrentSavePose();
+            if(gFo3PauseOpen && gFo3PauseMenu.request!=fo3debug::Menu::Request::None)
+                ApplyPauseRequest();
+        }
         // The V.A.T.S. clock owns simulation pause while its controls stay live.
         gFo3GameplayInputSuppressed=!Fo3VatsFocus()&&!residentInputBarrier_.Allow(Fo3GameplayBlocked(),neutral);
         if(gFo3GameplayInputSuppressed){
@@ -1873,6 +1881,8 @@ private:
         fo3audio::VoiceEffect(fo3pipdata::VoicePath(d,line,line.responses.front(),voice->second));
         nextHurt_=now+550000000;
     }
+    #include "ui/pause/fo3-pause-actions.inc"
+
     void UpdatePlayerDeath(XrTime now) {
         if (!Fo3PlayerDead()) {
             death_={};
@@ -2529,7 +2539,12 @@ private:
                         fo3compassui::Prepare(compass);
                     }
                 }
-                if(gFo3PauseOpen)fo3pauseui::Prepare(gFo3PauseMenu);
+                if(gFo3PauseOpen){
+                    auto& pause=gFo3PauseMenu;
+                    if(pause.page==fo3debug::Menu::Page::Files && !fo3titleui::Prepare(pause.files))
+                        pause.Result("Save list unavailable.");
+                    fo3pauseui::Prepare(pause);
+                }
                 if(gFo3PauseMenu.perfHudMode&&!IsFo3LoadingVisible())fo3perfui::Prepare(gFo3PauseMenu.perfHudMode);
                 if(auto* player=GetFo3PlayerSession())fo3pipui::Render(gPipMenu,player->player,Fo3PipboyFocus());
                 if(gStereoFrame%180==0){FQ_LOGI("PIPBOY UI: tab=%d page=%d rows=%zu revision=%llu redraws=%u",int(gPipMenu.tab),gPipMenu.page,gPipMenu.rows.size(),(unsigned long long)gPipMenu.revision,fo3pipui::State().redraws);
@@ -2962,6 +2977,7 @@ private:
                         model.m[0]=std::cos(yaw);model.m[2]=-std::sin(yaw);model.m[5]=1;model.m[8]=std::sin(yaw);model.m[10]=std::cos(yaw);
                         model.m[12]=gQ210Head[0]-std::sin(yaw)*1.5f;model.m[13]=gQ210Head[1];model.m[14]=gQ210Head[2]-std::cos(yaw)*1.5f;model.m[15]=1;
                         const auto pause=Multiply(movieVp,model);fo3pauseui::Render(pause.m);
+                        if(gFo3PauseMenu.page==fo3debug::Menu::Page::Files)fo3titleui::RenderPaused(pause.m);
                     }
                 }else RenderFo3LoadingVr(framebuffer_,eye.width,eye.height,loadingVp.m,eyeIndex==0);
                 rendered=true;
@@ -3241,6 +3257,7 @@ private:
                 model.m[12]=gQ210Head[0]-std::sin(yaw)*1.5f;
                 model.m[13]=gQ210Head[1];model.m[14]=gQ210Head[2]-std::cos(yaw)*1.5f;model.m[15]=1;
                 const auto pauseMvp=Multiply(viewProjection,model);fo3pauseui::Render(pauseMvp.m);
+                if(gFo3PauseMenu.page==fo3debug::Menu::Page::Files)fo3titleui::RenderPaused(pauseMvp.m);
             }
             // Submit notices after every world, hand, and overlay draw.
             if(ordinaryHud){

@@ -42,7 +42,86 @@ fo3player::Catalog Fixture(){
   }
   return c;
 }
+static void ManualSlots(const fo3player::Catalog& c){
+  char root[]="/tmp/fq-slots-XXXXXX";
+  assert(mkdtemp(root));
+  auto paths=[&]{return fo3title::Saves(root);};
+  const std::string checkpoint=fo3title::NewPath(root,55);
+  fo3player::Session session(c);
+  session.savePath=checkpoint;
+  auto& player=session.player;
+  std::string error;
+  assert(player.DebugSetPerkPoints(1)&&session.Flush(error));
+  fo3debug::Menu menu;menu.Open(player);menu.listFiles=paths;
+  using Menu=fo3debug::Menu;
+  menu.Move(1);menu.Confirm();
+  assert(menu.page==Menu::Page::Files&&menu.files.saving&&menu.files.saves.size()==1);
+  menu.Confirm();
+  assert(menu.request==Menu::Request::Save);
+  menu.request=Menu::Request::None;
+  fqpreview::Details details;
+  details.level=1;details.seconds=42;details.number=1;
+  const fo3title::Pose pose{0xabc,0x3c,1,2,3,.5f,true};
+  const auto write=[&](auto& name){return player.Save(name,error);};
+  std::string first,second,overwritten;
+  assert(player.DebugSetPerkPoints(2));
+  assert(fo3slots::Save(checkpoint,"",pose,details,2,write,first));
+  const auto pending=fqpreview::Take();
+  assert(fqpreview::WriteImage(pending,std::vector<uint8_t>(fqpreview::Pixels*3,60)));
+  assert(fo3slots::Checkpoint(first)==checkpoint && paths().size()==2);
+  ++details.number;
+  assert(player.DebugSetPerkPoints(3));
+  assert(fo3slots::Save(checkpoint,"",pose,details,2,write,second));
+  assert(paths().size()==3&&first!=second);
+  ++details.number;
+  auto moved=pose;moved.x=55;
+  // Fail after serialization and before a replacement pose can be committed.
+  assert(!fo3slots::Save(checkpoint,first,moved,details,2,[&](const auto& name){
+      assert(write(name));return false;
+  },overwritten));
+  auto firstStillSelected=[&]{
+      const auto list=paths();
+      return std::any_of(list.begin(),list.end(),[&](const auto& s){return s.path==first;});
+  };
+  assert(firstStillSelected()&&paths().size()==3);
+  fo3player::Player restored(c);fo3title::Pose loaded;
+  assert(restored.Restore(first,error)&&restored.Snapshot().debugPerkPoints==2);
+  assert(fo3title::ReadPose(first,loaded)&&loaded.x==1 && loaded.yaw==.5f);
+  assert(!fqpreview::Image(first,pending.details).empty());
+  assert(!fo3slots::Save(checkpoint,checkpoint,moved,details,2,write,overwritten));
+  assert(fo3slots::Save(checkpoint,first,moved,details,2,write,overwritten));
+  assert(!firstStillSelected()&&paths().size()==3&&fo3slots::Checkpoint(first).empty());
+  assert(fo3title::ReadPose(overwritten,loaded)&&loaded.x==55);
+  assert(fo3slots::Checkpoint(overwritten)==checkpoint);
+  assert(restored.Restore(checkpoint,error)&&restored.Snapshot().debugPerkPoints==1);
+  session.savePath=fo3slots::Checkpoint(overwritten);
+  assert(player.DebugSetPerkPoints(4)&&session.Flush(error));
+  assert(restored.Restore(overwritten,error)&&restored.Snapshot().debugPerkPoints==3);
+  assert(restored.Restore(second,error)&&restored.Snapshot().debugPerkPoints==3);
+  assert(restored.Restore(checkpoint,error)&&restored.Snapshot().debugPerkPoints==4);
+  menu.Open(player);menu.Move(1);menu.Confirm();
+  assert(menu.files.saves.size()==3);
+  menu.Move(1);menu.Confirm();
+  assert(menu.page==Menu::Page::ConfirmFile && menu.selected==1);
+  menu.Confirm();assert(menu.page==Menu::Page::Files&&menu.files.selected==1&&menu.request==Menu::Request::None);
+  menu.Confirm();menu.Move(-1);menu.Confirm();assert(menu.request==Menu::Request::Save);
+  menu.Close();menu.Open(player);menu.Move(1);menu.Move(1);menu.Confirm();
+  assert(menu.files.saves.size()==3&&!menu.files.saving);
+  menu.Confirm();menu.Back();assert(menu.page==Menu::Page::Files);
+  menu.Confirm();menu.Move(-1);menu.Confirm();assert(menu.request==Menu::Request::Load);
+  menu.Close();menu.Open(player);menu.selected=4;menu.Confirm();
+  assert(menu.page==Menu::Page::ConfirmQuit&&menu.selected==1);
+  menu.Confirm();assert(menu.page==Menu::Page::Root&&menu.request==Menu::Request::None);
+  menu.Confirm();menu.Move(-1);menu.Confirm();assert(menu.request==Menu::Request::Quit);
+  menu.Close();fqpreview::Queue({});
+  DIR* dir=opendir(root);assert(dir);
+  while(auto* entry=readdir(dir))if(entry->d_name[0]!='.')
+    assert(unlink((std::string(root)+"/"+entry->d_name).c_str())==0);
+  closedir(dir);assert(!rmdir(root));
+}
+
 int main(int argc,char** argv){
+  ManualSlots(Fixture());
   const auto c=Fixture();gPlayerSession=std::make_unique<fo3player::Session>(c);auto& p=gPlayerSession->player;
   auto dated=c;dated.initial.gameMonth=11;dated.initial.gameDay=31;dated.initial.gameHour=23;
   fo3player::Player yearEnd(dated);assert(yearEnd.DebugSetTime(0,0)&&yearEnd.Snapshot().gameYear==2278&&yearEnd.Snapshot().gameMonth==0&&yearEnd.Snapshot().gameDay==1);
@@ -81,7 +160,7 @@ int main(int argc,char** argv){
   fo3vrheight::Settings height,savedHeight;int heightSaves=0;
   m.vrSettings=&height;m.saveVrSettings=[&]{savedHeight=height;++heightSaves;return true;};
   m.calibrateHeight=[&]{height.standing=1.57f;return true;};
-  m.Move(1);assert(m.selected==3);m.Confirm();assert(m.page==fo3debug::Menu::Page::Settings);
+  m.Move(1);assert(m.selected==1);m.Move(1);assert(m.selected==2);m.Move(1);assert(m.selected==3);m.Confirm();assert(m.page==fo3debug::Menu::Page::Settings);
   m.Confirm();assert(m.page==fo3debug::Menu::Page::VrSettings&&m.panel.choices.size()==5);
   m.Adjust(1);assert(height.adjustment==.01f&&savedHeight.adjustment==.01f&&heightSaves==1);
   m.selected=1;m.Confirm();assert(height.standing==1.57f&&savedHeight.standing==1.57f);
@@ -100,7 +179,7 @@ int main(int argc,char** argv){
   assert(!m.Confirm()&&m.perfHudMode==2&&p.Revision()==rev);
   assert(!m.Confirm()&&m.perfHudMode==0&&p.Revision()==rev);
   m.selected=9;assert(fo3weapon::ManualReloadEnabled());assert(!m.Confirm()&&!fo3weapon::ManualReloadEnabled()&&p.Revision()==rev);assert(!m.Confirm()&&fo3weapon::ManualReloadEnabled());
-  m.Go(fo3debug::Menu::Page::Root);m.selected=1;m.Confirm();assert(m.page==fo3debug::Menu::Page::Root&&p.Revision()==rev);
+  m.Go(fo3debug::Menu::Page::Root);m.selected=1;m.Confirm();assert(m.page==fo3debug::Menu::Page::Files&&p.Revision()==rev);m.Back();assert(m.page==fo3debug::Menu::Page::Root);
   m.Go(fo3debug::Menu::Page::Special);m.special=p.Snapshot().special;m.selected=0;m.Adjust(1);assert(p.Snapshot().special[0]==5);
   m.selected=7;assert(m.Confirm()&&p.Snapshot().special[0]==6);
   m.category=4;m.BuildItems();m.Go(fo3debug::Menu::Page::Items);assert(m.items.size()==24);

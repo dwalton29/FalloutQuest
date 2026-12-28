@@ -136,6 +136,7 @@ extern void PumpFo3AndroidEventsQ1860();
 #include "player/fo3-development-clock.h"
 #include "ui/pause/fo3-debug-menu.h"
 #include "ui/title/fo3-title-state.h"
+#include "ui/interaction/fo3-item-notifications.h"
 #include "ui/title/fo3-legacy-preview.h"
 #include "ui/title/fo3-title-save-pose.h"
 #include <ctime>
@@ -207,6 +208,7 @@ std::string gFo3StartupPath=std::string(fo3title::SaveRoot)+"/player-state.fqps"
 bool gFo3StartupNew=false;
 uint32_t gFo3StartupQuest=0;
 std::string gFo3StartupError;
+std::string gFo3CheckpointPath; // Separate from the most recent save used after death.
 bool gFo3PauseOpen=false,gFo3FocusPaused=false,gFo3GameplayInputSuppressed=false;
 bool Fo3VatsFocus();
 bool Fo3PlayerDead();
@@ -3888,7 +3890,7 @@ struct Fo3SceneLoadWork {
     std::string abortReason;
     bool boot = false;
     bool bootAttempted = false;
-    bool deathReload = false;
+    bool deathReload = false, manualReload = false;
     bool contextApplied = false;
     std::unordered_set<std::string> previousCollisionPolicy;
 };
@@ -4737,11 +4739,28 @@ void FlushFo3PlayerState() {
     gFo3WeaponSyncPending=false;
 }
 
+static fqpreview::Details Fo3SaveDetails(const fo3title::Pose& arrival) {
+    const auto& player=gPlayerSession->player;
+    fqpreview::Details d;
+    d.level=player.Snapshot().level;
+    d.karma=player.Snapshot().karma;
+    d.number=++fqpreview::latest;
+    d.seconds=static_cast<uint32_t>(std::min(fqpreview::clock.elapsed,double(UINT32_MAX)));
+    d.partial=fqpreview::clock.partial;
+    std::snprintf(d.name,sizeof(d.name),"%s",player.PlayerName().c_str());
+    const auto& worlds=player.Definitions().pipboy.worlds;
+    const auto w=worlds.find(arrival.world);
+    const auto location=fqpreview::Location(player.CellFullName(arrival.cell),arrival.world,
+                                           w==worlds.end()?"":w->second.name);
+    std::snprintf(d.location,sizeof(d.location),"%s",location.c_str());
+    return d;
+}
+
 // Called once at successful scene publication. Capture the destination directly
 // because the headset still has the outgoing pose until the next player reset.
 void SaveFo3Arrival(const Fo3CellTransitionRequestQ74& request) {
     if(!gSceneLoad.active || !IsFo3LoadingVisible() || !gSceneReady ||
-       gSceneLoad.deathReload || (gSceneLoad.boot && !gFo3StartupNew) ||
+       gSceneLoad.deathReload || gSceneLoad.manualReload || (gSceneLoad.boot && !gFo3StartupNew) ||
        request.preserveView || !request.valid || !request.cellFormId ||
        !gPlayerSession || gPlayerSession->saveBlocked || Fo3PlayerDead() || Fo3ResidentFrameBlocked()) return;
     if(!std::isfinite(request.x) || !std::isfinite(request.y) ||
@@ -4751,25 +4770,24 @@ void SaveFo3Arrival(const Fo3CellTransitionRequestQ74& request) {
     const fo3title::Pose arrival{request.cellFormId,request.worldspaceFormId,
         request.x,request.y,request.z,request.rz,true};
     std::string error;
-    if(!gPlayerSession->Flush(error)) Q6H_LOGE("PLAYER SAVE: %s",error.c_str());
-    else if(!fo3title::WritePose(gPlayerSession->savePath,arrival))
+    if(gFo3CheckpointPath.empty() || fo3slots::Checkpoint(gFo3CheckpointPath)!=gFo3CheckpointPath)return;
+    const auto previous=gPlayerSession->savePath;
+    if(previous!=gFo3CheckpointPath){
+        gPlayerSession->savePath=gFo3CheckpointPath;
+        gPlayerSession->savedRevision=UINT64_MAX;
+    }
+    if(!gPlayerSession->Flush(error)) {
+        gPlayerSession->savePath=previous;
+        Q6H_LOGE("PLAYER SAVE: %s",error.c_str());
+    }
+    else if(!fo3title::WritePose(gPlayerSession->savePath,arrival)){
+        gPlayerSession->savePath=previous;
         Q6H_LOGE("PLAYER SAVE: arrival metadata write failed; state preserved");
+    }
     else {
         Q6H_LOGI("PLAYER CHECKPOINT cell=%08X world=%08X",arrival.cell,arrival.world);
-        const auto& player=gPlayerSession->player;
         const auto& path=gPlayerSession->savePath;
-        fqpreview::Details d;
-        d.level=player.Snapshot().level;
-        d.karma=player.Snapshot().karma;
-        d.number=++fqpreview::latest;
-        d.seconds=static_cast<uint32_t>(std::min(fqpreview::clock.elapsed,double(UINT32_MAX)));
-        d.partial=fqpreview::clock.partial;
-        std::snprintf(d.name,sizeof(d.name),"%s",player.PlayerName().c_str());
-        const auto& worlds=player.Definitions().pipboy.worlds;
-        const auto w=worlds.find(arrival.world);
-        const auto location=fqpreview::Location(player.CellFullName(arrival.cell),arrival.world,
-                                               w==worlds.end()?"":w->second.name);
-        std::snprintf(d.location,sizeof(d.location),"%s",location.c_str());
+        auto d=Fo3SaveDetails(arrival);
         if(fo3title::SaveIdentity(path,d.id) && fqpreview::Commit(path,".preview",d))
             fqpreview::Queue({path,d,gSceneLoad.generation});
         else Q6H_LOGE("PLAYER CHECKPOINT preview metadata unavailable");
@@ -4900,6 +4918,11 @@ void AbortFo3SceneLoad(const char* reason) {
     gSceneLoad.missingTextures.clear();
     gSceneLoad.active = false;
     if (gSceneLoad.generation == GetFo3LoadingGeneration()) CancelFo3Loading();
+    if(gSceneLoad.manualReload && gPlayerSession && gSceneReady){
+        DiscardFo3PendingCellTransitionQ74();
+        fo3notify::Notifications().Enqueue("Load failed. Current game retained.");
+        return;
+    }
     if(gSceneLoad.deathReload||(gSceneLoad.boot&&!gSceneReady)){
         if(gSceneLoad.deathReload){
             fo3worldscript::ResetSpeech();
@@ -4922,10 +4945,12 @@ static void Q230RealizeSceneActors(fo3player::Player& player,uint32_t cell,uint3
         if(player.ReferenceDisabled(entry.first,disabled,error)&&!disabled)player.RealizeActor(entry.first);
     }
 }
-bool BeginFo3SceneLoad(const Fo3CellTransitionRequestQ74& request, bool boot, bool deathReload=false) {
+bool BeginFo3SceneLoad(const Fo3CellTransitionRequestQ74& request, bool boot, bool deathReload=false,
+                       const std::string& manualPath={}) {
+    const bool replacing=deathReload || !manualPath.empty();
     if (gSceneLoad.active || (deathReload&&!Fo3PlayerDead())) return false;
     if(!QuiesceFo3ResidentForSceneChange())return false;
-    if(deathReload){
+    if(replacing){
         DiscardFo3PendingCellTransitionQ74();
         BeginFo3Loading(0,0);
         gFo3StartupError.clear();
@@ -4939,6 +4964,7 @@ bool BeginFo3SceneLoad(const Fo3CellTransitionRequestQ74& request, bool boot, bo
     gSceneLoad.aborting=false;gSceneLoad.abortReason.clear();
     gSceneLoad.boot = boot;
     gSceneLoad.deathReload = deathReload;
+    gSceneLoad.manualReload = !manualPath.empty();
     gSceneLoad.contextApplied = false;
     gSceneLoad.doorWorkerAttempted=false;
     gSceneLoad.waterWorkerAttempted=false;
@@ -4968,11 +4994,11 @@ bool BeginFo3SceneLoad(const Fo3CellTransitionRequestQ74& request, bool boot, bo
     Q6H_LOGI("SCENE LOAD BEGIN: boot=%d cell=%08X worldspace=%08X generation=%llu cpuWorker=1",
              boot ? 1 : 0, request.cellFormId, request.worldspaceFormId,
              static_cast<unsigned long long>(gSceneLoad.generation));
-    const bool loadPlayer = !gPlayerSession||deathReload;
+    const bool loadPlayer = !gPlayerSession||replacing;
     const auto residentCatalog=gPlayerSession?gPlayerSession->player.SharedDefinitions():nullptr;
-    const std::string startupPath=deathReload?gPlayerSession->savePath:gFo3StartupPath;
-    const bool startupNew=!deathReload&&gFo3StartupNew;
-    const uint32_t startupQuest=deathReload?0:gFo3StartupQuest;
+    const std::string startupPath=deathReload?gPlayerSession->savePath:!manualPath.empty()?manualPath:gFo3StartupPath;
+    const bool startupNew=!replacing&&gFo3StartupNew;
+    const uint32_t startupQuest=startupNew?gFo3StartupQuest:0;
     fqloadprofile::Log("BEGIN generation=%llu mode=%s cell=%08X worldspace=%08X playerCatalog=%d sceneReadyBefore=%d",
         (unsigned long long)gSceneLoad.generation,boot?"cold-boot":"transition",
         request.cellFormId,request.worldspaceFormId,loadPlayer?1:0,gSceneReady?1:0);
@@ -4982,8 +5008,8 @@ bool BeginFo3SceneLoad(const Fo3CellTransitionRequestQ74& request, bool boot, bo
     StartFo3SceneDoorWorker(request.cellFormId);
     StartFo3SceneWaterWorker(request.worldspaceFormId);
     StartFo3SceneEmittanceWorker(request.worldspaceFormId);
-    if(gPlayerSession&&!deathReload)Q230RealizeSceneActors(gPlayerSession->player,request.cellFormId,request.worldspaceFormId,request.x,request.y);
-    const auto referenceState=deathReload?nullptr:CaptureFo3ReferenceState();
+    if(gPlayerSession&&!replacing)Q230RealizeSceneActors(gPlayerSession->player,request.cellFormId,request.worldspaceFormId,request.x,request.y);
+    const auto referenceState=replacing?nullptr:CaptureFo3ReferenceState();
     if (!gSceneLoad.preparation.Start(
             [request, boot, loadPlayer, residentCatalog, referenceState, startupPath, startupNew, startupQuest](Fo3SceneCpuPreparation& result, const std::atomic<bool>& cancel) {
         result.request = request;
@@ -5053,6 +5079,11 @@ bool BeginFo3SceneLoad(const Fo3CellTransitionRequestQ74& request, bool boot, bo
         if (boot) {
             fo3title::Pose pose;
             const bool savedPose=!startupNew&&fo3title::ReadPose(startupPath,pose);
+            const auto checkpoint=fo3slots::Checkpoint(startupPath);
+            if(!startupNew && checkpoint!=startupPath && (!savedPose || checkpoint.empty())){
+                result.startupError="Manual save location is missing or damaged.";
+                return false;
+            }
             const auto* pending=result.playerSession?&result.playerSession->player.Snapshot().playerMove:nullptr;
             if(pending&&pending->marker&&(pending->pending||!savedPose)){
                 const auto& move=result.playerSession->player.Snapshot().playerMove;
@@ -5246,7 +5277,7 @@ bool ProcessQ74TransitionRequest() {
     StartFo3SceneEmittanceWorker(prepared.request.worldspaceFormId);
     // Recheck every frame, including between GPU slices and the collision swap.
     // A prepared projection must never publish over a newer committed save state.
-    if (gPlayerSession && !gSceneLoad.deathReload && (!prepared.referenceState ||
+    if (gPlayerSession && !gSceneLoad.deathReload && !gSceneLoad.manualReload && (!prepared.referenceState ||
         prepared.referenceState->revision != gPlayerSession->player.Snapshot().referenceStateRevision)) {
         AbortFo3SceneLoad("reference-state-changed");
         return false;
@@ -5517,12 +5548,17 @@ bool ProcessQ74TransitionRequest() {
     markFinalization("publish-environment-prefetch");
     const size_t oldObjects = gObjects.size();
     if (prepared.playerSession) {
-        if(gSceneLoad.deathReload){
+        if(gSceneLoad.manualReload){
+            gFo3StartupNew=false;
+            gFo3StartupQuest=0;
+        }
+        if(gSceneLoad.deathReload || gSceneLoad.manualReload){
             fo3worldscript::ResetSpeech();
             WeaponShutdown();
         }
         CancelFo3NotePlayback();
         gPlayerSession = std::move(prepared.playerSession);
+        gFo3CheckpointPath=fo3slots::Checkpoint(gPlayerSession->savePath);
         if(!gSceneLoad.deathReload)fqpreview::clock.Restore(gPlayerSession->savePath,gFo3StartupNew);
         gPlayerSession->player.SetInventoryScriptPublisher([](auto plan){
             std::string error;return gPlayerSession&&PublishFo3DialogueReferences(gPlayerSession->player,*plan,error);

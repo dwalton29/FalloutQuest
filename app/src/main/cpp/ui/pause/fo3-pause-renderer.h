@@ -42,7 +42,8 @@ inline void Prepare(const fo3debug::Menu& menu){
     if(r.art){const auto start=v.size();quad(-.76f,.48f,1.52f,.96f);record(start,r.art,1,false);}
     if(r.darken){const auto start=v.size();quad(-.76f,.48f,1.52f,.96f);record(start,r.darken,1,false);}
     const bool root=menu.page==fo3debug::Menu::Page::Root;
-    if(!root){const auto start=v.size();quad(-.76f,.48f,1.52f,.96f);record(start,r.solid,.93f,false);}
+    const bool files=menu.page==fo3debug::Menu::Page::Files;
+    if(!root && !files){const auto start=v.size();quad(-.76f,.48f,1.52f,.96f);record(start,r.solid,.93f,false);}
     const auto& fallback=fo3hudrenderer::State();
     const fo3font::Metrics& font=r.fontTexture?static_cast<const fo3font::Metrics&>(r.font):static_cast<const fo3font::Metrics&>(fallback);
     const GLuint tex=r.fontTexture?r.fontTexture:fallback.fontTexture;
@@ -57,7 +58,7 @@ inline void Prepare(const fo3debug::Menu& menu){
             y-=.031f;
         }record(first,tex,1,true,brightness);
     };
-    if(!root){text(menu.panel.title,-.69f,.43f,1.38f,1);text(menu.panel.subtitle,-.69f,.385f,1.38f,4);}
+    if(!root && !files){text(menu.panel.title,-.69f,.43f,1.38f,1);text(menu.panel.subtitle,-.69f,.385f,1.38f,4);}
     const float step=root?.072f:.041f; // pause_menu.xml: 60 pixels at .0012m/px.
     const float top=root?.20f:.21f;
     for(size_t i=0;i<menu.panel.choices.size();++i){
@@ -70,7 +71,7 @@ inline void Prepare(const fo3debug::Menu& menu){
             const auto border=v.size();quad(x-.024f,y+.009f,w,.0015f);quad(x-.024f,y-.0335f,w,.0015f);
             quad(x-.024f,y+.009f,.0015f,.044f);quad(x+w-.0255f,y+.009f,.0015f,.044f);record(border,r.solid,1,true,200.f/255);
         }
-        text(label,x,y,root?.80f:1.36f,1,root&&i>0&&i<5&&i!=3?128.f/255:1.f);
+        text(label,x,y,root?.80f:1.36f,1,root&&i==1&&!menu.canSave?128.f/255:1.f);
     }
     text(menu.panel.footer,-.69f,-.385f,1.38f,2);
     glBindVertexArray(r.vao);glBindBuffer(GL_ARRAY_BUFFER,r.vbo);

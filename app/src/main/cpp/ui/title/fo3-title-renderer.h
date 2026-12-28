@@ -43,6 +43,7 @@ inline void Retry() {
   fo3assets::RetryArchive(fo3assets::FalloutDataPath("Fallout - Misc.bsa"));
   for (const auto &path : fo3assets::TextureArchivePaths()) fo3assets::RetryArchive(path);
 }
+inline bool boundPause=false;
 inline bool Prepare(const fo3title::Model &model) {
   if (!backgroundAttempted) {
     backgroundAttempted = true;
@@ -74,7 +75,8 @@ inline bool Prepare(const fo3title::Model &model) {
     background.Build(backgroundLayout);
   }
   if (document.Ensure("menus\\options\\start_menu.xml", 1280, 960) &&
-      document.revision != model.revision) {
+      (boundPause!=model.paused || document.revision != model.revision)) {
+    boundPause=model.paused;
     document.revision = model.revision;
     ClearPreview();
     if(model.page==fo3title::Model::Page::Load && model.selected<model.saves.size()){
@@ -98,6 +100,10 @@ inline bool Prepare(const fo3title::Model &model) {
       for (const auto &font : fo3menuui::Shared().fonts)
         if (font.second.texture == batch.texture) return true;
   return false;
+}
+inline void RenderPaused(const float* mvp) {
+  if(boundPause && document.ready)
+    fo3menuui::World(document.surface,document.layout,mvp);
 }
 inline void Render(const float *vp) {
   if (!anchored)

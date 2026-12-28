@@ -97,7 +97,16 @@ public:
                float x,float y,double now,bool focus,bool& quit){
         if(!gFo3Title.open)return;
         if(Game() && state.drawn){
-            UpdateFo3Title(menu,a,b,x,y,now,focus,quit);
+            bool games=false;
+            UpdateFo3Title(menu,a,b,x,y,now,focus,games);
+            if(games){
+                fo3audio::Context(fo3audio::TitleCell,false);
+                gFo3Title.Go(fo3title::Model::Page::Main);
+                gFo3Title.neutral=false;
+                CancelAim();
+                state.Go(Page::Games);
+                Command(1);
+            }
             return;
         }
         if(menu && focus)fo3titleui::Recenter();

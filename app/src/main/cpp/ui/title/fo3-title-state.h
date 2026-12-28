@@ -1,11 +1,12 @@
 #pragma once
-#include "fo3-save-preview.h"
+#include "fo3-manual-slots.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <ctime>
+#include <cstdlib>
 #include <dirent.h>
 #include <string>
 #include <sys/stat.h>
@@ -19,6 +20,7 @@ struct Save {
   int64_t modified = 0;
   fqpreview::Details details{};
   uint32_t displayNumber = 0;
+  bool manual = false;
 };
 // Keep the original single save discoverable. New games get independent files;
 // starting one never renames, truncates or deletes an existing playthrough.
@@ -29,14 +31,18 @@ inline std::vector<Save> Saves(const std::string &root) {
     return result;
   while (auto *entry = readdir(dir)) {
     std::string name = entry->d_name;
-    if (name != "player-state.fqps" &&
-        !(name.rfind("playthrough-", 0) == 0 && name.size() > 5 &&
-          name.substr(name.size() - 5) == ".fqps"))
-      continue;
-    const auto path = root + "/" + name;
+    auto path = root + "/" + name;
+    const bool manual=!fo3slots::AutoName(name);
+    if(manual){
+      fo3slots::Slot slot;
+      if(!fo3slots::Read(path,slot))continue;
+      path=slot.path;
+    }
     struct stat st{};
     if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode))
       continue;
+    struct stat pose{};
+    if(!stat((path+".arrival").c_str(),&pose) && pose.st_mtime>=st.st_mtime)st=pose;
     char date[64]{};
     std::tm tm{};
     localtime_r(&st.st_mtime, &tm);
@@ -46,19 +52,23 @@ inline std::vector<Save> Saves(const std::string &root) {
          std::string(name == "player-state.fqps" ? "Current game - "
                                                  : "Game - ") +
              date,
-         int64_t(st.st_mtime)});
+         int64_t(st.st_mtime)*1000000000LL+st.st_mtim.tv_nsec});
+    result.back().manual=manual;
+    if(manual)result.back().displayNumber=uint32_t(std::strtoul(name.c_str()+7,nullptr,10));
   }
   closedir(dir);
   for (auto& save : result)
     if (fqpreview::Read(save.path,save.details))
       fqpreview::latest = std::max(fqpreview::latest,save.details.number);
   std::sort(result.begin(), result.end(), [](const Save &a, const Save &b) {
-    return a.modified != b.modified ? a.modified > b.modified : a.path > b.path;
+    if(a.modified!=b.modified)return a.modified>b.modified;
+    if(a.details.number!=b.details.number)return a.details.number>b.details.number;
+    return a.path>b.path;
   });
   // Old playthroughs have no original counter. Number those chronologically.
   uint32_t ordinal = 0;
   for (auto it=result.rbegin(); it!=result.rend(); ++it)
-    it->displayNumber = it->details.number ? it->details.number : ++ordinal;
+    if(!it->manual)it->displayNumber = it->details.number ? it->details.number : ++ordinal;
   fqpreview::latest = std::max(fqpreview::latest,ordinal);
   return result;
 }
@@ -92,6 +102,7 @@ struct Model {
   std::vector<std::string> credits;
   std::array<float, 4> volume{1, .3f, 1, 1};
   std::string notice, loadPath;
+  bool paused=false, saving=false;
   bool open = true, neutral = false, aDown = false, bDown = false;
   int axisY = 0, axisX = 0;
   double repeatY = 0, repeatX = 0;
