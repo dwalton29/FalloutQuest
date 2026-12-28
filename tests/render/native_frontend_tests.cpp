@@ -42,7 +42,9 @@ int main() {
     static unsigned erased=0;
     fqvk::hooks.erase=[](uint32_t,bool){++erased;fqvk::hooks={};}; // renderer failure may disable callbacks mid-batch
     glDeleteTextures(2,batch);assert(erased==1);
+    glReadPixels(0,0,1,1,0x1908,0x1401,nullptr);
     assert(driverCalls.empty()&&fqrender::driverCalls==0);
     fqvk::hooks={};fqrender::nativeOnly=false;fqgl::Reset();glUseProgram(7);glUniform1f(1,.2f);glDrawArrays(GL_TRIANGLES,0,6);
+    glReadPixels(0,0,1,1,0x1908,0x1401,nullptr);assert(driverCalls["glReadPixels"]==1);
     assert(driverCalls["glUseProgram"]==1&&driverCalls["glUniform1f"]==1&&driverCalls["glDrawArrays"]==1);
 }

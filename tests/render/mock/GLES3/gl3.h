@@ -123,6 +123,7 @@ template<class... T> inline void glTexSubImage2D(T...) {++driverCalls["glTexSubI
 template<class... T> inline void glVertexAttribDivisor(T...) {++driverCalls["glVertexAttribDivisor"];}
 template<class... T> inline void glVertexAttribPointer(T...) {++driverCalls["glVertexAttribPointer"];}
 template<class... T> inline void glBlitFramebuffer(T...) {++driverCalls["glBlitFramebuffer"];}
+template<class... T> inline void glReadPixels(T...) {++driverCalls["glReadPixels"];}
 template<class... T> inline void glClear(T...) {++driverCalls["glClear"];}
 template<class... T> inline void glClearDepthf(T...) {++driverCalls["glClearDepthf"];}
 template<class... T> inline void glGenBuffers(T...) {++driverCalls["glGenBuffers"];}

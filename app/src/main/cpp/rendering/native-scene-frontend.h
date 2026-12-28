@@ -67,6 +67,7 @@ template<class... T> inline void TexSubImage2D(T... args) {if(!Native()){++fqren
 template<class... T> inline void VertexAttribDivisor(T... args) {if(!Native()){++fqrender::driverCalls;glVertexAttribDivisor(args...);}}
 template<class... T> inline void VertexAttribPointer(T... args) {if(!Native()){++fqrender::driverCalls;glVertexAttribPointer(args...);}}
 template<class... T> inline void BlitFramebuffer(T... args) {if(!Native()){++fqrender::driverCalls;glBlitFramebuffer(args...);}}
+template<class... T> inline void ReadPixels(T... args) {if(!Native()){++fqrender::driverCalls;glReadPixels(args...);}}
 template<class... T> inline void Clear(T... args) {if(!Native()){++fqrender::driverCalls;glClear(args...);}}
 template<class... T> inline void ClearDepthf(T... args) {if(!Native()){++fqrender::driverCalls;glClearDepthf(args...);}}
 inline void GenBuffers(int n,unsigned* out) {if(Native()){for(int i=0;i<n;++i)out[i]=fqrender::Allocate();}else{++fqrender::driverCalls;glGenBuffers(n,out);}}
@@ -126,6 +127,7 @@ inline unsigned ClientWaitSync(GLsync sync,unsigned flags,uint64_t timeout){if(N
 #define glVertexAttribDivisor fqfrontend::VertexAttribDivisor
 #define glVertexAttribPointer fqfrontend::VertexAttribPointer
 #define glBlitFramebuffer fqfrontend::BlitFramebuffer
+#define glReadPixels fqfrontend::ReadPixels
 #define glClear fqfrontend::Clear
 #define glClearDepthf fqfrontend::ClearDepthf
 #define glGenBuffers fqfrontend::GenBuffers
