@@ -23,13 +23,24 @@ public final class GameInstallTests {
             File nested = fixture(temp.resolve("Fallout3/Fallout 3 goty/data"), "fallout3.ESM");
             require(nested.equals(GameInstall.findData(fo3, GameInstall.Game.FALLOUT3)));
             require(GameInstall.missing(nested, GameInstall.Game.FALLOUT3).isEmpty());
+            require(!GameInstall.inspect(temp.toFile(), GameInstall.Game.FALLOUT3).valid());
+            for (File file : nested.listFiles()) {
+                byte[] bytes = new byte[40];
+                boolean archive = file.getName().endsWith(".bsa");
+                System.arraycopy((archive ? "BSA\0" : "TES4").getBytes(), 0, bytes, 0, 4);
+                if (archive) bytes[4] = 104;
+                Files.write(file.toPath(), bytes);
+            }
+            require(GameInstall.inspect(temp.toFile(), GameInstall.Game.FALLOUT3).valid());
             Files.delete(nested.toPath().resolve("Fallout - Voices.bsa"));
+            require(!GameInstall.inspect(temp.toFile(), GameInstall.Game.FALLOUT3).valid());
             require(GameInstall.missing(nested, GameInstall.Game.FALLOUT3).contains("dialogue audio"));
             Files.createDirectories(nested.toPath().resolve("Sound/Voice/Fallout3.esm"));
             require(GameInstall.missing(nested, GameInstall.Game.FALLOUT3).isEmpty());
             require(GameInstall.findData(fo3, GameInstall.Game.NEW_VEGAS) == null);
             fixture(temp.resolve("Fallout3/Data"), "Fallout3.esm");
             require(GameInstall.findData(fo3, GameInstall.Game.FALLOUT3) == null);
+            require(GameInstall.inspect(temp.toFile(), GameInstall.Game.FALLOUT3).detail.contains("Multiple"));
             File nv = fixture(temp.resolve("FalloutNV/Data"), "FalloutNV.esm");
             require(nv.equals(GameInstall.findData(temp.resolve("FalloutNV").toFile(), GameInstall.Game.NEW_VEGAS)));
             Files.delete(nv.toPath().resolve("Fallout - Meshes.bsa"));

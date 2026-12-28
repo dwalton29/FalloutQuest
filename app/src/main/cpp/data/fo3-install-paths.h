@@ -7,7 +7,7 @@
 #include <sys/stat.h>
 
 namespace fo3assets {
-// Java sets this before NativeActivity loads the library. Immutable for the
+// The launcher binds this before starting any game readers. Immutable for the
 // process: archive and ESM indexes must never be shared between installations.
 inline const std::string& FalloutDataRoot() {
     static const std::string root = [] {

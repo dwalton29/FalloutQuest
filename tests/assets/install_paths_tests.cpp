@@ -18,6 +18,13 @@ int main() {
     // Environment changes cannot swap an installation underneath cached indexes.
     assert(setenv("FALLOUTQUEST_DATA_ROOT", "/another-install", 1) == 0);
     assert(fo3assets::FalloutDataRoot() == root + '/');
+    const auto path = root + "/Fallout - Misc.bsa";
+    auto failed = fo3assets::GetBsaArchive(path);
+    std::vector<uint8_t> bytes;
+    assert(!failed->Read("missing", bytes));
+    fo3assets::RetryArchive(path);
+    assert(fo3assets::GetBsaArchive(path) != failed);
+    assert(!failed->Read("missing", bytes)); // Existing readers remain valid.
     unlink((root + "/fallout3.ESM").c_str());
     unlink((root + "/FALLOUT - MESHES.BSA").c_str());
     rmdir(directory);

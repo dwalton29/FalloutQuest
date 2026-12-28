@@ -2,6 +2,7 @@
 #include "ui/title/fo3-title-layout.h"
 #include "ui/title/fo3-title-save-pose.h"
 #include <cassert>
+#include "ui/title/startup-state.h"
 #include <fstream>
 #include <iostream>
 #include <unistd.h>
@@ -172,7 +173,58 @@ static void Original(const char *path) {
   assert(l.N(l.Find("lb_scrollbar", l.Find("main_container")),
              "_current_value") > 0);
 }
+static void Launcher() {
+  using namespace fqstartup;
+  State s;
+  double now = 0;
+  auto tick = [&](bool a=false, bool b=false, float x=0, float y=0, int flags=State::Access | State::Ready) {
+    now += .05;
+    s.drawn = true;
+    return s.Tick(now, true, a, b, x, y, flags);
+  };
+  tick(true);
+  assert(s.page == Page::Logo); // Held during boot.
+  tick();
+  tick(true,false,0,0,State::Busy);
+  assert(s.page == Page::Logo);
+  tick(); tick(true);
+  assert(s.page == Page::Games && tick(true) == Action::None);
+  tick(); tick(false,false,1);
+  assert(s.selected == 1);
+  tick(); tick(true);
+  assert(s.page == Page::Guide); // New Vegas never inherits the Fallout 3 ready flag.
+  tick();
+  assert(tick(true,false,0,0,0) == Action::Access);
+  tick(); tick(false,true);
+  tick(); tick(false,false,-1);
+  tick(); tick(true,false,0,0,State::Access);
+  assert(s.page == Page::Guide);
+  tick(); assert(tick(true) == Action::Scan);
+  tick(); tick(false,true);
+  tick(); assert(tick(true) == Action::Scan);
+  assert(tick(false,false,0,0,State::Busy) == Action::None);
+  tick(false,false,0,0,State::Access);
+  assert(s.page == Page::Guide); // Files removed just before play.
+  tick(); tick(false,true);
+  tick(); assert(tick(true) == Action::Scan);
+  assert(tick() == Action::Open);
+  s.Opening();
+  s.Failed(now); s.Failed(now+1); s.Failed(now+2);
+  assert(s.page == Page::Recovery);
+  tick(); assert(tick(true) == Action::Scan);
+  assert(tick() == Action::Open);
+  s.Opening();
+  assert(!s.drawn && s.recenter && !s.attempts);
+  s = {};
+  for (int i=0; i<55; ++i) tick();
+  assert(s.page == Page::Name && s.Fade()>0);
+  s.Suspend(); now += 20; tick();
+  assert(s.page == Page::Name);
+  for (int i=0; i<55; ++i) tick();
+  assert(s.page == Page::Games);
+}
 int main(int argc, char **argv) {
+  Launcher();
   Navigation();
   Persistence();
   if (argc > 1)

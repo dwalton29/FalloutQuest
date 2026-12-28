@@ -1,3 +1,4 @@
+#include "ui/title/startup-state.h"
 #include "ui/interaction/fo3-item-notification-renderer.h"
 #include "ui/interaction/fo3-interaction-hud-assets.h"
 #include "world/interaction/fo3-door-prompt.h"
@@ -33,6 +34,7 @@
 
 #include <android/log.h>
 #include <android_native_app_glue.h>
+#include "ui/title/startup-panel.h"
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
@@ -337,6 +339,7 @@ struct EyeSwapchain {
 };
 
 class FalloutQuestXr {
+    fqstartup::Panel startup_;
 public:
     explicit FalloutQuestXr(android_app* app) : app_(app) {
         SetFo3AndroidAppQ1860(app);
@@ -356,7 +359,11 @@ public:
     }
 
 
+    void DetachStartup(){startup_.Shutdown();}
     bool Initialize() {
+        if(!startup_.Begin(app_->activity))return false;
+        gFo3Title = fo3title::Model{};
+        gFo3TitleInitialized = gFo3TitleMenuDown = false;
         FQ_LOGI("Q7.1 BOOT STEP: InitializeLoader");
         if (!InitializeLoader()) return false;
         FQ_LOGI("Q7.1 BOOT STEP: CreateInstance");
@@ -443,7 +450,7 @@ public:
         while (!exitRequested_ && !app_->destroyRequested) {
             ProcessAndroidEvents();
             ProcessXrEvents();
-            fo3audio::Context(Fo3AudioCell(), sessionState_ == XR_SESSION_STATE_FOCUSED, Fo3PlayerInCombat());
+            if(startup_.Game())fo3audio::Context(Fo3AudioCell(), sessionState_ == XR_SESSION_STATE_FOCUSED, Fo3PlayerInCombat());
             // Keep stop/export responsive when the headset is removed or XR stops.
             // File I/O happens between measured frames.
             fqperf::Control();
@@ -470,6 +477,7 @@ public:
         ShutdownFo3LoadingVr();
         fo3pipui::Shutdown();ResetFo3Pipboy();fo3lockui::Shutdown();fo3terminalui::Shutdown();CancelFo3Lockpick();CancelFo3Terminal();
         fo3notifyui::Shutdown();
+        startup_.Shutdown();
         fo3barterui::Shutdown();fo3dialogueui::Shutdown();fo3titleui::Shutdown();ShutdownFo3Vats();fo3menuui::Shutdown();
          fo3levelui::Shutdown();fo3xpui::Shutdown();fo3pauseui::Shutdown();fo3perfui::Shutdown();fo3compassui::Shutdown();fo3sneakui::Shutdown();fo3blinkui::Shutdown();fo3bloodui::Shutdown();gPlayerSeat.Reset();
         gFo3PauseMenu.Close();gFo3PauseOpen=false;
@@ -1368,6 +1376,10 @@ private:
                 if (sessionState_ == XR_SESSION_STATE_FOCUSED && changed->state != XR_SESSION_STATE_FOCUSED)
                     FlushFo3PlayerState();
                 sessionState_ = changed->state;
+                if(gFo3Title.open && sessionState_!=XR_SESSION_STATE_FOCUSED){
+                    startup_.state.Suspend();
+                    gFo3Title.neutral=false;
+                }
                 if(sessionState_!=XR_SESSION_STATE_FOCUSED){
                     vrSettings_.Save(vrSettingsPath_);
                     // STOPPING may submit no more frames. Latch here, before
@@ -1385,7 +1397,7 @@ private:
                 if(sessionState_!=XR_SESSION_STATE_FOCUSED)PumpFo3ResidentWorkflow(false);
                 SetFo3ShoulderInteractionFocused(sessionState_==XR_SESSION_STATE_FOCUSED);
                 if(sessionState_!=XR_SESSION_STATE_FOCUSED) {fo3notify::Notifications().Clear();ResetFo3Pipboy();CancelFo3Lockpick();CancelFo3Terminal();}
-                fo3audio::Context(Fo3AudioCell(),sessionState_ == XR_SESSION_STATE_FOCUSED, Fo3PlayerInCombat());
+                if(startup_.Game())fo3audio::Context(Fo3AudioCell(),sessionState_ == XR_SESSION_STATE_FOCUSED, Fo3PlayerInCombat());
                 FQ_LOGI("OpenXR session state -> %d", static_cast<int>(sessionState_));
 
                 if (sessionState_ == XR_SESSION_STATE_READY && !sessionRunning_) {
@@ -1502,7 +1514,7 @@ private:
             !sneakDown_&&!activateDownQ1700_&&!pipBackDown_&&!barterConfirmDown_&&fingerTriggerValue_[0]<.2f&&fingerTriggerValue_[1]<.2f&&
             fingerGripValue_[0]<.2f&&fingerGripValue_[1]<.2f;
         vatsRelease_.Filter(fingerTriggerValue_[0],fingerTriggerValue_[1],activateDownQ1700_,pipBackDown_);
-        UpdateFo3Title(menuDown,activateDownQ1700_,pipBackDown_,turnX_,lootScrollY_,
+        startup_.Input(menuDown,activateDownQ1700_,pipBackDown_,turnX_,lootScrollY_,
             double(time)*1e-9,sessionState_==XR_SESSION_STATE_FOCUSED,exitRequested_);
         if(gFo3Title.open&&exitRequested_)ANativeActivity_finish(app_->activity);
         if(!gFo3Title.open)UpdateFo3Pause(menuDown,activateDownQ1700_,pipBackDown_,turnX_,lootScrollY_,
@@ -1569,6 +1581,7 @@ private:
     void ObserveVrHeight(float headY,XrTime time,bool tracked){
         bool recentered=false;
         if(heightRecenterTime_&&time>=heightRecenterTime_){
+            if(gFo3Title.open)fo3titleui::Recenter();
             if(heightRecenterValid_)heightTracking_.Recenter(heightRecenterY_);
             else heightTracking_.floorReady=false;
             supportAnchor_.ready=false; heightRecenterTime_=0;spacewarpHistory_.Reset();recentered=true;
@@ -1974,7 +1987,7 @@ private:
             static_cast<int64_t>(frameState.predictedDisplayTime));
         const double gameplaySeconds=static_cast<double>(gameplayFrameTime)*1e-9;
         const uint64_t catalogStarted=fqloadprofile::NowUs();
-        fo3loadingvr::PrepareCatalog();
+        if(startup_.Game() && !startup_.Showing())fo3loadingvr::PrepareCatalog();
         const uint64_t catalogUs=fqloadprofile::NowUs()-catalogStarted;
         if(catalogUs>=16000u)
             fqloadprofile::Log("LOADING_UI_CATALOG generation=%llu prepareMs=%.1f",
@@ -2536,9 +2549,14 @@ private:
                 }
                 previousWorldClockNs=clockNs;
                 if(gFo3Title.open){
+                    const bool focused=sessionState_==XR_SESSION_STATE_FOCUSED;
+                    if(startup_.state.recenter && focused){
+                        fo3titleui::Recenter();
+                        startup_.state.recenter=false;
+                    }
                     fo3titleui::Head(loadingHead.position.x,loadingHead.position.y,loadingHead.position.z,
                         loadingHead.orientation.x,loadingHead.orientation.y,loadingHead.orientation.z,loadingHead.orientation.w);
-                    fo3titleui::Prepare(gFo3Title);
+                    startup_.Prepare(double(frameState.predictedDisplayTime)*1e-9,focused);
                 }
                 if(IsFo3LoadingVisible() && fo3loadingvr::gGeneration!=GetFo3LoadingGeneration())
                     fo3loadingvr::AdvanceAssets();
@@ -2919,7 +2937,8 @@ private:
                 const Mat4 loadingVp=Multiply(projection,ViewFromPose(view.pose));
                 if(titleEye){
                     glViewport(0,0,eye.width,eye.height);glDepthMask(GL_TRUE);glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
-                    fo3titleui::Render(loadingVp.m);
+                    if(startup_.Showing())startup_.Render(loadingVp.m);
+                    else fo3titleui::Render(loadingVp.m);
                 }else if(movieEye){
                     glViewport(0,0,eye.width,eye.height);glDepthMask(GL_TRUE);glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
                     const auto movieVp=Multiply(projection,ViewFromPose(ToVirtualPose(view.pose)));RenderFo3Movie(movieVp.m);
@@ -3393,10 +3412,11 @@ private:
 extern "C" void android_main(struct android_app* app) {
     app_dummy();
     FQ_LOGI("FalloutQuest Q7.1 native OpenXR process booting");
-    fo3audio::Start(app->activity->vm, app->activity->clazz);
+    // The launcher starts game audio only after selecting a verified install.
     FalloutQuestXr xr(app);
     if (!xr.Initialize()) {
         FQ_LOGE("FalloutQuest Q7.1 initialization failed");
+        xr.DetachStartup();
         fo3audio::Shutdown();
         return;
     }

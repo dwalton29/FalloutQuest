@@ -6,14 +6,22 @@
 
 namespace fo3assets {
 
-std::shared_ptr<BsaArchive> GetBsaArchive(const std::string& path) {
+static std::shared_ptr<BsaArchive> Acquire(const std::string& path, bool refresh) {
     static std::mutex mutex;
     static std::unordered_map<std::string, std::shared_ptr<BsaArchive>> archives;
     std::lock_guard<std::mutex> lock(mutex);
     auto& archive = archives[path];
-    if (!archive) archive = std::make_shared<BsaArchive>(path);
+    if (refresh || !archive) archive = std::make_shared<BsaArchive>(path);
     return archive;
 }
+
+std::shared_ptr<BsaArchive> GetBsaArchive(const std::string& path) {
+    return Acquire(path, false);
+}
+
+// A failed BSA index is latched by call_once. Replace the registry entry on
+// an explicit title retry. Readers already holding a shared_ptr remain valid.
+void RetryArchive(const std::string& path) { Acquire(path, true); }
 
 std::string FalloutDataPath(const std::string& filename) {
     return InstallFilePath(filename);

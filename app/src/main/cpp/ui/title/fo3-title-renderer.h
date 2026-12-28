@@ -17,7 +17,25 @@ inline void Head(float x, float y, float z, float qx, float qy, float qz,
     anchored = true;
   }
 }
-inline void Prepare(const fo3title::Model &model) {
+inline void Retry() {
+  document.surface.Shutdown();
+  document = {};
+  background.Shutdown();
+  backgroundLayout = {};
+  backgroundAttempted = false;
+  backgroundDimmed = -1;
+  auto &assets = fo3menuui::Shared();
+  for (auto it = assets.fonts.begin(); it != assets.fonts.end(); )
+    if (!it->second.texture) it = assets.fonts.erase(it); else ++it;
+  for (auto *map : {&assets.images, &assets.textures})
+    for (auto it = map->begin(); it != map->end(); )
+      if (!it->second.id) it = map->erase(it); else ++it;
+  assets.aliases = {};
+  assets.aliasesReady = false;
+  fo3assets::RetryArchive(fo3assets::FalloutDataPath("Fallout - Misc.bsa"));
+  for (const auto &path : fo3assets::TextureArchivePaths()) fo3assets::RetryArchive(path);
+}
+inline bool Prepare(const fo3title::Model &model) {
   if (!backgroundAttempted) {
     backgroundAttempted = true;
     // The verified original static background is 1024x512. Preserve its
@@ -53,6 +71,15 @@ inline void Prepare(const fo3title::Model &model) {
     fo3title::Bind(document.layout, model);
     document.Build();
   }
+  // Background alone is not a usable title. Require visible glyph geometry
+  // on the main page, independent of optional art and decorative sprites.
+  if (!document.ready || document.surface.batches.empty()) return false;
+  if (model.page != fo3title::Model::Page::Main) return true;
+  for (const auto &batch : document.surface.batches)
+    if (batch.alpha > 0 && batch.count > 0 && batch.texture)
+      for (const auto &font : fo3menuui::Shared().fonts)
+        if (font.second.texture == batch.texture) return true;
+  return false;
 }
 inline void Render(const float *vp) {
   if (!anchored)

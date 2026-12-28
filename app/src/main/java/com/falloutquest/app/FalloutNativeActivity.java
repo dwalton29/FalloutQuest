@@ -19,6 +19,13 @@ import java.util.List;
 
 /** Platform decoding on an audio thread; original assets remain in the user's install. */
 public final class FalloutNativeActivity extends NativeActivity {
+    private LauncherPanel startup;
+    // Called on the native render thread. Android settings stay on the UI thread.
+    public int startupCommand(int command) { return startup.command(command); }
+    public String startupRoot() { return startup.root(); }
+    public java.nio.ByteBuffer startupPanel(int page, int selected) {
+        return startup.draw(page, selected);
+    }
     private HandlerThread thread;
     private Handler audio;
     private boolean resumed, focused, destroyed;
@@ -179,16 +186,7 @@ public final class FalloutNativeActivity extends NativeActivity {
     }
 
     @Override public void onCreate(Bundle state) {
-        // Configure every native reader before NativeActivity loads the library.
-        String dataRoot = getIntent().getStringExtra("dataRoot");
-        if (dataRoot == null || !GameInstall.missing(new java.io.File(dataRoot),
-                GameInstall.Game.FALLOUT3).isEmpty())
-            throw new IllegalStateException("Launch through FalloutQuest game setup");
-        try {
-            android.system.Os.setenv("FALLOUTQUEST_DATA_ROOT", dataRoot, true);
-        } catch (android.system.ErrnoException e) {
-            throw new IllegalStateException("Unable to configure game folder", e);
-        }
+        startup = new LauncherPanel(this);
         // Start before NativeActivity launches android_main.
         thread = new HandlerThread("FalloutAudio");
         thread.start();
@@ -197,8 +195,13 @@ public final class FalloutNativeActivity extends NativeActivity {
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
         Log.i("FalloutQuest", "AUDIO platform thread ready");
     }
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        startup.resume();
+    }
     @Override public void onResume() {
         super.onResume();
+        startup.resume();
         audio.post(() -> { resumed = true; Log.i("FalloutQuest", "AUDIO activity resumed"); refresh(); });
     }
     @Override public void onPause() {
@@ -207,6 +210,7 @@ public final class FalloutNativeActivity extends NativeActivity {
     }
     @Override public void onDestroy() {
         super.onDestroy();
+        startup.close();
         audio.post(() -> { destroyed = true; stopAll(); thread.quitSafely(); });
     }
     // Called from the native worker, never directly operate MediaPlayer there.
