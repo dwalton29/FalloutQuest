@@ -7,6 +7,6 @@ in cmake/FalloutMovies.cmake in the FalloutQuest source repository:
 https://github.com/dwalton29/FalloutQuest
 To rebuild/relink, obtain that repository and the pinned upstream source, then
 build the Android project. Replacement libavformat, libavcodec, libavutil and
-libswscale libraries can be packaged by the same CMake/Gradle build. The included
-development signing key supports installing the rebuilt APK. No proprietary
+libswscale libraries can be packaged by the same CMake/Gradle build. Sign a rebuilt APK
+with your own key and install separately from the official playtest. No proprietary
 Fallout files are provided by this project.

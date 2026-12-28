@@ -115,12 +115,16 @@ static void ManualSlots(const fo3player::Catalog& c){
   assert(menu.View().heading=="Quit to the main menu?" && menu.View().choices[1]=="No");
   menu.Confirm();assert(menu.page==Menu::Page::Root&&menu.request==Menu::Request::None);
   menu.Confirm();menu.Move(-1);menu.Confirm();assert(menu.request==Menu::Request::Quit);
-  for(int i:{6,7}){
+  menu.Close();menu.Open(player);
+  assert(menu.panel.choices.size()==Menu::WaitIndex+2);
+  assert(menu.panel.choices[Menu::WaitIndex]=="Wait"&&menu.panel.choices[Menu::WaitIndex+1]=="Rest");
+  assert((std::find(menu.panel.choices.begin(),menu.panel.choices.end(),"Debug")!=menu.panel.choices.end())==FqDebugMenu);
+  for(size_t i:{Menu::WaitIndex,Menu::WaitIndex+1}){
     menu.Close();menu.Open(player);menu.selected=i;menu.Confirm();
     assert(menu.page==Menu::Page::PassTime&&menu.duration==1);
     menu.Adjust(-1);assert(menu.duration==24&&menu.request==Menu::Request::None);
     menu.Move(1);menu.Confirm();
-    assert(menu.request==(i==6?Menu::Request::Wait:Menu::Request::Rest));
+    assert(menu.request==(i==Menu::WaitIndex?Menu::Request::Wait:Menu::Request::Rest));
   }
   menu.Close();fqpreview::Queue({});
   DIR* dir=opendir(root);assert(dir);

@@ -99,6 +99,12 @@ if(FALLOUTQUEST_OPTIMIZED_PROFILE)
     target_compile_definitions(falloutquest PRIVATE FQ_OPTIMIZED_PROFILE=1)
 endif()
 
+option(FALLOUTQUEST_PLAYTEST "Standalone tester build with private app storage" OFF)
+if(FALLOUTQUEST_PLAYTEST)
+    target_compile_options(falloutquest PRIVATE -O2)
+    target_compile_definitions(falloutquest PRIVATE FQ_PLAYTEST=1 NDEBUG)
+endif()
+
 find_library(android-lib android)
 find_library(log-lib log)
 find_library(egl-lib EGL)

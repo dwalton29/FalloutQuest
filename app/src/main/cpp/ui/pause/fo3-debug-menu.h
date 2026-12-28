@@ -29,6 +29,7 @@ public:
     if(a!=fo3title::Model::Action::None && settingsAction)settingsAction(a);
   }
   std::function<std::vector<fo3title::Save>()> listFiles;
+  static constexpr size_t WaitIndex=FqDebugMenu?6:5;
   bool resting=false;
   int duration=1;
   bool canSave=true;
@@ -83,7 +84,8 @@ public:
           const auto it=player.Definitions().strings.find(key);
           add(it==player.Definitions().strings.end()?std::string(key+1):it->second);
         }
-        add("Debug");add("Wait");add("Rest");
+        if(FqDebugMenu)add("Debug");
+        add("Wait");add("Rest");
         break;
       case Page::PassTime:
         panel.title=resting?"Rest":"Wait";
@@ -216,8 +218,8 @@ public:
         else if(index==2)Browse(false);
         else if(index==3)Go(Page::Settings);
         else if(index==4)ConfirmPrompt(Page::ConfirmQuit);
-        else if(index==5)Go(Page::Debug);
-        else if(index==6||index==7){duration=1;resting=index==7;Go(Page::PassTime);}
+        else if(FqDebugMenu && index==5)Go(Page::Debug);
+        else if(index==WaitIndex||index==WaitIndex+1){duration=1;resting=index==WaitIndex+1;Go(Page::PassTime);}
         break;
       case Page::PassTime:
         if(index==0)Adjust(1);
@@ -279,7 +281,7 @@ public:
     }return changed;
   }
   void Back(){switch(page){
-    case Page::PassTime:Go(Page::Root);selected=resting?7:6;Refresh();break;
+    case Page::PassTime:Go(Page::Root);selected=WaitIndex+size_t(resting);Refresh();break;
     case Page::Files:case Page::Result:case Page::ConfirmQuit:{
       const auto index=page==Page::ConfirmQuit?4:files.saving?1:2;
       Go(Page::Root);selected=index;Refresh();break;}

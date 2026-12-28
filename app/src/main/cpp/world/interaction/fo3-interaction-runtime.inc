@@ -318,14 +318,43 @@ void UpdateFo3ScriptMessage(double now,float scroll,bool pressA,bool pressB,bool
     }
     auto& player=gPlayerSession->player;
     static const fo3player::Player* previous=nullptr;static uint64_t generation=UINT64_MAX;
-    if(previous!=&player||generation!=player.ScriptRuntimeGeneration()){
+    const bool newSession=previous!=&player||generation!=player.ScriptRuntimeGeneration();
+    if(newSession){
         gScriptMessagePanel={};gScriptMessageOwner=0;gScriptMessageCursor={};previous=&player;generation=player.ScriptRuntimeGeneration();
     }
+#ifdef FQ_PLAYTEST
+    // A local UI event only. Both of James's departures complete MQ04 at 200.
+    // Loading an already-completed character must not replay the notice.
+    static bool armed=false, pending=false, showing=false;
+    if(newSession)armed=pending=showing=false;
+    const auto& quests=player.Snapshot().pipboy.quests;
+    const auto mq04=quests.find(0x00014e8a);
+    if(mq04==quests.end() || mq04->second.status==fo3pipdata::Completion::Failed){
+        armed=pending=false;
+    }else if(mq04->second.status==fo3pipdata::Completion::Active){
+        armed=true;
+        pending=false;
+    }else if(armed && mq04->second.stage==200){
+        armed=false;
+        pending=true;
+    }
+#endif
     if(Fo3MovieFocus()||Fo3PlayerNameFocus()||Fo3SpecialBookFocus()||Fo3TagSkillsFocus()||player.Snapshot().appearanceMenuOwner)return;
     if(!gScriptMessagePanel.visible){
         if(Fo3LevelUpFocus())return; // Defer authored messages until level-up closes.
         fo3player::ScriptMessage request;
+#ifdef FQ_PLAYTEST
+        showing=false;
+        if(!player.PollScriptMessage(request)){
+            if(!pending || !focused || !gSceneReady || Fo3DialogueFocus() || Fo3PipboyFocus() ||
+               Fo3BarterFocus() || Fo3LockpickFocus() || Fo3TerminalInputBlocked())return;
+            request.text="The rest of the main quest will be available in the following playtest.";
+            request.buttons={"OK"};
+            showing=true;
+        }
+#else
         if(!player.PollScriptMessage(request))return;
+#endif
         if(request.notificationSeconds){
             fo3notify::Notifications().Enqueue(request.text,{},request.notificationSeconds);
             return;
@@ -353,6 +382,16 @@ void UpdateFo3ScriptMessage(double now,float scroll,bool pressA,bool pressB,bool
         panel.selected=gScriptMessageCursor.selected;
     }
     if(a||b){
+#ifdef FQ_PLAYTEST
+        if(showing){
+            // Never submit a synthetic result to a waiting game script.
+            showing=pending=false;
+            panel.visible=false;
+            gScriptMessageOwner=0;
+            fo3audio::NamedSound("UIMenuOK");
+            return;
+        }
+#endif
         if(panel.choices.empty()){
             panel.visible=false;gScriptMessageOwner=0;fo3audio::NamedSound("UIMenuOK");
         } else {

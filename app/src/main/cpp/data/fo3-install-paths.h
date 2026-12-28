@@ -1,3 +1,4 @@
+#include "../fo3-build.h"
 #pragma once
 #include <cstdlib>
 #include <cstring>
@@ -13,7 +14,7 @@ inline const std::string& FalloutDataRoot() {
     static const std::string root = [] {
         const char* configured = std::getenv("FALLOUTQUEST_DATA_ROOT");
         std::string result = configured && *configured ? configured :
-            "/data/user/0/com.falloutquest.app/files/Fallout3/Data";
+            FQ_PRIVATE_ROOT "/files/Fallout3/Data";
         while (!result.empty() && result.back() == '/') result.pop_back();
         return result + '/';
     }();

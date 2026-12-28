@@ -155,6 +155,9 @@ uint32_t Fo3PlayerSeatReference(){return testSeated;}
 bool HasFo3PlayerSeat(uint32_t ref){return ref&&ref==testSeat;}
 bool CanFo3PlayerSit(uint32_t ref){return HasFo3PlayerSeat(ref)&&seatAllowed;}
 bool BeginFo3PlayerSit(uint32_t ref){if(!CanFo3PlayerSit(ref))return false;++seatRequests;return true;}
+#ifndef FQ_PLAYTEST
+#define FQ_PLAYTEST 1
+#endif
 #include "world/interaction/fo3-interaction-runtime.inc"
 struct {bool active=false;} gSceneLoad;
 uint32_t gExteriorWorldspaceQ1890=0;
@@ -630,6 +633,10 @@ int main() {
     frameReserved=false;
     gObjects.clear();gQ230NpcActors.clear();doorPresent=false;testSeat=700;seatRequests=0;seatAllowed=true;testSeated=0;
     fo3player::Catalog seats;seats.initial.baseHealth=100;seats.initial.special.fill(5);Reference chair;chair.base=701;seats.references[700]=chair;seats.pipboy.targets[700].base=701;seats.pipboy.targets[700].cell=1;seats.pipboy.furniture[701]={};seats.eventBaseNames[701]="Office Chair";
+    constexpr uint32_t mq04=0x14e8a;
+    auto& quest=seats.pipboy.quests[mq04];
+    quest.editor="MQ04";quest.stages[75].items.emplace_back();
+    quest.stages[200].items.emplace_back();quest.stages[200].items[0].flags=1;
     seats.pipboy.messages[702]={"Question","First question",{"One","Two"},1};seats.pipboy.messages[703]={"Question","Another question",{"One","Two"},1};
     gPlayerSession=std::make_unique<fo3player::Session>(seats);gObjects.push_back({});auto& seatObject=gObjects.back();seatObject.baseRecordType="FURN";seatObject.baseFormId=701;seatObject.refFormId=700;seatObject.minX=seatObject.minY=-.5f;seatObject.maxX=seatObject.maxY=.5f;seatObject.minZ=-2;seatObject.maxZ=-1;
     Check(query()&&t.furniture&&!t.pickup&&t.allowed&&std::string(t.prompt.data())=="Sit Office Chair","original FURN is a Sit target rather than an inventory item");
@@ -644,6 +651,24 @@ int main() {
     activate();Check(seatRequests==1,"A dispatches seating through the actual interaction path");seatAllowed=false;Check(query()&&!t.allowed,"occupied furniture cannot sit");activate();Check(seatRequests==1,"blocked seat cannot activate");
     seatAllowed=true;testSeated=700;gObjects.clear();Check(query()&&t.furniture&&std::string(t.prompt.data())=="Stand Office Chair","seated empty ray exposes stand action");seatBlocked=true;Check(!query(),"blink transition blocks double activation");seatBlocked=false;testSeat=testSeated=0;
     auto& named=gPlayerSession->player;
+    Check(named.StartQuest(mq04)&&named.SetQuestStage(mq04,75),"Vault 112 return");
+    UpdateFo3ScriptMessage(0,0,false,false,true);
+    Check(!gScriptMessagePanel.visible,"no notice on simulation exit");
+    dialogueFocus=true;
+    Check(named.SetQuestStage(mq04,200),"James completes MQ04");
+    const auto questRevision=named.Revision();
+    UpdateFo3ScriptMessage(.1,0,true,false,true);
+    Check(!gScriptMessagePanel.visible,"wait for goodbye");
+    dialogueFocus=false;
+    UpdateFo3ScriptMessage(.2,0,true,false,true);
+    Check(gScriptMessagePanel.visible&&gScriptMessagePanel.choices==std::vector<std::string>{"OK"}&&
+          gScriptMessagePanel.subtitle=="The rest of the main quest will be available in the following playtest.","playtest message");
+    UpdateFo3ScriptMessage(.3,0,true,false,true);
+    Check(gScriptMessagePanel.visible,"held button cannot dismiss notice");
+    UpdateFo3ScriptMessage(.4,0,false,false,true);
+    UpdateFo3ScriptMessage(.5,0,true,false,true);
+    UpdateFo3ScriptMessage(.6,0,false,false,true);
+    Check(!gScriptMessagePanel.visible&&named.Revision()==questRevision,"dismiss once without modifying game state");
     Check(named.SetPlayerControls(127,false)&&named.OpenPlayerNameMenu(700),"script requests name with gameplay controls disabled");
     Check(Fo3PlayerNameFocus()&&Fo3ScriptMessageFocus()&&!CaptureFo3ResidentInteractionActivity().Idle(),"pending name is a real modal/residency barrier");
     Check(!query(),"name entry excludes world targeting");

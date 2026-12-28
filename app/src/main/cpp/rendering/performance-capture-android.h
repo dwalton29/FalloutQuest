@@ -1,3 +1,4 @@
+#include "../fo3-build.h"
 #pragma once
 #include "performance-capture.h"
 #include "gpu-timestamp-timer.h"
@@ -36,16 +37,16 @@ inline void BeginHdrPass(){BeginHdrSegment(GpuHdrFirst);}
 inline void ContinueHdrPass(){BeginHdrSegment(GpuHdrContinuation);}
 inline uint64_t lastToken=0;
 inline Clock::time_point nextControl{};
-inline constexpr const char* CapturePath="/data/user/0/com.falloutquest.app/files/performance.csv";
-inline constexpr const char* CaptureTempPath="/data/user/0/com.falloutquest.app/files/performance.csv.tmp";
+inline constexpr const char* CapturePath=FQ_PRIVATE_ROOT "/files/performance.csv";
+inline constexpr const char* CaptureTempPath=FQ_PRIVATE_ROOT "/files/performance.csv.tmp";
 inline void Status(const char* state,bool saved=false,int error=0,const char* reason="none") {
     // Pollable even after verbose logcat has wrapped. Called between frames.
-    const char* temp="/data/user/0/com.falloutquest.app/files/performance-status.txt.tmp";
+    const char* temp=FQ_PRIVATE_ROOT "/files/performance-status.txt.tmp";
     FILE* f=std::fopen(temp,"w");if(!f)return;
     std::fprintf(f,"format=351\nsession=%llu\nstate=%s\nframes=%zu\nsaved=%d\nerror=%d\nreason=%s\nelapsedSeconds=%.3f\n",
         (unsigned long long)capture.id,state,capture.size,saved,error,reason,Us(capture.started)/1e6);
     const bool ok=!std::ferror(f);
-    if(std::fclose(f)==0&&ok)std::rename(temp,"/data/user/0/com.falloutquest.app/files/performance-status.txt");
+    if(std::fclose(f)==0&&ok)std::rename(temp,FQ_PRIVATE_ROOT "/files/performance-status.txt");
 }
 inline void LogFallbackRanking() {
     FallbackProfile totals;

@@ -1,3 +1,4 @@
+#include "../fo3-build.h"
 #include "fo3-audio.h"
 #include "fo3-dialogue-completion.h"
 #include "data/fo3-asset-store.h"
@@ -251,7 +252,7 @@ void Worker() {
   __android_log_print(ANDROID_LOG_INFO,"FalloutQuest",
       "FOOTSTEPS: originalKF walk=%d stride=%.3f duration=%.3f run=%d stride=%.3f duration=%.3f",
       walkReady,walk.stride,walk.duration,runReady,run.stride,run.duration);
-  mkdir("/data/user/0/com.falloutquest.app/cache", 0700);
+  mkdir(FQ_PRIVATE_ROOT "/cache", 0700);
   std::unordered_set<std::string> missing;
   std::unordered_map<std::string, std::string> extracted;
   uint64_t cacheSerial = 0;
@@ -405,7 +406,7 @@ void Worker() {
       extracted.erase(victim);
     }
 
-    auto target = "/data/user/0/com.falloutquest.app/cache/fq-audio-" +
+    auto target = FQ_PRIVATE_ROOT "/cache/fq-audio-" +
                   std::to_string(getpid()) + "-" +
                   std::to_string(cacheSerial++) + path.substr(path.rfind('.'));
     std::ofstream f(target, std::ios::binary);

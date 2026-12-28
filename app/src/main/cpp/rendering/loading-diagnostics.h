@@ -16,6 +16,9 @@ inline uint64_t NowUs() noexcept {
 }
 
 inline void Log(const char* format, ...) {
+#ifdef FQ_PLAYTEST
+    (void)format;
+#else
     char message[840];
     va_list args;
     va_start(args, format);
@@ -44,5 +47,6 @@ inline void Log(const char* format, ...) {
         // Stage markers and infrequent progress samples only: survive crashes.
         std::fflush(file);
     }
+#endif
 }
 } // namespace fqloadprofile

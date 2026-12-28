@@ -23,7 +23,8 @@ final class LauncherPanel {
             GREEN = 0xff47cd6d, ORANGE = 0xffff7c21, MUTED = 0xffa8adb1, INK = 0xff111315;
     private final Activity activity;
     private final ExecutorService files = Executors.newSingleThreadExecutor();
-    private final File folder = new File(Environment.getExternalStorageDirectory(), "FalloutQuest");
+    private final boolean playtest;
+    private final File folder;
     private boolean busy, access, closed, returning;
     private int revision;
     private String error;
@@ -37,11 +38,15 @@ final class LauncherPanel {
 
     LauncherPanel(Activity activity) {
         this.activity = activity;
+        playtest = activity.getPackageName().endsWith(".playtest");
+        folder = playtest ? activity.getExternalFilesDir(null) :
+                new File(Environment.getExternalStorageDirectory(), "FalloutQuest");
         regular = face(Typeface.NORMAL);
         bold = face(Typeface.BOLD);
         scan();
     }
     private boolean permitted() {
+        if (playtest) return folder != null && folder.isDirectory();
         return Build.VERSION.SDK_INT >= 30 ? Environment.isExternalStorageManager() :
             activity.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
     }
@@ -109,7 +114,7 @@ final class LauncherPanel {
     synchronized int command(int op) {
         if (op == 1) scan();
         if (op == 2) {
-            if (!permitted()) requestAccess();
+            if (!playtest && !permitted()) requestAccess();
             else scan();
         }
         if (op == 3) activity.runOnUiThread(() -> {
@@ -147,7 +152,7 @@ final class LauncherPanel {
     }
     private String detail(int game) {
         if (error != null) return error;
-        if (!access) return "Storage access required";
+        if (!access) return playtest ? "Storage unavailable. Restart FalloutQuest." : "Storage access required";
         if (busy) return "Checking files…";
         GameInstall.Check check = game == 0 ? fo3 : nv;
         return check != null ? check.detail : "Check installation";
@@ -245,6 +250,18 @@ final class LauncherPanel {
         int accent = vegas ? ORANGE : GREEN;
         lettering(vegas ? "New Vegas" : "Fallout 3", 638, 103, 72, accent, 1120, true, 4, WHITE);
         text(detail(selected), 640, 175, 36, WHITE, 1160, true);
+        if (playtest) {
+            String game = vegas ? "FalloutNV" : "Fallout3";
+            text("1   Use your own PC installation. Connect the Quest by USB.", 640, 260, 34, WHITE, 1160, false);
+            text("2   From the game folder on your PC, run", 640, 328, 34, WHITE, 1160, false);
+            text("adb push Data /sdcard/Android/data/" + activity.getPackageName() + "/files/" + game + "/",
+                    640, 395, 28, accent, 1200, true);
+            text("3   Wait for the transfer to finish, then recheck files.", 640, 475, 34, WHITE, 1160, false);
+            text(vegas ? "New Vegas support is in development." : "Uninstalling the playtest removes its data and saves.",
+                    640, 552, 30, MUTED, 1160, false);
+            actions(busy ? "Checking…" : "Recheck files", accent);
+            return;
+        }
         text("1   Connect your Quest to a PC and allow USB file access.", 640, 260, 34, WHITE, 1160, false);
         text("2   Copy your PC game’s complete Data folder into", 640, 326, 34, WHITE, 1160, false);
         text("Internal shared storage / FalloutQuest / " + (vegas ? "FalloutNV" : "Fallout3") + " /", 640, 385, 39, accent, 1160, true);

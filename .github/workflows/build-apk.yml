@@ -407,6 +407,24 @@ jobs:
           path: app/build/outputs/apk/profile/app-profile.apk
           if-no-files-found: error
 
+      # Private signing material never enters this runner. The maintainer
+      # verifies and signs the unsigned package locally after all gates pass.
+      - name: Build and check isolated playtest
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[playtest]')
+        run: |
+          gradle assemblePlaytest --stacktrace
+          apk=app/build/outputs/apk/playtest/app-playtest-unsigned.apk
+          python3 tools/check_movie_package.py "$apk"
+          python3 tools/check_playtest.py "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c 4 "$apk"
+      - name: Upload unsigned playtest for offline signing
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[playtest]')
+        uses: actions/upload-artifact@v4
+        with:
+          name: FalloutQuest-playtest-unsigned
+          path: app/build/outputs/apk/playtest/app-playtest-unsigned.apk
+          if-no-files-found: error
+
       - name: Report android compiler cache statistics
         if: always()
         run: ccache --show-stats

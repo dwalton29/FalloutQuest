@@ -83,7 +83,7 @@ public final class FalloutNativeActivity extends NativeActivity {
             MediaPlayer player=new MediaPlayer();
             voice.player=player;
             if(intercom)voice.filter=intercomFilter(player);
-            Log.i("FalloutQuest","DIALOGUE preparing token="+token+" lane="+lane+" path="+path);
+            Log.i("FalloutQuest","DIALOGUE preparing token="+token+" lane="+lane);
             prepare(player,path,dialogueGain,false,() -> {
                 if(voice.player!=player||voice.token!=token)return;
                 releaseDialogue(voice,false);
@@ -398,12 +398,12 @@ public final class FalloutNativeActivity extends NativeActivity {
                     }
                     volume(p,startGain); p.setLooping(loop); if(p!=music||!moviePauseMusic)p.start();
                     if(dialoguePlayer(p))Log.i("FalloutQuest","DIALOGUE started durationMs="+p.getDuration());
-                    Log.i("FalloutQuest", "AUDIO playing: " + path + " gain=" + gain + " loop=" + loop);
+                    Log.i("FalloutQuest", "AUDIO playing gain=" + gain + " loop=" + loop);
                 }
             });
             player.setOnCompletionListener(p -> { if (current.check()) complete.run(); });
             player.setOnErrorListener((p, what, extra) -> {
-                Log.w("FalloutQuest", "AUDIO decode failed: " + path + " " + what + "/" + extra);
+                Log.w("FalloutQuest", "AUDIO decode failed: " + what + "/" + extra);
                 // Do not retry corrupt tracks in a tight completion loop.
                 if (current.check()) {
                     if (p == music) { skipFailedMusic(); }
@@ -415,7 +415,7 @@ public final class FalloutNativeActivity extends NativeActivity {
             });
             player.prepareAsync();
         } catch (Exception e) {
-            Log.w("FalloutQuest", "AUDIO open failed: " + path, e);
+            Log.w("FalloutQuest", "AUDIO open failed");
             if (current.check()) {
                 if (player == music) { skipFailedMusic(); }
                 else if (player == menuLoop) { menuLoop = null; player.release(); }

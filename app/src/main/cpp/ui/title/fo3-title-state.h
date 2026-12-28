@@ -1,3 +1,4 @@
+#include "../../fo3-build.h"
 #pragma once
 #include "../../fo3-settings.h"
 #include "fo3-manual-slots.h"
@@ -17,7 +18,7 @@
 
 namespace fo3title {
 inline constexpr const char *SaveRoot =
-    "/data/user/0/com.falloutquest.app/files";
+    FQ_PRIVATE_ROOT "/files";
 struct Save {
   std::string path, label;
   int64_t modified = 0;
@@ -125,7 +126,7 @@ struct Model {
   size_t Count() const {
     switch (page) {
     case Page::Main:
-      return paused?8:6;
+      return paused?(FqDebugMenu?8:7):6;
     case Page::Load:
       return saves.size();
     case Page::Display:

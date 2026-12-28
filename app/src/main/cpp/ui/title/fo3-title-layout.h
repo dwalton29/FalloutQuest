@@ -34,7 +34,10 @@ inline void Bind(fo3menu::Layout &l, const Model &m, bool hasImage=false) {
   const float height=l.N(l.Root(),"_item_height");
   std::vector<std::string> root={Label("sContinue"),Label(m.paused?"sSave":"sNew"),
     Label("sLoad"),Label("sSettings"),m.paused?Label("sQuit"):"Credits",m.paused?"Debug":Label("sQuit")};
-  if(m.paused){root.push_back("Wait");root.push_back("Rest");}
+  if(m.paused){
+    if(!FqDebugMenu)root.pop_back();
+    root.push_back("Wait");root.push_back("Rest");
+  }
   if(m.paused && m.page==Page::Main && m.choices.size()==root.size())root=m.choices;
   std::vector<std::string> labels;
   std::string question,message;
