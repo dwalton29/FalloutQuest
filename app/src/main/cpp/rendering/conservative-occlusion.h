@@ -113,6 +113,41 @@ struct Buffer {
         return false;
     }
 };
+// Bin original projected polygons, never historical depth. The centre bin
+// only shortlists possible blockers. Covers still checks the entire expanded
+// rectangle against every edge and a strictly separated depth interval.
+struct ScreenBins : Buffer {
+    static constexpr unsigned Side=8;
+    static_assert(Capacity<=64);
+    uint64_t masks[Side*Side]{};
+    static unsigned Bin(float v){return unsigned(std::clamp((v+1.f)*(Side*.5f),0.f,float(Side-1)));}
+    void Build(){
+        std::fill_n(masks,Side*Side,uint64_t{});
+        std::sort(polygons.begin(),polygons.begin()+count,[](const Polygon& a,const Polygon& b){return a.area>b.area;});
+        for(size_t i=0;i<count;++i){
+            const auto& p=polygons[i];
+            unsigned x0=Side,y0=Side,x1=0,y1=0;
+            for(unsigned j=0;j<p.count;++j){
+                const unsigned x=Bin(p.projected[j].x),y=Bin(p.projected[j].y);
+                x0=std::min(x0,x);x1=std::max(x1,x);
+                y0=std::min(y0,y);y1=std::max(y1,y);
+            }
+            for(unsigned y=y0;y<=y1;++y)for(unsigned x=x0;x<=x1;++x)
+                masks[y*Side+x]|=uint64_t{1}<<i;
+        }
+    }
+    bool Hidden(const Rect& r,uint32_t& tests,uint32_t limit)const{
+        if(!count||!(r.left>=-1&&r.right<=1&&r.bottom>=-1&&r.top<=1&&
+           r.left<=r.right&&r.bottom<=r.top&&std::isfinite(r.nearZ)))return false;
+        auto mask=masks[Bin((r.bottom+r.top)*.5f)*Side+Bin((r.left+r.right)*.5f)];
+        while(mask&&tests<limit){
+            const auto index=__builtin_ctzll(mask);mask&=mask-1;
+            ++tests;
+            if(polygons[index].Covers(r))return true;
+        }
+        return false;
+    }
+};
 inline bool OpaquePixels(const uint8_t* rgba,size_t bytes) {
     if(!rgba||bytes==0||bytes%4)return false;
     for(size_t i=3;i<bytes;i+=4)if(rgba[i]!=255)return false;

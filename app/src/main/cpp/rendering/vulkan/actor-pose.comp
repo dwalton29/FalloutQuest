@@ -4,10 +4,13 @@ layout(std430,binding=0) readonly buffer BindVertices { uint bindVertex[]; };
 layout(std430,binding=1) readonly buffer Influences { vec4 influence[]; };
 layout(std430,binding=2) readonly buffer Palette { mat4 bone[]; };
 layout(std430,binding=3) writeonly buffer Result { float posed[]; };
-layout(push_constant) uniform Constants { uint count; uint compact; };
+layout(push_constant) uniform Constants { uint count; uint compact; uint slotBase; };
 void main() {
     uint v=gl_GlobalInvocationID.x;
     if(v>=count)return;
+    // The work list contains each referenced vertex at most once. Its integer
+    // indices fit exactly in float, including for compact NIF input.
+    if(slotBase!=0u)v=uint(influence[slotBase+v/4u][v%4u]);
     vec4 weights=influence[2*v], indices=influence[2*v+1];
     mat4 position=mat4(0), direction=mat4(0);
     float total=0;

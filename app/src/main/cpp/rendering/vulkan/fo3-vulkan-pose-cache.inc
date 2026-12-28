@@ -29,7 +29,7 @@ void CreatePosePipeline(){
     VkDescriptorSetLayoutCreateInfo setInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     setInfo.bindingCount=4;setInfo.pBindings=bindings.data();
     Check(vkCreateDescriptorSetLayout(device,&setInfo,nullptr,&poseSetLayout),"body pose descriptor layout");
-    VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT,0,8};
+    VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT,0,12};
     VkPipelineLayoutCreateInfo layout{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     layout.setLayoutCount=1;layout.pSetLayouts=&poseSetLayout;layout.pushConstantRangeCount=1;layout.pPushConstantRanges=&range;
     Check(vkCreatePipelineLayout(device,&layout,nullptr,&poseLayout),"body pose pipeline layout");
@@ -76,8 +76,10 @@ VkBuffer CacheBody(uint32_t id,const MeshData& mesh){
     const VkDeviceSize bytes=VkDeviceSize(vertices)*72;
     const auto paletteBytes=mesh.bodyPalette.size()*sizeof(fqskin::PaletteRow);
     const auto maxRange=properties.limits.maxStorageBufferRange;
-    if(!vertices||mesh.skin.size!=vertices*32ull||bytes>maxRange||mesh.skin.size>maxRange||paletteBytes>maxRange||
-       (vertices+63)/64>properties.limits.maxComputeWorkGroupCount[0])return VK_NULL_HANDLE;
+    const uint32_t jobs=mesh.sparseCount?mesh.sparseCount:vertices;
+    const auto tail=((mesh.sparseCount+3ull)/4)*16;
+    if(!vertices||jobs>vertices||mesh.skin.size!=vertices*32ull+tail||bytes>maxRange||mesh.skin.size>maxRange||paletteBytes>maxRange||
+       (jobs+63)/64>properties.limits.maxComputeWorkGroupCount[0])return VK_NULL_HANDLE;
     auto& body=bodies[id];
     const auto serial=submissionSerial+1;
     if(body.revision==mesh.poseRevision&&body.streams[body.latest].buffer.buffer){
@@ -119,10 +121,13 @@ VkBuffer CacheBody(uint32_t id,const MeshData& mesh){
         vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_COMPUTE,posePipeline);poseDispatched=true;
     }
     vkCmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_COMPUTE,poseLayout,0,1,&set,0,nullptr);
-    const uint32_t constants[]{vertices,uint32_t(mesh.compact)};
+    const uint32_t constants[]{jobs,uint32_t(mesh.compact),mesh.sparseCount?vertices*2u:0u};
     vkCmdPushConstants(cb,poseLayout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(constants),constants);
-    vkCmdDispatch(cb,(vertices+63)/64,1,1);
+    vkCmdDispatch(cb,(jobs+63)/64,1,1);
     dest.palette=mesh.bodyPalette;body.latest=1-body.latest;body.revision=mesh.poseRevision;body.lastUse=serial;
-    if(fqperf::capture.recording)fqperf::capture.current.bodyPoseVertices+=vertices;
+    if(fqperf::capture.recording){
+        fqperf::capture.current.bodyPoseVertices+=jobs;
+        fqperf::capture.current.poseVerticesSkipped+=vertices-jobs;
+    }
     return dest.buffer.buffer;
 }

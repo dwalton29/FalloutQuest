@@ -58,6 +58,9 @@ class CaptureTests(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             summary.diagnostic_summary(sample)
         self.assertIn('1/2 gameplay frames', out.getvalue())
+        self.assertIn('skipped 8192 duplicate',out.getvalue())
+        self.assertIn('9 stable face draws and 13 cutout draws',out.getvalue())
+        self.assertIn('16/91 tested shapes (8 proven',out.getvalue())
         self.assertIn('190/940 non-adjacent world descriptor lookups',out.getvalue())
         self.assertIn('6.19 ms on frame',out.getvalue())
         self.assertIn('36 read-only completions and 23 transactions',out.getvalue())

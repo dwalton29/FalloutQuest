@@ -4,6 +4,20 @@
 #include <limits>
 using fqdetail::Family;
 int main(){
+    fqdetail::Levels selection;
+    selection.actorPart=fqdetail::ActorPart::Body;
+    selection.exact={0,9};selection.ranges[2]={9,3};
+    selection.indices={0,1,2,0,2,3,1,2,3,0,2,7};
+    assert((fqdetail::PoseSlots(selection,9)==std::vector<uint32_t>{0,1,2,3,7}));
+    selection.indices.back()=9;assert(fqdetail::PoseSlots(selection,9).empty());
+    selection.indices.back()=7;selection.exact={};assert(fqdetail::PoseSlots(selection,9).empty());
+    // The same surface may use cyclic indices, but never reversed winding.
+    const std::vector<uint32_t> source{10,15,22,15,22,10};
+    selection.indices={15,22,10};selection.ranges[2]={0,3};
+    assert(fqdetail::RetainedTriangle(selection,source,0,false));
+    selection.indices={3,4,5};assert(fqdetail::RetainedTriangle(selection,source,0,true));
+    selection.indices={4,3,5};assert(!fqdetail::RetainedTriangle(selection,source,0,true));
+    selection.indices={3,4,6};assert(!fqdetail::RetainedTriangle(selection,source,0,true));
     constexpr unsigned side=17;
     std::vector<float> grid(side*side*15);
     std::vector<uint32_t> corners;

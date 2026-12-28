@@ -82,7 +82,10 @@ bool PackNifVertices(const float* source,size_t count,std::vector<CompactNifVert
     }
     return true;
 }
-struct MeshData {std::vector<fqskin::PaletteRow> bodyPalette;uint32_t paletteTexture=0;uint64_t poseRevision=0;fqdetail::ActorPart actorPart=fqdetail::ActorPart::None;bool compact=false;Buffer vertices,indices,skin,detail;std::array<fqdetail::Range,3> detailRanges{};fqdetail::Range exactActor{};fqdetail::Family family{};uint32_t count=0,stride=0;};
+struct MeshData {
+    std::vector<uint32_t> poseSlots;
+    uint32_t sparseCount=0;
+    std::vector<fqskin::PaletteRow> bodyPalette;uint32_t paletteTexture=0;uint64_t poseRevision=0;fqdetail::ActorPart actorPart=fqdetail::ActorPart::None;bool compact=false;Buffer vertices,indices,skin,detail;std::array<fqdetail::Range,3> detailRanges{};fqdetail::Range exactActor{};fqdetail::Family family{};uint32_t count=0,stride=0;};
 fqdetail::Range MeshDetailRange(const MeshData& mesh,int tier,uint32_t count){
     if(!mesh.detail.buffer||count!=mesh.count)return {};
     for(int i=std::min(tier,2);i>=0;--i)
@@ -1152,7 +1155,7 @@ public:
         VkDescriptorImageInfo info{};
     };
     std::array<WorldImage,512> worldImages{};
-    WorldSet* WorldSlot(const fqrender::DrawState& state,const std::vector<int>& units,WorldSet& key){
+    WorldSet* WorldSlot(const fqrender::DrawState& state,const std::vector<int>& units,WorldSet& key,bool needsSkin){
         const auto& shader=shaders::programs[0];
         if(units.size()!=shader.samplerCount||units.size()>key.bindings.size())return nullptr;
         uint32_t hash=key.range;
@@ -1160,6 +1163,11 @@ public:
             const unsigned unit=unsigned(units[i]);
             if(unit>=state.textures.size())return nullptr;
             key.bindings[i]=shader.samplers[i].cube?state.cubes[unit]:state.textures[unit];
+            // When specialization removes skinning, the posed stream already
+            // contains the pose. Share material sets across actors regardless
+            // of their private palette. All other sampler bindings still match.
+            if(!needsSkin && unit==6 && !std::strcmp(shader.samplers[i].name,"uActorPalette"))
+                key.bindings[i]=0;
             hash=(hash^key.bindings[i])*16777619u;
         }
         return &worldSets[(hash^(hash>>16))&(worldSets.size()-1)];
@@ -1280,13 +1288,19 @@ public:
             ? history->Previous(draw.actorMotion,draw.actorMotion) : nullptr;
         constexpr size_t poseBytes=3*64+64*64;
         const auto* current=prior?history->Current(draw.actorMotion):nullptr;
-        key.inlineActor=current && current->palette.size()==prior->palette.size() && current->deformedPositions.empty() && prior->deformedPositions.empty() && !prior->palette.empty() &&
+        // The split actor fragment runs the original alpha discard before writing
+        // velocity. A stable facial bind stream can use the same position with
+        // both palettes. A changed expression still needs full motion replay.
+        key.inlineActor=current && current->palette.size()==prior->palette.size() &&
+            current->deformedPositions==prior->deformedPositions && !prior->palette.empty() &&
             prior->palette.size()<=64 && cursor+poseBytes+shaders::worldUniformSize+1024*1024<arena.size;
         VkBuffer posed{},previousPosed{};
         if(poseRecording&&opaqueNif&&skinned&&!key.instanced&&!genericShaders&&m.actorPart==fqdetail::ActorPart::Body&&
            m.paletteTexture&&s.textures[6]==m.paletteTexture){
             int skinMode=0;std::memcpy(&skinMode,material.uniforms.data()+p.skinOffset,4);
-            if(skinMode==2)posed=CacheBody(vao,m);
+            // Partial or non-triangle draws cannot assume exact-index coverage.
+            if(skinMode==2&&(!m.sparseCount||(!type&&!first&&!key.strip&&uint32_t(count)==m.count)))
+                posed=CacheBody(vao,m);
             if(posed&&key.inlineActor){
                 previousPosed=PosedFor(bodies.at(vao),prior->palette);
                 if(!previousPosed||current->palette!=m.bodyPalette)posed={};
@@ -1327,7 +1341,7 @@ public:
             const int mode=1;std::memcpy(static_cast<uint8_t*>(arena.mapped)+cursor+p.roundOffset,&mode,4);
         }
         const auto* prev=run.previous;
-        const bool sameTextures=prev && run.pipeline.inlineActor==key.inlineActor && prev->command.program==program &&
+        const bool sameTextures=prev && run.pipeline.skinned==key.skinned && run.pipeline.inlineActor==key.inlineActor && prev->command.program==program &&
             prev->command.state.textures==s.textures && prev->command.state.cubes==s.cubes &&
             pending[prev->materialSlot].units==material.units;
         VkDescriptorSet set=run.set;
@@ -1335,12 +1349,15 @@ public:
         WorldSet* cached=nullptr;
         if(!sameTextures&&kind==0&&opaqueNif){
             lookup.range=uint32_t(uniformBytes);
-            cached=WorldSlot(s,material.units,lookup);
+            cached=WorldSlot(s,material.units,lookup,key.skinned||genericShaders);
             if(cached&&fqperf::capture.recording)++fqperf::capture.current.worldSetLookups;
         }
         if(cached&&cached->batch==drawBatch&&cached->range==lookup.range&&cached->bindings==lookup.bindings){
             set=cached->set;++descriptorHits;
-            if(fqperf::capture.recording)++fqperf::capture.current.worldSetHits;
+            if(fqperf::capture.recording){
+                ++fqperf::capture.current.worldSetHits;
+                if(posed)++fqperf::capture.current.posedSetHits;
+            }
         }else if(!sameTextures){
             drawDescriptor.kind=kind;
             drawDescriptor.uniformBytes=uint32_t(uniformBytes);
@@ -1361,7 +1378,7 @@ public:
                 const int unit=material.units[i];
                 VkSampler chosenSampler=samplerMeta[i].cube?clamped:sampler;
                 if(unit>=0&&unit<16){
-                    const auto& binding=samplerMeta[i].cube?s.cubes[unit]:s.textures[unit];
+                    const auto binding=cached?lookup.bindings[i]:(samplerMeta[i].cube?s.cubes[unit]:s.textures[unit]);
                     auto tex=textures.find(binding);
                     if(tex!=textures.end()){view=tex->second.view;if(tex->second.palette)chosenSampler=nearest;else if(tex->second.repeatT&&tex->second.repeatS)chosenSampler=sampler;else if(tex->second.repeatS)chosenSampler=horizontalRepeat;else if(tex->second.repeatT)chosenSampler=verticalRepeat;else if(tex->second.clamp)chosenSampler=clamped;}
                 }
@@ -1371,7 +1388,7 @@ public:
                     if(name=="uSceneDepth"){view=sceneDepth.view;chosenSampler=nearest;}
                 }
                 if(unit>=0&&unit<16&&!samplerMeta[i].cube) {
-                    auto ui=uiTargets.find(s.textures[unit]);
+                    auto ui=uiTargets.find(cached?lookup.bindings[i]:s.textures[unit]);
                     if(ui!=uiTargets.end()&&ui->second.target.initialized){view=ui->second.sampled;chosenSampler=clamped;}
                 }
                 imageInfo[i]={chosenSampler,view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
@@ -1453,7 +1470,14 @@ public:
         }
         if(posed&&fqperf::capture.recording)fqperf::capture.current.bodyPoseCorners+=corners;
         ++draws;vertices+=corners;
-        if(key.inlineActor)integratedActors.insert(draw.actorMotion);
+        if(key.inlineActor){
+            integratedActors.insert(draw.actorMotion);
+            if(fqperf::capture.recording){
+                auto& f=fqperf::capture.current;
+                f.inlineFaceDraws+=!current->deformedPositions.empty();
+                f.inlineCutoutDraws+=m.actorPart==fqdetail::ActorPart::Cutout;
+            }
+        }
         if(fqperf::capture.recording){
             const size_t bucket=offscreen?3:skinned?2:p.terrain?1:kind==0?0:3;
             fqperf::capture.current.submittedCorners[bucket]+=corners;
@@ -2253,7 +2277,7 @@ bool InitializeWorldProbe(XrInstance instance,XrSystemId system,uint32_t w,uint3
         hooks.uniform=[](uint32_t id,int location,int kind,int size,const void* bytes){renderer->Uniform(id,location,kind,size,bytes);};
         hooks.mesh=[](uint32_t vao,const float* vertices,size_t n,size_t stride,const uint32_t* indices,size_t indexCount,bool opaqueNif){
             try {if(!vao||!vertices||!n)return;auto& r=*renderer;r.DrainDraws();
-                auto& m=r.meshes[vao];r.ForgetBody(vao);m.bodyPalette.clear();m.paletteTexture=0;r.Retire(m.vertices);r.Retire(m.indices);r.Retire(m.detail);m.detailRanges={};m.exactActor={};m.actorPart=fqdetail::ActorPart::None;
+                auto& m=r.meshes[vao];r.ForgetBody(vao);m.bodyPalette.clear();m.poseSlots.clear();m.sparseCount=0;m.paletteTexture=0;r.Retire(m.vertices);r.Retire(m.indices);r.Retire(m.detail);m.detailRanges={};m.exactActor={};m.actorPart=fqdetail::ActorPart::None;
                 m.stride=uint32_t(stride);m.count=uint32_t(indexCount?indexCount:n);
                 std::vector<CompactNifVertex> packed;
                 m.compact=r.compactNifs && opaqueNif && stride==18 && PackNifVertices(vertices,n,packed);
@@ -2267,6 +2291,9 @@ bool InitializeWorldProbe(XrInstance instance,XrSystemId system,uint32_t w,uint3
             if(found==r.meshes.end())return;
             r.DrainDraws();
             auto& mesh=found->second;
+            r.ForgetBody(vao);
+            mesh.sparseCount=0;
+            mesh.poseSlots.clear();
             mesh.actorPart=levels.actorPart;
             if(levels.indices.empty())return;
             Buffer buffer{};
@@ -2277,6 +2304,8 @@ bool InitializeWorldProbe(XrInstance instance,XrSystemId system,uint32_t w,uint3
                 return;
             }
             r.Retire(mesh.detail);mesh.detail=buffer;mesh.detailRanges=levels.ranges;mesh.exactActor=levels.exact;mesh.family=levels.family;
+            if(r.poseEnabled&&!mesh.indices.buffer)
+                mesh.poseSlots=fqdetail::PoseSlots(levels,mesh.count);
         };
         hooks.texture=[](uint32_t id,int w,int h,const uint8_t* rgba,unsigned flags){try{if(w<=0||h<=0||!rgba)return;auto& r=*renderer;r.DrainDraws();auto image=r.UploadTexture(w,h,rgba,false,flags&2,flags&1);r.Retire(r.textures[id]);r.textures[id]=image;}catch(const std::exception& e){Failure(e);}};
         hooks.dynamicMesh=[](uint32_t vao,const float* data,size_t floats){try{
@@ -2294,7 +2323,23 @@ bool InitializeWorldProbe(XrInstance instance,XrSystemId system,uint32_t w,uint3
                 if(rows)std::memcpy(mesh.bodyPalette.data(),palette,rows*sizeof(fqskin::PaletteRow));
                 mesh.paletteTexture=texture;++mesh.poseRevision;
             }
-            if(attributes&&count){r.ForgetBody(vao);auto b=r.UploadBuffer(attributes,count*4,VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|(r.poseEnabled?VK_BUFFER_USAGE_STORAGE_BUFFER_BIT:0));r.Retire(found->second.skin);found->second.skin=b;}
+            if(attributes&&count){
+                r.ForgetBody(vao);
+                auto& mesh=found->second;
+                // Append a vec4-aligned work list after the original vertex attributes.
+                // The vertex input ABI, index buffers and graphics draws stay unchanged.
+                std::vector<float> packed;
+                const bool sparse=!mesh.poseSlots.empty() && count==size_t(mesh.count)*8;
+                if(sparse){
+                    packed.resize(count+((mesh.poseSlots.size()+3)/4)*4);
+                    std::copy_n(attributes,count,packed.begin());
+                    std::copy(mesh.poseSlots.begin(),mesh.poseSlots.end(),packed.begin()+count);
+                }
+                auto b=r.UploadBuffer(sparse?packed.data():attributes,(sparse?packed.size():count)*sizeof(float),
+                    VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|(r.poseEnabled?VK_BUFFER_USAGE_STORAGE_BUFFER_BIT:0));
+                r.Retire(mesh.skin);mesh.skin=b;
+                mesh.sparseCount=sparse?uint32_t(mesh.poseSlots.size()):0;
+            }
             auto paletteImage=r.textures.find(texture);
             if(r.AsyncUploads()&&!r.begun&&paletteImage!=r.textures.end()&&paletteImage->second.palette&&paletteImage->second.width==8&&paletteImage->second.height==rows)
                 r.UpdatePalette(paletteImage->second,palette,rows);

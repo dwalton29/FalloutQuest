@@ -47,6 +47,18 @@ def diagnostic_summary(rows):
         print('No active gameplay frames. Keep the game focused and headset awake during capture.')
         return
     print('\nActive gameplay diagnosis (inclusive scopes; never add parent and child timings):')
+    if 'poseVerticesSkipped' in selected[0]:
+        def total(key):
+            return sum(int(r[key]) for r in selected)
+        print(f'Pose compute skipped {total("poseVerticesSkipped")} duplicate or unused vertices. '
+              f'Posed materials reused {total("posedSetHits")} descriptor sets.')
+        print(f'Inline motion covered {total("inlineFaceDraws")} stable face draws and '
+              f'{total("inlineCutoutDraws")} cutout draws (categories may overlap). '
+              f'Replay reused {total("motionPaletteReuses")} unchanged palettes.')
+        print(f'Stereo occlusion hid {total("stereoHidden")}/{total("stereoTested")} tested shapes '
+              f'({total("wallHidden")} proven by individual walls in both eyes), '
+              f'{total("stereoHiddenCorners")} input corners. '
+              f'Mean check cost was {total("stereoCullUs")/len(selected)/1000:.3f} ms per gameplay frame.')
     if 'gameModePumpUs' in selected[0]:
         lookups=sum(int(r['worldSetLookups']) for r in selected)
         hits=sum(int(r['worldSetHits']) for r in selected)

@@ -9,8 +9,8 @@ void TiledOcclusionGpu(){
     auto mesh=[&](uint32_t id,float l,float r,float b,float t,float z){auto vertices=Quad(false);for(size_t i=0;i<4;++i){vertices[i*18]=(i==0||i==3)?l:r;vertices[i*18+1]=i<2?b:t;vertices[i*18+2]=z;}fqvk::Mesh(id,vertices.data(),4,18,indices,6);};
     fqgl::state.depth.Change(true);fqgl::state.depthWrite.Change(true);fqgl::state.depthFunc.Change(GL_LEQUAL);fqgl::state.blend.Change(false);fqgl::state.cull.Change(false);
     size_t culled=0,retained=0;
-    for(int scenario=0;scenario<5;++scenario){
-        const float seam=.013f,gap=scenario==1?.07f:0;
+    for(int scenario=0;scenario<6;++scenario){
+        const float seam=scenario==5?.52f:.013f,gap=scenario==1?.07f:0;
         const fo3occ::Point panels[2][4]{{{-.9f,-.9f,-.5f},{seam-gap,-.9f,-.5f},{seam-gap,.9f,-.5f},{-.9f,.9f,-.5f}},
             {{seam+gap,-.9f,scenario==2?.8f:-.4f},{.9f,-.9f,scenario==2?.8f:-.4f},{.9f,.9f,scenario==2?.8f:-.4f},{seam+gap,.9f,scenario==2?.8f:-.4f}}};
         mesh(61,-.22f,.22f,-.15f,.15f,.5f);
@@ -18,12 +18,15 @@ void TiledOcclusionGpu(){
         float cameras[2][16]{{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1},{1,0,0,0,0,1,0,0,0,0,1,0,.08f,0,0,1}};
         if(scenario==3)cameras[1][12]=.8f;
         if(scenario==4)for(auto& camera:cameras){camera[0]=camera[5]=std::cos(.37f);camera[1]=std::sin(.37f);camera[4]=-std::sin(.37f);}
-        fo3occ::TiledBuffer occlusion[2];bool hidden=true;
-        for(size_t eye=0;eye<2;++eye){for(const auto& panel:panels){fo3occ::Polygon p;assert(fo3occ::ProjectPolygon(cameras[eye],panel,4,false,false,p));occlusion[eye].Add(p);}
+        fo3occ::TiledBuffer occlusion[2];fo3occ::ScreenBins walls[2];bool hidden=true;
+        for(size_t eye=0;eye<2;++eye){for(const auto& panel:panels){fo3occ::Polygon p;assert(fo3occ::ProjectPolygon(cameras[eye],panel,4,false,false,p));occlusion[eye].Add(p);walls[eye].Add(p);}
+            walls[eye].Build();
             fo3occ::Rect bounds;uint32_t tests=0;
-            hidden&=fo3occ::ProjectBounds(cameras[eye],{-.22f,.22f,-.15f,.15f,.5f,.5f},bounds)&&occlusion[eye].Hidden(bounds,tests,40000);
+            hidden&=fo3occ::ProjectBounds(cameras[eye],{-.22f,.22f,-.15f,.15f,.5f,.5f},bounds)&&
+                (walls[eye].Hidden(bounds,tests,40000)||occlusion[eye].Hidden(bounds,tests,40000));
+            if(scenario==5)assert(walls[eye].Hidden(bounds,tests,40000));
         }
-        if(scenario==0||scenario==4){assert(hidden);++culled;}else{assert(!hidden);++retained;}
+        if(scenario==0||scenario==4||scenario==5){assert(hidden);++culled;}else{assert(!hidden);++retained;}
         std::vector<uint16_t> reference;std::vector<float> referenceDepth;
         for(bool enabled:{false,true}){
             const float eye[]{0,0,2};assert(fqvk::BeginWorldProbe(cameras[0],cameras[1],eye,eye));

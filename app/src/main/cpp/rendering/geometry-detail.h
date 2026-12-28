@@ -18,6 +18,54 @@ struct Levels {
     ActorPart actorPart=ActorPart::None;
 };
 
+// A full-detail wall can lose triangles to simplification. Only use a
+// triangle for occlusion if every generated level retains its winding.
+inline bool RetainedTriangle(const Levels& levels,const std::vector<uint32_t>& source,
+                             size_t first,bool expanded){
+    if(first>=source.size()||source.size()-first<3)return false;
+    for(const auto range:levels.ranges){
+        if(!range.count)continue;
+        if(range.first>levels.indices.size()||range.count>levels.indices.size()-range.first||range.count%3)return false;
+        bool found=false;
+        for(size_t i=range.first;i<size_t(range.first)+range.count;i+=3){
+            auto at=[&](size_t k){
+                const auto v=levels.indices[i+k];
+                return expanded?(v<source.size()?source[v]:UINT32_MAX):v;
+            };
+            const auto a=at(0),b=at(1),c=at(2);
+            const auto u=source[first],v=source[first+1],w=source[first+2];
+            if((a==u&&b==v&&c==w)||(a==v&&b==w&&c==u)||(a==w&&b==u&&c==v)){found=true;break;}
+        }
+        if(!found)return false;
+    }
+    return true;
+}
+
+// The pose buffer is shared by colour, velocity and future LOD transitions.
+// Compute the union once at mesh registration. Preserve original slot numbers,
+// including splits at seams. No exact index range means a dense fallback.
+inline std::vector<uint32_t> PoseSlots(const Levels& levels,uint32_t vertices) {
+    if(levels.actorPart!=ActorPart::Body || !vertices || vertices>0x1000000u ||
+       levels.exact.count!=vertices || levels.indices.size()<vertices)return {};
+    std::vector<unsigned char> seen(vertices);
+    auto include=[&](Range r){
+        if(!r.count)return true;
+        if(r.first>levels.indices.size() || r.count>levels.indices.size()-r.first)return false;
+        for(size_t i=r.first;i<size_t(r.first)+r.count;++i){
+            const auto v=levels.indices[i];
+            if(v>=vertices)return false;
+            seen[v]=1;
+        }
+        return true;
+    };
+    if(!include(levels.exact))return {};
+    for(const auto& range:levels.ranges)if(!include(range))return {};
+    std::vector<uint32_t> slots;
+    for(uint32_t i=0;i<vertices;++i)if(seen[i])slots.push_back(i);
+    if(slots.size()*8>size_t(vertices)*7)return {};
+    return slots;
+}
+
 // Reuse full-detail actor corners only when both the NIF source vertex
 // (skin/morph identity) and all submitted vertex attributes match.
 void AppendExactActorIndices(Levels&,const std::vector<float>&,const std::vector<uint32_t>&);

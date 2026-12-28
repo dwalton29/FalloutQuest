@@ -1249,6 +1249,8 @@ bool Q2017TryReuseSharedGeometry(GpuObject& gpu) {
     gpu.vbo = shared.vbo;
     gpu.q236IndexBuffer=shared.q236IndexBuffer;
     gpu.q2017SharedGeometry = true;
+    // The owner's simplifier can select different triangles at another scale.
+    gpu.occluders.reset();
     ++shared.refs;
     ++gQ2017SharedHits;
     gQ2017SharedAvoidedBytes +=
@@ -1290,6 +1292,7 @@ void Q2017PublishSharedGeometry(GpuObject& gpu) {
                 std::copy(relative, relative + 16,
                           gpu.q2017RelativeMatrix);
                 gpu.q2017SharedGeometry = true;
+                gpu.occluders.reset();
                 ++shared.refs;
                 ++gQ2017SharedHits;
                 return;
@@ -2602,7 +2605,7 @@ void Q241PrepareOccluders(CpuObject& cpu,float cx,float cy,float cz) {
     const auto& type=cpu.placement.baseRecordType;
     if((type!="STAT"&&type!="SCOL")||cpu.mesh.skinned||cpu.mesh.alphaBlend||
        cpu.mesh.alphaTest||cpu.mesh.alpha<1.f)return;
-    struct Candidate {float size=0;fo3occ::Triangle triangle;};
+    struct Candidate {float size=0;fo3occ::Triangle triangle;size_t first=0;};
     std::array<Candidate,16> best{};
     size_t count=0;
     for(size_t i=0;i+2<cpu.mesh.indices.size();i+=3) {
@@ -2621,12 +2624,19 @@ void Q241PrepareOccluders(CpuObject& cpu,float cx,float cy,float cz) {
         const float x=uy*vz-uz*vy,y=uz*vx-ux*vz,z=ux*vy-uy*vx;
         const float size=x*x+y*y+z*z;
         if(!std::isfinite(size)||size<16.f)continue;
-        if(count<best.size())best[count++]={size,t};
+        if(count<best.size())best[count++]={size,t,i};
         else {
             auto it=std::min_element(best.begin(),best.end(),[](const auto& l,const auto& r){return l.size<r.size;});
-            if(size>it->size)*it={size,t};
+            if(size>it->size)*it={size,t,i};
         }
     }
+#ifdef FQ_ENABLE_VULKAN
+    size_t kept=0;
+    for(size_t i=0;i<count;++i)
+        if(fqdetail::RetainedTriangle(cpu.geometryLevels,cpu.mesh.indices,best[i].first,!cpu.q236IndexedPrepared))
+            best[kept++]=best[i];
+    count=kept;
+#endif
     cpu.occluders.reserve(count);
     std::array<bool,16> merged{};
     for(size_t i=0;i<count;++i) {
@@ -2644,7 +2654,6 @@ bool PrepareExpandedVertexStreamQ1960(
     constexpr size_t FLOATS_PER_VERTEX = 18u;
     if (cpu.q1960ExpandedReady && !cpu.q1960ExpandedVertices.empty())
         return true;
-    Q241PrepareOccluders(cpu,centerX,centerY,floorZ);
 #ifdef FQ_ENABLE_VULKAN
     auto prepareDetail=[&]{
         const auto& type=cpu.placement.baseRecordType;
@@ -2662,6 +2671,7 @@ bool PrepareExpandedVertexStreamQ1960(
 #ifdef FQ_ENABLE_VULKAN
         prepareDetail();
 #endif
+        Q241PrepareOccluders(cpu,centerX,centerY,floorZ);
         return true;
     }
     cpu.q236IndexedPrepared=false;
@@ -2715,6 +2725,7 @@ bool PrepareExpandedVertexStreamQ1960(
 #ifdef FQ_ENABLE_VULKAN
     prepareDetail();
 #endif
+    Q241PrepareOccluders(cpu,centerX,centerY,floorZ);
     cpu.q1960ExpandedReady = true;
     cpu.q1960MinX = objectMinimum.x; cpu.q1960MaxX = objectMaximum.x;
     cpu.q1960MinY = objectMinimum.y; cpu.q1960MaxY = objectMaximum.y;
@@ -8251,9 +8262,10 @@ void DrawSceneObject(const GpuObject& object, bool environmentPassQ2050 = false,
     }
 #ifdef FQ_ENABLE_VULKAN
     if(fqmotion::eye.collecting && object.q230NpcActor && object.skinMode &&
-       !object.physicalWeapon && !object.alphaBlend && !object.alphaTest && !object.decalQ1170 &&
+       !object.physicalWeapon && !object.alphaBlend && !object.decalQ1170 &&
+       object.zBufferTestQ1200 && object.zBufferWriteQ1200 &&
        !environmentPassQ2050 && !gWaterReflectionPassQ2090 && placement.kind==fqspacewarp::PlacementKind::Scene &&
-       !headClearance && object.motionShape && object.motionShape->deformedPositions.empty()) {
+       !headClearance && object.motionShape) {
         if(!object.motionIdentity)object.motionIdentity=++fqmotion::nextIdentity;
         fqrender::actorMotionIdentity=object.motionIdentity;
     }
@@ -14689,6 +14701,12 @@ void RenderScene(const float* mvp) {
         glBlendFunc(Q1150BlendFactor(object.alphaSourceBlend, true),
                     Q1150BlendFactor(object.alphaDestBlend, false));
         DrawSceneObject(object);
+    }
+    if(fqperf::capture.recording&&!gWaterReflectionPassQ2090&&q241::frame==gStereoFrame){
+        auto& f=fqperf::capture.current;
+        f.stereoTested=q241::tested;f.stereoHidden=q241::hidden;
+        f.wallHidden=q241::wallHidden;f.stereoHiddenCorners=q241::hiddenCorners;
+        f.stereoCullUs=uint64_t(q241::buildUs+q241::testUs);
     }
     fo3addonrenderer::DrawAddons();
     fo3worldfx::Draw(mvp);

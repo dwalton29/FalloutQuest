@@ -13,6 +13,14 @@ int main() {
     assert(ProjectBounds(identity,{-.1f,.1f,-.1f,.1f,.4f,.5f},behind));
     assert(polygon.Covers(behind));
     Rect inFront;
+    ScreenBins bins;
+    bins.Add(polygon);bins.Build();
+    uint32_t steps=0;
+    assert(!bins.Hidden(behind,steps,0));
+    assert(bins.Hidden(behind,steps,10));
+    assert(!bins.Hidden({-.95f,.1f,-.2f,.2f,.4f},steps,10));
+    assert(!bins.Hidden({-.1f,.1f,-.2f,.2f,-.6f},steps,10));
+    bins.Clear();assert(!bins.Hidden(behind,steps,10));
     assert(ProjectBounds(identity,{-.1f,.1f,-.1f,.1f,-.8f,-.7f},inFront));
     assert(!polygon.Covers(inFront));
     Rect crossing=behind;crossing.right=.901f;assert(!polygon.Covers(crossing));

@@ -176,7 +176,9 @@ std::vector<PreparedMotion> PrepareMotion(const fqmotion::Capture& capture) {
             if(bytes>fqspacewarp::History::MaxHistoryBytes||cursor+bytes>arena.size)continue;
             previousOffset=cursor;std::memcpy(static_cast<uint8_t*>(arena.mapped)+cursor,previous->deformedPositions.data(),bytes);cursor+=bytes;motionUploads+=bytes;
         }
-        if(draw.skinMode==2&&!draw.alphaTest&&shape->deformedPositions.empty()&&previous->deformedPositions.empty()){
+        if(draw.skinMode==2&&!draw.alphaTest&&
+           (!mesh->second.sparseCount||(!draw.indexed&&uint32_t(draw.count)==mesh->second.count))&&
+           shape->deformedPositions.empty()&&previous->deformedPositions.empty()){
             const auto cache=bodies.find(draw.mesh);
             if(cache!=bodies.end()&&cache->second.lastUse==submissionSerial+1){
                 auto currentStream=PosedFor(cache->second,shape->palette);
@@ -189,6 +191,13 @@ std::vector<PreparedMotion> PrepareMotion(const fqmotion::Capture& capture) {
         }
         if(draw.skinMode){
             if(!mesh->second.skin.buffer||!textures.count(draw.paletteTexture)||previous->palette.empty()||previous->palette.size()!=shape->palette.size())continue;
+            // Replaying an unchanged skeleton still needs both view/model
+            // transforms, but the existing palette serves both samples.
+            if(previous->palette==shape->palette){
+                prepared.push_back({&draw,shape,previous,textures.at(draw.paletteTexture).view,previousOffset});
+                if(fqperf::capture.recording)++fqperf::capture.current.motionPaletteReuses;
+                continue;
+            }
             auto& pose=motionPoses[draw.identity];const auto bytes=previous->palette.size()*sizeof(fqskin::PaletteRow);
             const auto old=size_t(pose.palette.height)*sizeof(fqskin::PaletteRow);
             if(bytes>fqspacewarp::History::MaxHistoryBytes||motionPoseBytes-old+bytes>fqspacewarp::History::MaxHistoryBytes)continue;

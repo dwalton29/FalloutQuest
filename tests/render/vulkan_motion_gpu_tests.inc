@@ -164,9 +164,26 @@ void NativeMotion(bool srgb=false,bool densityEmulation=false,bool sceneVelocity
         bodySkin.insert(bodySkin.end(),{1,0,0,0,0,0,0,0});
         if(x<12&&y<12){const uint32_t i=y*13+x;bodyIndices.insert(bodyIndices.end(),{i,i+1,i+14,i,i+14,i+13});}
     }
-    fqvk::Mesh(71,bodyQuad.data(),bodyQuad.size()/18,18,bodyIndices.data(),bodyIndices.size(),srgb);
-    fqdetail::Levels bodyLevels;bodyLevels.actorPart=fqdetail::ActorPart::Body;fqvk::Detail(71,bodyLevels);
+    fqdetail::Levels bodyLevels;bodyLevels.actorPart=fqdetail::ActorPart::Body;
+    // Exercise both compact sparse and dense poses against identical motion
+    // expectations. The last referenced slot is beyond the dispatch count.
+    if(srgb){
+        std::vector<float> vertices,weights;
+        std::vector<uint32_t> first(bodyQuad.size()/18,UINT32_MAX);
+        for(uint32_t i:bodyIndices){
+            if(first[i]==UINT32_MAX)first[i]=uint32_t(vertices.size()/18);
+            bodyLevels.indices.push_back(first[i]);
+            vertices.insert(vertices.end(),bodyQuad.begin()+18*i,bodyQuad.begin()+18*(i+1));
+            weights.insert(weights.end(),bodySkin.begin()+8*i,bodySkin.begin()+8*(i+1));
+        }
+        bodyLevels.exact={0,uint32_t(bodyIndices.size())};
+        bodyLevels.family=fqdetail::Family::Actor;
+        bodyQuad.swap(vertices);bodySkin.swap(weights);
+    }
+    fqvk::Mesh(71,bodyQuad.data(),bodyQuad.size()/18,18,srgb?nullptr:bodyIndices.data(),srgb?0:bodyIndices.size(),srgb);
+    fqvk::Detail(71,bodyLevels);
     fqvk::Skin(71,72,bodySkin.data(),bodySkin.size(),identity.data(),1);
+    assert(r.meshes.at(71).sparseCount==(srgb?169u:0u));
     fqgl::state.texture2d[6].Change(72);fqgl::state.texture2d[0].Change(22);
     fqgl::state.depth.Change(true);fqgl::state.depthWrite.Change(true);fqgl::state.depthFunc.Change(GL_LEQUAL);fqgl::state.cull.Change(false);fqgl::state.blend.Change(false);
     auto projection=fqskin::Identity();const float near=.04f,far=125000.f/70;
@@ -182,11 +199,11 @@ void NativeMotion(bool srgb=false,bool densityEmulation=false,bool sceneVelocity
     auto currentBody=oldBody;currentBody.model[12]+=4.84f/36;
     bodyFrame.serial=3;bodyFrame.displayTime=3*27777778;bodyFrame.viewProjection={vp(currentBody.model[12]-halfIpd),vp(currentBody.model[12]+halfIpd)};
     assert(bodyHistory.Begin(bodyFrame));auto& bodyCapture=fqmotion::eye;bodyCapture.Begin(bodyHistory);bodyCapture.Main();
-    fqmotion::Draw bodyDraw;bodyDraw.identity=71;bodyDraw.mesh=71;bodyDraw.vbo=71;bodyDraw.vertices=int(bodyQuad.size()/18);bodyDraw.count=int(bodyIndices.size());bodyDraw.indexed=true;bodyDraw.cull=false;bodyDraw.skinMode=2;bodyDraw.paletteTexture=72;assert(bodyCapture.Record(bodyDraw,currentBody));
+    fqmotion::Draw bodyDraw;bodyDraw.identity=71;bodyDraw.mesh=71;bodyDraw.vbo=71;bodyDraw.vertices=int(bodyQuad.size()/18);bodyDraw.count=int(bodyIndices.size());bodyDraw.indexed=!srgb;bodyDraw.cull=false;bodyDraw.skinMode=2;bodyDraw.paletteTexture=72;assert(bodyCapture.Record(bodyDraw,currentBody));
     Set(70,"uObjectTransformQ2017",{1,0,0,0,0,1,0,0,0,0,1,0,currentBody.model[12],0,0,1});
     assert(fqvk::BeginWorldProbe(bodyFrame.viewProjection[0].data(),bodyFrame.viewProjection[1].data(),eye,eye,false,nullptr,true));
     fqrender::actorMotionIdentity=71;
-    Submit(70,71,GL_TRIANGLES,0,int(bodyIndices.size()),GL_UNSIGNED_INT,0,1);
+    Submit(70,71,GL_TRIANGLES,0,int(bodyIndices.size()),srgb?0u:GL_UNSIGNED_INT,0,1);
     fqrender::actorMotionIdentity=0;
     std::array<fqspacewarp::Coverage,2> bodyCoverage{};fqvk::PostProcess({});fqvk::QueueSpacewarp(bodyCapture,bodyCoverage);
     std::array<XrView,2> bodyViews{};std::array<XrCompositionLayerProjectionView,2> bodyOutput{};
@@ -216,7 +233,7 @@ void NativeMotion(bool srgb=false,bool densityEmulation=false,bool sceneVelocity
         assert(bodyHistory.Begin(bodyFrame));bodyCapture.Begin(bodyHistory);bodyCapture.Main();
         assert(bodyCapture.Record(bodyDraw,currentBody));
         assert(fqvk::BeginWorldProbe(bodyFrame.viewProjection[0].data(),bodyFrame.viewProjection[1].data(),eye,eye,false,nullptr,true));
-        fqrender::actorMotionIdentity=71;Submit(70,71,GL_TRIANGLES,0,int(bodyIndices.size()),GL_UNSIGNED_INT,0,1);fqrender::actorMotionIdentity=0;
+        fqrender::actorMotionIdentity=71;Submit(70,71,GL_TRIANGLES,0,int(bodyIndices.size()),srgb?0u:GL_UNSIGNED_INT,0,1);fqrender::actorMotionIdentity=0;
         fqvk::PostProcess({});fqvk::QueueSpacewarp(bodyCapture,bodyCoverage);
         assert(fqvk::PresentGameplay(bodyViews.data(),bodyOutput.data(),near,far));
         assert(r.poseDispatched==(frame==4));assert(r.inlineMotionCount==size_t(sceneVelocity));
@@ -239,6 +256,8 @@ void NativeMotion(bool srgb=false,bool densityEmulation=false,bool sceneVelocity
     for(unsigned a=0;a<2;++a){
         auto& actor=actors[a];
         actor.geometry=81+a;
+        if(!srgb&&sceneVelocity)for(size_t i=0;i<bodyQuad.size();i+=18)
+            actor.deformedPositions.insert(actor.deformedPositions.end(),bodyQuad.begin()+i,bodyQuad.begin()+i+3);
         actor.model[12]=a?.20f:-.20f;
         actor.model[14]=a?.10f:0;
         actor.palette={identity};
@@ -259,11 +278,11 @@ void NativeMotion(bool srgb=false,bool densityEmulation=false,bool sceneVelocity
         assert(bodyCapture.Record(bodyDraw,actor));
         Set(70,"uObjectTransformQ2017",{1,0,0,0,0,1,0,0,0,0,1,0,actor.model[12],0,actor.model[14],1});
         fqrender::actorMotionIdentity=actor.geometry;
-        Submit(70,71,GL_TRIANGLES,0,int(bodyIndices.size()),GL_UNSIGNED_INT,0,1);
+        Submit(70,71,GL_TRIANGLES,0,int(bodyIndices.size()),srgb?0u:GL_UNSIGNED_INT,0,1);
     }
     fqrender::actorMotionIdentity=0;
     Set(70,"uObjectTransformQ2017",{.12f,0,0,0,0,1,0,0,0,0,1,0,0,0,.3f,1});
-    Submit(70,71,GL_TRIANGLES,0,int(bodyIndices.size()),GL_UNSIGNED_INT,0,1);
+    Submit(70,71,GL_TRIANGLES,0,int(bodyIndices.size()),srgb?0u:GL_UNSIGNED_INT,0,1);
     fqvk::PostProcess({});fqvk::QueueSpacewarp(bodyCapture,bodyCoverage);
     assert(fqvk::PresentGameplay(bodyViews.data(),bodyOutput.data(),near,far));
     assert(r.inlineMotionCount==(sceneVelocity?2u:0u));

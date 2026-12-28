@@ -22,7 +22,7 @@ struct GpuObject {
     bool q2025LandscapeRock=false,q2025VisibleWhenDistant=false;
     bool stencilDrawModePresent=false;int stencilDrawMode=0;
     uint32_t refFormId=0;uint32_t vertexCount=9000;
-    bool live=true;
+    bool live=true,scriptVisible=true,scriptAnimated=false;
 };
 uint64_t gStereoFrame=1;
 float gStereoMvp[2][16]{{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1},
@@ -33,6 +33,7 @@ struct Publication {uint64_t rev=1;uint64_t Revision()const{return rev;}}gFo3Vis
 struct Environment {bool interior=false;}gFo3Environment;
 struct Session {struct Player {bool IsCollected(uint32_t)const{return false;}}player;};
 Session* gPlayerSession=nullptr;
+bool Fo3WorldReferenceHidden(uint32_t ref){return gPlayerSession&&gPlayerSession->player.IsCollected(ref);}
 bool gQ2021PlayerSceneValid=false;
 float gQ2021PlayerSceneX=0,gQ2021PlayerSceneZ=0;
 float Q2025_ROCK_FADE_START_M=146,Q2021_DETAIL_FADE_START_M=87;
@@ -57,6 +58,7 @@ int main() {
     gOccluderFrameOrder.push_back(&gObjects[0]);
     q241::Prepare();assert(q241::active);
     assert(Q241Hidden(gObjects[1]));
+    assert(q241::wallHidden==1);
     assert(!Q241Hidden(gObjects[0])); // Never use a blocker to hide itself.
     const auto tests=q241::tests;
     assert(Q241Hidden(gObjects[1]));assert(q241::tests==tests); // Shared stereo/batch cache.
@@ -72,6 +74,10 @@ int main() {
     gStereoMvp[1][12]=0;++gFo3VisualPublication.rev;
     gObjects[0].live=false;q241::cooldown=0;q241::Prepare();
     assert(!Q241Hidden(gObjects[1]));
+    gObjects[0].live=true;gObjects[0].scriptVisible=false;
+    ++gFo3VisualPublication.rev;q241::Prepare();assert(!Q241Hidden(gObjects[1]));
+    gObjects[0].scriptVisible=true;gObjects[0].scriptAnimated=true;
+    ++gFo3VisualPublication.rev;q241::Prepare();assert(!Q241Hidden(gObjects[1]));
     // A missed/empty scene causes a bounded retry delay, never historical culls.
     ++gStereoFrame;q241::Prepare();assert(q241::cooldown>0);assert(!q241::active);
     // Interior and unknown stereo cameras retain normal rendering.
