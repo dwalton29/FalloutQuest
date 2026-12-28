@@ -47,6 +47,17 @@ def diagnostic_summary(rows):
         print('No active gameplay frames. Keep the game focused and headset awake during capture.')
         return
     print('\nActive gameplay diagnosis (inclusive scopes; never add parent and child timings):')
+    if 'npcRoamSearches' in selected[0]:
+        searches=sum(int(r['npcRoamSearches']) for r in selected)
+        visited=sum(int(r['npcRoamVisited']) for r in selected)
+        skipped=sum(int(r['npcRoamSkipped']) for r in selected)
+        elapsed=sum(int(r['npcRoamUs']) for r in selected)
+        sleeps=sum(int(r['ragdollBoundedSleeps']) for r in selected)
+        refs=sorted({f"{int(r['ragdollSleepRef']):08X}" for r in selected if int(r['ragdollSleepRef'])})
+        print(f'Roaming skipped {skipped}/{visited} destination tests in {searches} searches '
+              f'({elapsed/1000/max(1,searches):.3f} ms per search).')
+        print(f'Ragdoll sleep events after bounded jitter = {sleeps}. '
+              f'Last reference per affected frame (unique) {", ".join(refs) if refs else "none"}.')
     if 'poseVerticesSkipped' in selected[0]:
         def total(key):
             return sum(int(r[key]) for r in selected)

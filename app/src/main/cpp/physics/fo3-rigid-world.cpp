@@ -38,6 +38,7 @@ struct SurfaceQuery:btTriangleCallback {
 };
 struct Entry {
     bool selectiveSweep=false, debris=false, supported=false;
+    bool staticSupport=false,externalContact=false;
     float quietSeconds=0;
     btTransform restPose=btTransform::getIdentity();
     float sweepRadius=0, discreteTravelLimit=.008f;
@@ -140,7 +141,16 @@ struct World::Impl {
     Dynamics world{&dispatcher,&broad,&solver,&config};
     std::unordered_map<uint64_t,Entry> statics,bodies;
     struct Grip {uint64_t id=0;btTransform anchor,offset,target;btVector3 carryVelocity{0,0,0};std::unique_ptr<btGeneric6DofSpring2Constraint> constraint;};
-    struct Ragdoll {float quietSeconds=0;std::vector<btTransform> restPose;std::vector<uint64_t> bodies;std::vector<std::unique_ptr<btTypedConstraint>> joints;};
+    struct Ragdoll {
+        float quietSeconds=0,boundedSeconds=0;
+        std::vector<btTransform> restPose,boundedPose;
+        std::vector<uint64_t> bodies;
+        std::vector<std::unique_ptr<btTypedConstraint>> joints;
+        void ResetRest(){
+            quietSeconds=boundedSeconds=0;
+            restPose.clear();boundedPose.clear();
+        }
+    };
     std::unordered_map<uint32_t,Ragdoll> ragdolls;
     std::vector<uint32_t> activeRagdolls;
 
@@ -443,7 +453,7 @@ void World::MoveHeld(const M& previousApp,const M& currentApp,float seconds){
         impl->world.updateSingleAabb(&body);body.activate(true);
     }
 }
-void World::SleepRagdoll(uint32_t actor){auto i=impl->ragdolls.find(actor);if(i==impl->ragdolls.end())return;i->second.quietSeconds=0;i->second.restPose.clear();for(auto id:i->second.bodies){auto& b=*impl->bodies.at(id).body;b.setLinearVelocity({0,0,0});b.setAngularVelocity({0,0,0});b.forceActivationState(ISLAND_SLEEPING);}}
+void World::SleepRagdoll(uint32_t actor){auto i=impl->ragdolls.find(actor);if(i==impl->ragdolls.end())return;i->second.ResetRest();for(auto id:i->second.bodies){auto& b=*impl->bodies.at(id).body;b.setLinearVelocity({0,0,0});b.setAngularVelocity({0,0,0});b.forceActivationState(ISLAND_SLEEPING);}}
 bool World::RagdollRoot(uint32_t actor,V& position,V& velocity)const{
  const auto rig=impl->ragdolls.find(actor);
  if(rig==impl->ragdolls.end())return false;
@@ -499,7 +509,7 @@ bool World::RecoverRagdollBelowWorld(uint32_t actor,const V& anchor){
   body.setLinearVelocity({0,0,0});body.setAngularVelocity({0,0,0});body.clearForces();
   body.activate(true);impl->world.updateSingleAabb(&body);
  }
- rig->second.restPose.clear();rig->second.quietSeconds=0;return true;
+ rig->second.ResetRest();return true;
 }
 bool World::RagdollSleeping(uint32_t actor)const{
  const auto i=impl->ragdolls.find(actor);if(i==impl->ragdolls.end())return false;
@@ -524,6 +534,7 @@ bool World::RagdollPose(uint32_t actor,std::vector<M>& bones,bool* sleeping,std:
 bool World::SetRagdollMotion(uint32_t actor,const std::vector<V>& linear,const std::vector<V>& angular){
  const auto i=impl->ragdolls.find(actor);if(i==impl->ragdolls.end()||linear.size()!=i->second.bodies.size()||angular.size()!=linear.size())return false;
  for(size_t n=0;n<linear.size();++n)if(!Finite(linear[n])||!Finite(angular[n]))return false;
+ i->second.ResetRest(); // A restored or pushed rig must earn rest again.
  for(size_t n=0;n<linear.size();++n){auto& body=*impl->bodies.at(i->second.bodies[n]).body;body.setLinearVelocity(B(linear[n]));body.setAngularVelocity(B(angular[n]));body.activate(true);}return true;
 }
 bool World::AddRagdoll(uint32_t actor,const fo3rag::Definition& asset,const std::vector<M>& poses,float scale,const V& velocity,const std::vector<float>& bodyScales){
@@ -674,7 +685,10 @@ void World::Step(float seconds){
         // after two seconds of external support and bounded limb displacement.
         const bool awakeDebris=std::any_of(previous.begin(),previous.end(),[](const auto& item){return item.first->debris;});
         if(!active.empty()||awakeDebris){
-            for(auto& row:impl->bodies)row.second.supported=false;
+            for(auto& row:impl->bodies){
+                auto& e=row.second;
+                e.supported=e.staticSupport=e.externalContact=false;
+            }
             for(int i=0;i<impl->dispatcher.getNumManifolds();++i){
                 const auto* manifold=impl->dispatcher.getManifoldByIndexInternal(i);
                 const auto* a=manifold->getBody0();const auto* b=manifold->getBody1();
@@ -683,8 +697,17 @@ void World::Step(float seconds){
                 for(int j=0;j<manifold->getNumContacts();++j){
                     const auto& point=manifold->getContactPoint(j);
                     if(point.getDistance()>=.005f)continue;
-                    if(point.m_normalWorldOnB.y()>.3f && a->getUserPointer())static_cast<Entry*>(a->getUserPointer())->supported=true;
-                    if(point.m_normalWorldOnB.y()<-.3f && b->getUserPointer())static_cast<Entry*>(b->getUserPointer())->supported=true;
+                    auto contact=[](const btCollisionObject* object,const btCollisionObject* other,bool supporting){
+                        auto* entry=static_cast<Entry*>(object->getUserPointer());
+                        if(!entry)return;
+                        entry->supported|=supporting;
+                        if(!entry->ragdollActor)return;
+                        const bool fixed=other->isStaticObject()&&!other->isKinematicObject();
+                        entry->staticSupport|=supporting&&fixed;
+                        entry->externalContact|=!fixed&&other->isActive();
+                    };
+                    contact(a,b,point.m_normalWorldOnB.y()>.3f);
+                    contact(b,a,point.m_normalWorldOnB.y()<-.3f);
                 }
             }
             for(const auto& item:previous){
@@ -718,10 +741,24 @@ void World::Step(float seconds){
                 auto& rag=impl->ragdolls.at(actor);
                 const bool reset=rag.restPose.empty();
                 if(reset)rag.restPose.resize(rag.bodies.size());
-                bool settled=!reset,supported=false;
+                // Keep the strict rest test. In parallel measure a longer,
+                // fixed window for joint jitter against static scenery.
+                // Never follow a drifting pose by moving the window each tick.
+                bool settled=!reset,supported=false,fixed=false,disturbed=false;
+                bool bounded=!rag.boundedPose.empty();
                 for(size_t i=0;i<rag.bodies.size();++i){
                     const auto& e=impl->bodies.at(rag.bodies[i]);const auto& pose=e.body->getWorldTransform();
                     supported|=e.supported;
+                    fixed|=e.staticSupport;
+                    disturbed|=e.externalContact||&e==left||&e==right;
+                    if(bounded){
+                        const auto& anchor=rag.boundedPose[i];
+                        const float travel=(pose.getOrigin()-anchor.getOrigin()).length();
+                        const float turn=pose.getRotation().angleShortestPath(anchor.getRotation())*e.ragdollRadius;
+                        // Metres. Keep the root tight and allow distal joint
+                        // chatter only while every link remains in its envelope.
+                        bounded=travel<=(i==0?.018f:.045f)&&travel+turn<=.065f;
+                    }
                     if(!reset && ((pose.getOrigin()-rag.restPose[i].getOrigin()).length()+
                        pose.getRotation().angleShortestPath(rag.restPose[i].getRotation())*e.ragdollRadius>.018f))settled=false;
                 }
@@ -734,7 +771,21 @@ void World::Step(float seconds){
                     for(size_t i=0;i<rag.bodies.size();++i)rag.restPose[i]=impl->bodies.at(rag.bodies[i]).body->getWorldTransform();
                     rag.quietSeconds=0;
                 }else rag.quietSeconds+=dt;
+                if(!fixed||disturbed){
+                    rag.boundedPose.clear();rag.boundedSeconds=0;
+                }else if(!bounded){
+                    rag.boundedPose.resize(rag.bodies.size());
+                    for(size_t i=0;i<rag.bodies.size();++i)
+                        rag.boundedPose[i]=impl->bodies.at(rag.bodies[i]).body->getWorldTransform();
+                    rag.boundedSeconds=0;
+                }else rag.boundedSeconds+=dt;
                 if(rag.quietSeconds>=2)SleepRagdoll(actor);
+                else if(rag.boundedSeconds>=2.5f){
+                    if(fqperf::capture.recording){
+                        ++frame.ragdollBoundedSleeps;frame.ragdollSleepRef=actor;
+                    }
+                    SleepRagdoll(actor);
+                }
             }
         }
 

@@ -292,6 +292,7 @@ static std::mutex gQ230NpcXtelMutex;
 static std::shared_ptr<const fo3xtel::Index> Q230NpcXtelIndex(){
   return std::atomic_load(&gQ230NpcXtelIndex);
 }
+static void Q240IndexRoaming(Q240NavigationGraph&);
 #endif
 void Q230PrepareActors(uint32_t cell, uint32_t worldspace,
                        std::vector<Q230ActorVisual> &out,
@@ -367,6 +368,9 @@ void Q230PrepareActors(uint32_t cell, uint32_t worldspace,
     navigation->meshes.push_back(std::move(stored));
   }
   navigation->nearest.Build(navigation->meshes);
+#ifndef FO3_ACTOR_RUNTIME_HOST_TEST
+  Q240IndexRoaming(*navigation);
+#endif
   std::shared_ptr<fo3furniture::Scene> furniture;
 #ifndef FO3_ACTOR_RUNTIME_HOST_TEST
   if(defs)furniture=fo3furniture::BuildScene(*defs,cell,worldspace,[](const std::string& path,std::vector<uint8_t>& bytes){return LoadFalloutMeshFile(path,bytes);},true,&navCells,true);

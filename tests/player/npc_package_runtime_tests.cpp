@@ -42,6 +42,7 @@ struct Session {bool saveBlocked=false;fo3player::Player player;explicit Session
 std::unique_ptr<Session> gPlayerSession;
 struct Q240NavigationGraph {
     fo3npc::NavigationIndex nearest;
+    std::vector<fo3npc::RoamTriangle> roam;
   std::vector<std::shared_ptr<const Fo3NpcNavMeshQ240>> meshes;
   std::unordered_map<uint32_t,size_t> byForm;
   std::vector<size_t> triangleOffsets;
@@ -758,10 +759,26 @@ int main(int argc,char** argv) {
     // endpoints when alternatives exist. Fixed Travel is covered below.
     auto wanderer=Actor(12);
     const auto& pack=gPlayerSession->player.Definitions().pipboy.packages.at(50);
+    auto baseline=wanderer;
+    auto indexed=std::make_shared<Q240NavigationGraph>(*wanderer.navigationGraph);
+    Q240IndexRoaming(*indexed);
+    assert(indexed->roam.size()==2&&indexed->roam[0].neighbors[0]==1);
+    assert(indexed->roam[0].Outside(4000,4000,50));
+    auto broken=Graph(true);Q240IndexRoaming(*broken);
+    assert(broken->roam[0].neighbors[0]==UINT32_MAX);
+    auto malformed=std::make_shared<Fo3NpcNavMeshQ240>(*broken->meshes[1]);
+    malformed->triangles[0].vertex[2]=3;
+    broken->meshes[1]=malformed;
+    Q240IndexRoaming(*broken);
+    assert(broken->roam.empty());
+    wanderer.navigationGraph=indexed;
     std::vector<std::array<float,3>> endpoints;
     bool variedPortal=false;
     for(int i=0;i<12;++i){
       assert(Q240BuildPackagePath(wanderer,pack,{1900,2900,20},2000));
+      assert(Q240BuildPackagePath(baseline,pack,{1900,2900,20},2000));
+      assert(wanderer.aiPathGame==baseline.aiPathGame&&wanderer.aiPathSurfaces==baseline.aiPathSurfaces);
+      assert(wanderer.aiSequence==baseline.aiSequence);
       assert(!wanderer.aiPathGame.empty());
       const auto endpoint=wanderer.aiPathGame.back();
       assert(Q240PlanarDistance(endpoint,{1900,2900,20})<=2000);

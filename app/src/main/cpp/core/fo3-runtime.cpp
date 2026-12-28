@@ -950,6 +950,7 @@ struct Q230RigPart {
 };
 struct Q240NavigationGraph {
     fo3npc::NavigationIndex nearest;
+    std::vector<fo3npc::RoamTriangle> roam;
     std::vector<std::shared_ptr<const Fo3NpcNavMeshQ240>> meshes;
     std::unordered_map<uint32_t,size_t> byForm;
     std::vector<size_t> triangleOffsets;
@@ -2600,8 +2601,10 @@ void Q236PrepareIndexedStaticNif(CpuObject& cpu,float centerX,float centerY,floa
 }
 // Store only selected original triangles. Runs with normal CPU mesh preparation
 // (the scene/streaming worker), never a per-frame mesh walk.
+namespace q241 { bool Enabled(); }
 void Q241PrepareOccluders(CpuObject& cpu,float cx,float cy,float cz) {
     cpu.occluders.clear();
+    if(!q241::Enabled())return;
     const auto& type=cpu.placement.baseRecordType;
     if((type!="STAT"&&type!="SCOL")||cpu.mesh.skinned||cpu.mesh.alphaBlend||
        cpu.mesh.alphaTest||cpu.mesh.alpha<1.f)return;

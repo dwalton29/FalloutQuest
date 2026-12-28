@@ -20,7 +20,7 @@ bool Enabled() {
     static const bool enabled=[] {
         char value[PROP_VALUE_MAX]{};
         __system_property_get("debug.falloutquest.occlusion",value);
-        return !value[0]||std::atoi(value)!=0;
+        return std::strcmp(value,"1")==0;
     }();
     return enabled;
 }
@@ -40,6 +40,7 @@ void Add(const fo3occ::Point* points,unsigned n,bool twoSided=false,bool clockwi
     }
 }
 void Prepare() {
+    if(!Enabled())return;
     const auto rev=gFo3VisualPublication.Revision();
     if(frame==gStereoFrame&&revision==rev&&storage==gObjects.data()&&
        objectCount==gObjects.size()&&world==gExteriorWorldspaceQ1890&&
@@ -65,7 +66,7 @@ void Prepare() {
     ++generation;active=false;stopped=false;eyes[0].Clear();eyes[1].Clear();
     walls[0].Clear();walls[1].Clear();wallHidden=0;
     tests=tested=hidden=candidates=0;hiddenCorners=0;buildUs=testUs=0;
-    if(!Enabled()||!rev||!gStereoMvpReady||gFo3Environment.interior||!gExteriorStreamingActiveQ1890)return;
+    if(!rev||!gStereoMvpReady||gFo3Environment.interior||!gExteriorStreamingActiveQ1890)return;
     if(newFrame&&cooldown){--cooldown;return;}
     const auto start=prepareStarted;buildStarted=start;
     // First collect architecture for both eyes. A near wall can cover

@@ -91,6 +91,8 @@ struct Frame {
     unsigned npcPackageEvaluations=0,worldSetLookups=0,worldSetHits=0;
     unsigned inlineFaceDraws=0,inlineCutoutDraws=0,motionPaletteReuses=0,posedSetHits=0;
     unsigned stereoTested=0,stereoHidden=0,wallHidden=0;
+    unsigned npcRoamSearches=0,ragdollBoundedSleeps=0,ragdollSleepRef=0;
+    uint64_t npcRoamVisited=0,npcRoamSkipped=0,npcRoamUs=0;
     uint64_t poseVerticesSkipped=0,stereoHiddenCorners=0,stereoCullUs=0;
     unsigned npcBoundsCandidates=0,npcBoundsRefined=0,npcBoundsCulled=0,npcDeferredParts=0;
     std::array<uint64_t,4> actorPartCorners{},actorPartSaved{};
@@ -194,7 +196,7 @@ struct Session {
         for(unsigned i=0;i<current.bulletTicks.size();++i)
             for(const auto* name:{"StepMs","AwakeBodies","AwakeDebris","AwakeLimbs","ContactManifolds","ContactPoints","RagdollJoints","SupportedDebris","QuietDebris","ActiveRigs","SupportedRigs","QuietRigs"})
                 std::fprintf(f,",bulletTick%u%s",i+1,name);
-        std::fprintf(f,",exactActorCorners,exactMotionCorners,sceneryProbePhase,tireInputCorners,sandbagInputCorners,reflectiveBatchSavings,opaqueSetupDraws,opaqueTextureReuses,opaquePipelineReuses,opaqueUniformReuses,opaqueNifCorners,compactNifCorners,fallbackIneligibleDraws,fallbackUnmatchedDraws,fallbackMergedExtraShapes,decalBatchEnabled,decalBatchDraws,decalDrawsSaved,distantActorEnabled,actorBodyCorners,actorHeadCorners,actorCutoutCorners,actorOtherCorners,actorBodySaved,actorHeadSaved,actorCutoutSaved,actorOtherSaved,actorFullOrNearCorners,actorMidCorners,actorFarCorners,actorMotionSaved,sceneVelocityActive,motionDrawsAvoided,sharedHdrActive,hdrWorldCopies,bodyPoseVertices,bodyPoseHits,bodyPoseCorners,depthProbeSample,depthProbeDraws,depthProbeProjected,depthProbeHidden,depthProbeCorners,depthProbeHiddenCorners,distantShadingEnabled,transitionDraws,farDraws,farCorners,npcPoseBoundsEnabled,npcBoundsCandidates,npcBoundsRefined,npcBoundsCulled,npcDeferredParts,gameModeQuests,gameModeReferences,gameModeReadOnly,gameModeTransactions,gameModePumpUs,npcPackageEvaluations,worldSetLookups,worldSetHits,inlineFaceDraws,inlineCutoutDraws,motionPaletteReuses,posedSetHits,poseVerticesSkipped,stereoTested,stereoHidden,wallHidden,stereoHiddenCorners,stereoCullUs,fallbackProfile\n");
+        std::fprintf(f,",exactActorCorners,exactMotionCorners,sceneryProbePhase,tireInputCorners,sandbagInputCorners,reflectiveBatchSavings,opaqueSetupDraws,opaqueTextureReuses,opaquePipelineReuses,opaqueUniformReuses,opaqueNifCorners,compactNifCorners,fallbackIneligibleDraws,fallbackUnmatchedDraws,fallbackMergedExtraShapes,decalBatchEnabled,decalBatchDraws,decalDrawsSaved,distantActorEnabled,actorBodyCorners,actorHeadCorners,actorCutoutCorners,actorOtherCorners,actorBodySaved,actorHeadSaved,actorCutoutSaved,actorOtherSaved,actorFullOrNearCorners,actorMidCorners,actorFarCorners,actorMotionSaved,sceneVelocityActive,motionDrawsAvoided,sharedHdrActive,hdrWorldCopies,bodyPoseVertices,bodyPoseHits,bodyPoseCorners,depthProbeSample,depthProbeDraws,depthProbeProjected,depthProbeHidden,depthProbeCorners,depthProbeHiddenCorners,distantShadingEnabled,transitionDraws,farDraws,farCorners,npcPoseBoundsEnabled,npcBoundsCandidates,npcBoundsRefined,npcBoundsCulled,npcDeferredParts,gameModeQuests,gameModeReferences,gameModeReadOnly,gameModeTransactions,gameModePumpUs,npcPackageEvaluations,worldSetLookups,worldSetHits,inlineFaceDraws,inlineCutoutDraws,motionPaletteReuses,posedSetHits,poseVerticesSkipped,stereoTested,stereoHidden,wallHidden,stereoHiddenCorners,stereoCullUs,npcRoamSearches,npcRoamVisited,npcRoamSkipped,npcRoamUs,ragdollBoundedSleeps,ragdollSleepRef,fallbackProfile\n");
         for(size_t i=0;i<size;++i) {
             const auto& v=frames[i];
             std::fprintf(f,"%llu,%d,%d,%d,%d,%d,%u,%u,%.3f,%u,%u,%u,%u,%u,%u,%u,%u,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%.3f,%.3f,%.3f",
@@ -263,6 +265,9 @@ struct Session {
                 v.motionPaletteReuses,v.posedSetHits,(unsigned long long)v.poseVerticesSkipped,
                 v.stereoTested,v.stereoHidden,v.wallHidden,(unsigned long long)v.stereoHiddenCorners,
                 (unsigned long long)v.stereoCullUs);
+            std::fprintf(f,"%u,%llu,%llu,%llu,%u,%u,",v.npcRoamSearches,
+                (unsigned long long)v.npcRoamVisited,(unsigned long long)v.npcRoamSkipped,
+                (unsigned long long)v.npcRoamUs,v.ragdollBoundedSleeps,v.ragdollSleepRef);
             auto sample=fallbackProfiles.find(i);
             if(sample!=fallbackProfiles.end())sample->second.Write(f);
             std::fputc('\n',f);

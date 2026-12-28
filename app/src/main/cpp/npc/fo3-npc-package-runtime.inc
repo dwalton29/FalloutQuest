@@ -222,6 +222,45 @@ static bool Q240Portal(const Q240NavigationGraph& graph,const Q240Node& from,con
   }
   return false;
 }
+// Build once on the scene worker. The original portal validator handles
+// reciprocal cross-mesh links and seams. No path or destination is cached.
+[[maybe_unused]] static void Q240IndexRoaming(Q240NavigationGraph& graph) {
+  graph.roam.clear();
+  if(!graph.triangleCount||graph.triangleCount>=UINT32_MAX||graph.meshes.size()>=UINT32_MAX)return;
+  // Check all vertices before resolving links into other meshes.
+  for(const auto& mesh:graph.meshes){
+    if(!mesh)return;
+    for(const auto& tri:mesh->triangles)for(auto index:tri.vertex)
+      if(size_t(index)>=mesh->vertices.size())return;
+  }
+  graph.roam.reserve(graph.triangleCount);
+  for(size_t flat=0;flat<graph.triangleCount;++flat){
+    const auto node=Q240NodeAt(graph,flat);
+    if(!node.Valid()){graph.roam.clear();return;}
+    auto& record=graph.roam.emplace_back();
+    record.mesh=uint32_t(node.mesh);record.triangle=uint32_t(node.triangle);
+    const auto& mesh=*graph.meshes[node.mesh];
+    const auto& tri=mesh.triangles[node.triangle];
+    for(unsigned i=0;i<3;++i){
+      const auto& v=mesh.vertices[tri.vertex[i]];
+      if(!i){record.minX=record.maxX=v[0];record.minY=record.maxY=v[1];}
+      else{
+        record.minX=std::min(record.minX,v[0]);record.maxX=std::max(record.maxX,v[0]);
+        record.minY=std::min(record.minY,v[1]);record.maxY=std::max(record.maxY,v[1]);
+      }
+    }
+    // Include the barycentric edge tolerance used by GroundPoint.
+    const float pad=.25f+.0001f*((record.maxX-record.minX)+(record.maxY-record.minY));
+    record.minX-=pad;record.maxX+=pad;record.minY-=pad;record.maxY+=pad;
+    unsigned count=0;
+    Q240Neighbors(graph,node,[&](const Q240Node& next){
+      const auto neighbor=Q240Flat(graph,next);
+      std::array<float,3> portal{};
+      if(neighbor<graph.triangleCount&&Q240Portal(graph,node,next,portal))
+        record.neighbors[count++]=uint32_t(neighbor);
+    });
+  }
+}
 #ifdef FO3_NPC_XTEL_INDEX
 #include "fo3-npc-door-cache.inc"
 #endif
@@ -849,10 +888,29 @@ static bool Q240BuildPackagePath(Q230ActorVisual& actor,const fo3pipdata::Packag
     if(!start.Valid()||startDistance>350.f) {
       Q240AiLogOnce(actor.source.refFormId,actor.aiPackage,"actor off NAVM surface distance="+std::to_string(startDistance));return false;
     }
+    struct RoamSample {
+      bool active=fqperf::capture.recording;
+      fqperf::Clock::time_point start=active?fqperf::Clock::now():fqperf::Clock::time_point{};
+      size_t visited=0,skipped=0;
+      ~RoamSample(){
+        if(!active)return;
+        auto& f=fqperf::capture.current;
+        ++f.npcRoamSearches;f.npcRoamVisited+=visited;f.npcRoamSkipped+=skipped;
+        f.npcRoamUs+=uint64_t(fqperf::Us(start));
+      }
+    } sample;
     const size_t n=graph.triangleCount,startFlat=Q240Flat(graph,start);
+    const bool indexed=graph.roam.size()==n;
     std::vector<uint8_t> reachable(n,0);std::vector<size_t> queue;
     queue.reserve(n);queue.push_back(startFlat);reachable[startFlat]=1;
     for(size_t at=0;at<queue.size();++at) {
+      if(indexed){
+        for(const auto next:graph.roam[queue[at]].neighbors){
+          if(next==UINT32_MAX)break;
+          if(!reachable[next]){reachable[next]=1;queue.push_back(next);}
+        }
+        continue;
+      }
       const auto node=Q240NodeAt(graph,queue[at]);if(!node.Valid())continue;
       Q240Neighbors(graph,node,[&](const Q240Node& nextNode){
         const size_t next=Q240Flat(graph,nextNode);
@@ -860,11 +918,17 @@ static bool Q240BuildPackagePath(Q230ActorVisual& actor,const fo3pipdata::Packag
         if(next<n&&!reachable[next]&&Q240Portal(graph,node,nextNode,portal)){reachable[next]=1;queue.push_back(next);}
       });
     }
-    std::vector<std::array<float,3>> choices;choices.reserve(queue.size());
+    sample.visited=queue.size();
+    std::vector<std::array<float,3>> choices;choices.reserve(std::min<size_t>(queue.size(),256));
     uint32_t hash=actor.source.refFormId*2654435761u ^ actor.aiPackage*2246822519u ^ (++actor.aiSequence)*3266489917u;
     auto random=[&](){hash=hash*1664525u+1013904223u;return float(hash>>8)/16777216.f;};
     for(size_t flat:queue) {
-      const auto node=Q240NodeAt(graph,flat);if(!node.Valid())continue;
+      // Test only after discovery. Keep BFS order, sequence, random draws,
+      // and the final crowd/route checks identical to the uncached path.
+      const auto* entry=indexed?&graph.roam[flat]:nullptr;
+      if(entry&&entry->Outside(anchor[0],anchor[1],radius)){++sample.skipped;continue;}
+      const auto node=entry?Q240Node{entry->mesh,entry->triangle}:Q240NodeAt(graph,flat);
+      if(!node.Valid())continue;
       const auto& mesh=*graph.meshes[node.mesh];const auto& tri=mesh.triangles[node.triangle];
       auto candidate=Q240GroundPoint(mesh,node.triangle,anchor);
       if(Q240PlanarDistance(candidate,anchor)>radius)continue;

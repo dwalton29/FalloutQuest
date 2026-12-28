@@ -9,7 +9,11 @@
 #include <cstdio>
 #include <cassert>
 #define PROP_VALUE_MAX 92
-int __system_property_get(const char*,char* value){value[0]=0;return 0;}
+int __system_property_get(const char* key,char* value){
+    assert(!std::strcmp(key,"debug.falloutquest.occlusion"));
+    if(std::getenv("FQ_TEST_DEFAULT_OCCLUSION")){value[0]=0;return 0;}
+    std::strcpy(value,"1");return 1;
+}
 #define Q6H_LOGI(...) std::printf(__VA_ARGS__)
 struct GpuObject {
     std::shared_ptr<const std::vector<fo3occ::Surface>> occluders;
@@ -56,7 +60,12 @@ int main() {
     gObjects[0].occluders=std::make_shared<const std::vector<fo3occ::Surface>>(1,wall);
     gObjects[0].minZ=-.6f;gObjects[0].maxZ=-.4f;
     gOccluderFrameOrder.push_back(&gObjects[0]);
-    q241::Prepare();assert(q241::active);
+    q241::Prepare();
+    if(std::getenv("FQ_TEST_DEFAULT_OCCLUSION")){
+        assert(!q241::active&&!Q241Hidden(gObjects[1])&&!q241::tested&&!q241::candidates);
+        return 0;
+    }
+    assert(q241::active);
     assert(Q241Hidden(gObjects[1]));
     assert(q241::wallHidden==1);
     assert(!Q241Hidden(gObjects[0])); // Never use a blocker to hide itself.

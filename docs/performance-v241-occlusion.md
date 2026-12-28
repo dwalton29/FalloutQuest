@@ -67,9 +67,9 @@ adb shell setprop debug.falloutquest.foveation 0
 adb shell setprop debug.falloutquest.occlusion 1
 ```
 
-Occlusion is on by default. Set `debug.falloutquest.occlusion` to `0` for an
-otherwise identical baseline, and `1` to re-enable. Restart after changing
-either property. Use the same camera/path and compare draw/geometry counts,
+Starting in v439, scenery occlusion is off by default. Set
+`debug.falloutquest.occlusion` to `1` for diagnostics and `0` to restore
+the baseline. Restart after changing either property. Use the same camera/path and compare draw/geometry counts,
 GPU eye time, CPU work and Q241's checking cost. Include walls, hill crests,
 water, rapid head movement, doors/CELL transitions and both eyes. Open views
 can benefit little and should show cooldown rather than constant wasted work.

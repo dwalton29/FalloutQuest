@@ -71,10 +71,44 @@ static void VerifySubsteps(const fo3rag::Definition& rig){
  assert(turning.calls[fqperf::RigidSolve]==1);
  capture.active=false;
 }
+// Replay a small alternating twist on the distal capsule. Its end motion
+// exceeds the ordinary quiet tolerance on every tick. A slow slide must
+// still reset the longer window, as must losing the floor.
+static void VerifySupportedJitter(const fo3rag::Definition& rig){
+ constexpr float dt=1.f/120.f;
+ constexpr uint32_t actor=201;
+ constexpr uint64_t first=(uint64_t{1}<<62)|(uint64_t(actor)<<8);
+ World w;
+ w.Static(1,Floor());
+ assert(w.AddRagdoll(actor,rig,{At(0,.23f,0),At(0,.63f,0)},1));
+ auto& capture=fqperf::capture;
+ capture.Start(1);
+ auto tick=[&](int i,float x){
+  const float angle=i%2?.085f:-.085f;
+  auto limb=At(x,.63f,0);
+  limb[0]=limb[10]=std::cos(angle);limb[2]=-std::sin(angle);limb[8]=std::sin(angle);
+  w.Place(first,At(x,.23f,0));w.Place(first+1,limb);
+  capture.BeginFrame();w.Step(dt);capture.FinishFrame();
+ };
+ for(int i=0;i<400;++i){tick(i,i*.001f);assert(!w.RagdollSleeping(actor));}
+ w.RemoveStatic(1);
+ for(int i=0;i<360;++i){tick(i,0);assert(!w.RagdollSleeping(actor));}
+ w.Static(1,Floor());
+ for(int i=0;i<360&&!w.RagdollSleeping(actor);++i)tick(i,0);
+ assert(w.RagdollSleeping(actor));
+ const auto& frame=capture.frames[capture.size-1];
+ assert(frame.ragdollBoundedSleeps==1&&frame.ragdollSleepRef==actor);
+ assert(w.SetRagdollMotion(actor,{{0,3,0},{0,3,0}},{{},{}}));
+ assert(!w.RagdollSleeping(actor));
+ w.Step(dt);V root,velocity;
+ assert(w.RagdollRoot(actor,root,velocity)&&velocity[1]>1);
+ capture.active=false;
+}
 int main(int argc,char** argv){
  fo3rag::Definition d;for(int i=0;i<2;++i){fo3rag::Body b;b.bone=std::to_string(i);b.a={0,-.15f,0};b.b={0,.15f,0};b.radius=.08f;b.mass=3;b.friction=.5f;b.linearDamping=.1f;b.angularDamping=.05f;d.bodies.push_back(b);}
  fo3rag::Joint joint;joint.a=0;joint.b=1;joint.frameA=At(0,.2f,0);joint.frameB=At(0,-.2f,0);joint.minimum={-.5f,-.5f,-.5f};joint.maximum={.5f,.5f,.5f};d.joints.push_back(joint);
  VerifySubsteps(d);
+ VerifySupportedJitter(d);
  {
   World escaped;escaped.Static(1,Floor());
   assert(escaped.AddRagdoll(40,d,{At(0,-12,0),At(0,-11.6f,0)},1,{0,-40,0}));

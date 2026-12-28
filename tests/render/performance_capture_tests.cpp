@@ -47,6 +47,8 @@ int main() {
     s.frames[0].posedSetHits=17;s.frames[0].motionPaletteReuses=3;
     s.frames[0].stereoTested=91;s.frames[0].stereoHidden=16;s.frames[0].wallHidden=8;
     s.frames[0].stereoHiddenCorners=4000;s.frames[0].stereoCullUs=850;
+    s.frames[0].npcRoamSearches=2;s.frames[0].npcRoamVisited=700;s.frames[0].npcRoamSkipped=643;
+    s.frames[0].npcRoamUs=700;s.frames[0].ragdollBoundedSleeps=1;s.frames[0].ragdollSleepRef=0x42;
     assert(s.Write("/tmp/fq-perf-test.csv"));
     std::ifstream in("/tmp/fq-perf-test.csv");std::string line;
     unsigned lines=0;while(std::getline(in,line)){

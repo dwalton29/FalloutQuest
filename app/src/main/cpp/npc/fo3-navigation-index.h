@@ -6,6 +6,18 @@
 #include <limits>
 
 namespace fo3npc {
+// Reachability follows the authored directed links in edge order. Include
+// centres outside a package radius in traversal, even when they cannot be
+// destinations themselves. Never prune a portal based on distance.
+struct RoamTriangle {
+    uint32_t mesh=0,triangle=0;
+    uint32_t neighbors[3]{UINT32_MAX,UINT32_MAX,UINT32_MAX};
+    float minX=0,maxX=0,minY=0,maxY=0;
+    bool Outside(float x,float y,float radius)const {
+        return x+radius<minX||x-radius>maxX||y+radius<minY||y-radius>maxY;
+    }
+};
+
 // Immutable NAVM broad phase. Built on the scene worker and shared by all
 // residents. The final distance is always the original point/triangle test.
 class NavigationIndex {
