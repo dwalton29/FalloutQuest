@@ -2500,14 +2500,17 @@ bool HasFo3InteractionOccluder(float ox,float oy,float oz,float dx,float dy,floa
     if (distance<=0.01f || !gPlayerCollisionReady || gWorldTriangles.empty()) return false;
     const fo3interaction::Point origin{ox,oy,oz},direction{dx,dy,dz};
     const float endX=ox+dx*distance,endZ=oz+dz*distance;
+    const float endY=oy+dy*distance;
+    const float lowY=std::min(oy,endY)-.001f,highY=std::max(oy,endY)+.001f;
     auto blocked=[&](uint32_t index) {
         if (index>=gWorldTriangles.size()) return false;
         const auto& tri=gWorldTriangles[index];
-        const auto source=gSurfaceSourcesQ722.find(tri.surfaceKeyQ714);
-        if (source!=gSurfaceSourcesQ722.end() && source->second.refFormId==targetRef) return false;
+        if(tri.maxY<lowY||tri.minY>highY)return false;
         const bool hit=fo3interaction::Triangle(origin,direction,{tri.a.x,tri.a.y,tri.a.z},
             {tri.b.x,tri.b.y,tri.b.z},{tri.c.x,tri.c.y,tri.c.z},distance);
         if(hit){
+            const auto source=gSurfaceSourcesQ722.find(tri.surfaceKeyQ714);
+            if(source!=gSurfaceSourcesQ722.end()&&source->second.refFormId==targetRef)return false;
             static auto nextReport=std::chrono::steady_clock::time_point{};
             const auto now=std::chrono::steady_clock::now();
             if(now>=nextReport){nextReport=now+std::chrono::seconds(2);
@@ -2519,12 +2522,12 @@ bool HasFo3InteractionOccluder(float ox,float oy,float oz,float dx,float dy,floa
         }
         return hit;
     };
-    for (int x=Q225CellCoord(std::min(ox,endX));x<=Q225CellCoord(std::max(ox,endX));++x)
-        for (int z=Q225CellCoord(std::min(oz,endZ));z<=Q225CellCoord(std::max(oz,endZ));++z) {
-            const auto cell=gQ225DynamicGrid.find(Q225CellKey(x,z));
-            if (cell!=gQ225DynamicGrid.end())
-                for (auto index:cell->second) if (blocked(index)) return true;
-        }
+    if(fo3interaction::SightCells(ox,oz,endX,endZ,Q225_DYNAMIC_GRID_CELL,[&](int x,int z){
+        const auto cell=gQ225DynamicGrid.find(Q225CellKey(x,z));
+        if(cell!=gQ225DynamicGrid.end())
+            for(auto index:cell->second)if(blocked(index))return true;
+        return false;
+    }))return true;
     for (auto index:gInteractionLargeTriangles) if (blocked(index)) return true;
     return false;
 }

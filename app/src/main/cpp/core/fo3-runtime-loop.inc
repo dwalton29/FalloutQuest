@@ -2136,7 +2136,8 @@ private:
                     }
                     if(!scriptMenu)fo3worldscript::TriggerTick();
                     const auto q230PumpStart=fqopaque::Clock::now();
-                    if(!Fo3ResidentFrameBlocked())scriptPlayer.PumpWorldAwareGameMode(seconds,scriptedResidents,
+                    if(!Fo3ResidentFrameBlocked()){
+                        scriptPlayer.PumpWorldAwareGameMode(seconds,scriptedResidents,
                         [&](std::unique_ptr<fo3player::ScriptTransactionPlan> plan){
                             std::string error;
                             if(PublishFo3DialogueReferences(scriptPlayer,*plan,error))return true;
@@ -2145,7 +2146,15 @@ private:
                             gFo3ResidentGameplayTicket=ticket;
                             FlushFo3PlayerState();return true;
                         },scriptMenu);
+                        if(fqperf::capture.recording){
+                            const auto& stats=scriptPlayer.LastGameModeWork();
+                            auto& frame=fqperf::capture.current;
+                            frame.gameModeQuests=stats.quests;frame.gameModeReferences=stats.references;
+                            frame.gameModeReadOnly=stats.readOnly;frame.gameModeTransactions=stats.transactions;
+                        }
+                    }
                     const uint64_t q230PumpUs=fqopaque::Micros(q230PumpStart);
+                    if(fqperf::capture.recording)fqperf::capture.current.gameModePumpUs=q230PumpUs;
                     static double nextScriptReport=0;static unsigned q230SlowReports=0;
                     if(fo3worldscript::seconds>=nextScriptReport||(q230PumpUs>=8000u&&q230SlowReports++<12u)){
                         nextScriptReport=fo3worldscript::seconds+30;

@@ -733,6 +733,8 @@ public:
   // must own it until committed, rolled back or cancelled. Never run a second
   // evaluation to capture provenance.
   void AppendResidentGameModeReferences(std::vector<uint32_t>& refs)const;
+  struct GameModeWork {unsigned quests=0,references=0,readOnly=0,transactions=0;};
+  const GameModeWork& LastGameModeWork()const{return gameModeWork_;}
   bool PumpWorldAwareGameMode(double realSeconds,const std::vector<uint32_t>& resident,
       const std::function<bool(std::unique_ptr<ScriptTransactionPlan>)>& reserveWorld,bool menuMode=false);
   void SetScriptPlayerLocation(float x,float y,float z,uint32_t cell,uint32_t world,float triggerRadius=0,const std::array<float,3>* actorOrigin=nullptr);
@@ -1030,7 +1032,7 @@ private:
   void SwapScriptPayload(Player& other) noexcept;
   bool ScriptPlanContextMatches(const ScriptTransactionPlan& plan) const noexcept;
   bool RunSourceEventDirect(uint32_t scriptId,const char* event,uint32_t owner,
-                            uint32_t activator,std::string& error,uint32_t filterForm=0,bool* requestsTalk=nullptr,uint32_t inventoryBase=0,uint64_t inventoryStack=0);
+                            uint32_t activator,std::string& error,uint32_t filterForm=0,bool* requestsTalk=nullptr,uint32_t inventoryBase=0,uint64_t inventoryStack=0,bool gatesOnly=false);
   bool CanOpenDoorImpl(uint32_t actor,uint32_t reference,bool sourceDelegated) const;
   bool ReferenceDisabledWith(const std::unordered_map<uint32_t,bool>& roots,
                             uint32_t reference,bool& disabled,std::string& error) const;
@@ -1064,7 +1066,7 @@ private:
   uint32_t RadiationSickness(float rads) const;
   bool WithdrawalActive(const State&,uint32_t spell) const;
   void ClampAidResources();
-  bool RunScript(const fo3pipdata::ResultScript&,uint32_t owner,unsigned depth,unsigned& budget,std::string&,uint32_t scriptId=0,ScriptProgramOrigin origin={},bool* requestsTalk=nullptr);
+  bool RunScript(const fo3pipdata::ResultScript&,uint32_t owner,unsigned depth,unsigned& budget,std::string&,uint32_t scriptId=0,ScriptProgramOrigin origin={},bool* requestsTalk=nullptr,bool gatesOnly=false);
   bool SourceEventCompileReady(uint32_t,const char*,uint32_t,uint32_t,std::string&) const;
   bool RunQuestStage(uint32_t,uint16_t,unsigned depth,unsigned& budget,std::string&);
   bool EnsureQuestInstance(uint32_t);
@@ -1077,6 +1079,7 @@ private:
   uint64_t actorPoseRevisions_ = 0;
   std::unordered_map<uint32_t,uint64_t> scriptActorMoves_; // Native pose invalidation, not save authority.
   double questScriptAccumulator_=0,referenceScriptAccumulator_=0;
+  GameModeWork gameModeWork_{};
   double questScriptClock_=0;
   std::unordered_map<uint32_t,double> questScriptLastTicks_;
   // Q230: authored GameMode script ownership is immutable for a Player's ESM

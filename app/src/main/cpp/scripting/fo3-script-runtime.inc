@@ -10,6 +10,7 @@ class Expression {
   std::vector<std::string> tokens; size_t at=0; std::string& error;
   fo3dialogue::CommandFormCapture* forms;
   bool syntaxOnly;
+  bool allowRandom=true;
   bool Fail(const std::string& text){if(error.empty())error=text;return false;}
   bool Atom(float& value) {
     if(at==tokens.size())return Fail("missing expression operand");
@@ -46,7 +47,10 @@ class Expression {
     }
     const auto& d=p.Definitions().pipboy;
     if(query=="isgoredisabled"){value=p.Definitions().goreDisabled;return true;}
-    if(t=="getrandompercent"){value=forms?0:p.DrawScriptRandomPercent();return true;} // Binding preflight never draws.
+    if(t=="getrandompercent"){
+      if(!allowRandom)return false; // A draw must run inside the detached transaction.
+      value=forms?0:p.DrawScriptRandomPercent();return true;
+    }
     auto form=[&](const std::string& n){
       if(n=="player")return fo3player::PlayerRef;
       if(n=="getactionref")return p.ScriptActivator();
@@ -366,7 +370,8 @@ public:
       auto token=text.substr(start,i-start);for(auto& ch:token)ch=char(std::tolower((unsigned char)ch));tokens.push_back(token);
     }
   }
-  bool Evaluate(float& value){
+  bool Evaluate(float& value,bool randomAllowed=true){
+    allowRandom=randomAllowed;
     if(Or(value)&&(at==tokens.size()||Fail("unsupported expression syntax")))return true;
     error+=" [";for(const auto& token:tokens){if(error.size()>240){error+="...";break;}error+=token+" ";}error+="]";return false;
   }
@@ -443,7 +448,7 @@ bool Player::RunQuestStage(uint32_t id,uint16_t index,unsigned depth,unsigned& b
   }
   return true;
 }
-bool Player::RunScript(const fo3pipdata::ResultScript& script,uint32_t owner,unsigned depth,unsigned& budget,std::string& error,uint32_t scriptId,ScriptProgramOrigin origin,bool* requestsTalk) {
+bool Player::RunScript(const fo3pipdata::ResultScript& script,uint32_t owner,unsigned depth,unsigned& budget,std::string& error,uint32_t scriptId,ScriptProgramOrigin origin,bool* requestsTalk,bool gatesOnly) {
   if(depth>=32){error="script nesting exceeded";return false;}
   if(!scriptId && owner){
     const auto quest=catalog_->pipboy.quests.find(owner);
@@ -653,7 +658,7 @@ bool Player::RunScript(const fo3pipdata::ResultScript& script,uint32_t owner,uns
       // Native control flow never evaluates nested conditions in a skipped
       // branch, or an ElseIf after a branch has already been taken.
       const bool evaluate=c.type==C::If?active:(gates.back().parent&&!gates.back().taken);
-      if(evaluate&&!fo3script::Expression(*this,owner,c.expression,error,scriptId).Evaluate(value))return false;
+      if(evaluate&&!fo3script::Expression(*this,owner,c.expression,error,scriptId).Evaluate(value,!gatesOnly))return false;
       if(c.type==C::If)gates.push_back({active,value!=0,active&&value!=0,false});
       else {auto& g=gates.back();g.active=evaluate&&value!=0;g.taken|=g.active;}
       continue;
@@ -662,6 +667,9 @@ bool Player::RunScript(const fo3pipdata::ResultScript& script,uint32_t owner,uns
     if(c.type==C::EndIf){gates.pop_back();continue;}
     if(!active)continue;
     if(c.type==C::Return)break;
+    // The probe executes the same guards and validation, but never enters
+    // command dispatch. New command types automatically take the full path.
+    if(gatesOnly)return false;
     const auto receiver=[&](){return resolve(c.receiverLocal,c.form);};
     bool ok=true;
     switch(c.type) {
@@ -1068,7 +1076,7 @@ bool Player::RunSourceEvent(uint32_t scriptId,const char* event,uint32_t owner,
   error="event transaction changed before publication";return false;
 }
 bool Player::RunSourceEventDirect(uint32_t scriptId,const char* event,uint32_t owner,
-                            uint32_t activator,std::string& error,uint32_t filterForm,bool* requestsTalk,uint32_t inventoryBase,uint64_t inventoryStack) {
+                            uint32_t activator,std::string& error,uint32_t filterForm,bool* requestsTalk,uint32_t inventoryBase,uint64_t inventoryStack,bool gatesOnly) {
   error.clear();
   const auto def=catalog_->eventPrograms.find(scriptId);
   if(def==catalog_->eventPrograms.end()) {error="script definition unavailable";return false;}
@@ -1102,8 +1110,8 @@ bool Player::RunSourceEventDirect(uint32_t scriptId,const char* event,uint32_t o
     ScriptProgramOrigin origin;origin.kind=inventoryBase?ScriptProgramKind::InventoryEvent:ScriptProgramKind::ReferenceEvent;
     origin.inventoryBase=inventoryBase;origin.inventoryStack=inventoryStack;
     origin.record=scriptId;origin.event=block.event;origin.sourceLine=block.sourceLine;origin.filterForm=filterForm;
-    if(!RunScript(body,owner,0,budget,error,scriptId,std::move(origin),requestsTalk)){
-      error="line "+std::to_string(block.sourceLine)+": "+error;
+    if(!RunScript(body,owner,0,budget,error,scriptId,std::move(origin),requestsTalk,gatesOnly)){
+      if(!gatesOnly)error="line "+std::to_string(block.sourceLine)+": "+error;
       return false;
     }
   }
@@ -1964,6 +1972,7 @@ void Player::AppendResidentGameModeReferences(std::vector<uint32_t>& refs)const 
 }
 bool Player::PumpWorldAwareGameMode(double seconds,const std::vector<uint32_t>& resident,
     const std::function<bool(std::unique_ptr<ScriptTransactionPlan>)>& reserveWorld,bool menuMode) {
+  gameModeWork_={};
   if(!std::isfinite(seconds)||seconds<=0||seconds>1||!reserveWorld)return false;
   if(state_.appearanceMenuOwner||state_.tagMenuOwner||state_.specialMenuOwner||state_.nameMenuOwner||state_.movie.owner)menuMode=true;
   // Reference scripts retain their bounded cadence. Quest scripts use their
@@ -1975,6 +1984,7 @@ bool Player::PumpWorldAwareGameMode(double seconds,const std::vector<uint32_t>& 
   if(!menuMode)questScriptClock_+=seconds;
   auto run=[&](uint32_t script,const char* event,uint32_t owner,bool reference)->bool {
     std::string error;
+    if(reference)++gameModeWork_.references;else ++gameModeWork_.quests;
     // The ordinary compiler rejects the same immutable unsupported body every
     // tick. Do that before copying the full mutable player state. No runtime
     // expression outcome or successful execution is cached or skipped.
@@ -1982,6 +1992,18 @@ bool Player::PumpWorldAwareGameMode(double seconds,const std::vector<uint32_t>& 
       if(reference&&scriptButtons_.erase(owner))++scriptEffectRevision_;
       LogScriptEventError(script,event,error);return false;
     }
+    // An idle GameMode event often just tests a stage or returns. Read
+    // live values in source order without cloning Player or recording proof
+    // for a world change that cannot happen. The context guard restores
+    // activator/owner on every exit, and buttons are consumed only on success.
+    // Any command, random draw or error falls through before any effect.
+    if(!menuMode&&!scriptTrace_&&revision_!=UINT64_MAX&&scriptEffectRevision_<=UINT64_MAX-2&&
+       RunSourceEventDirect(script,event,owner,0,error,0,nullptr,0,0,true)){
+      ++scriptEffectRevision_; // Same invalidation as an empty committed plan.
+      ++gameModeWork_.readOnly;
+      return false;
+    }
+    ++gameModeWork_.transactions;
     // Capture the *same* original event that would be committed. An
     // uncommitted candidate has no world, inventory or effect side effects.
     auto plan=PrepareScriptTransaction([=](Player& candidate,std::string& e){

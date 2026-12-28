@@ -607,12 +607,19 @@ void HeadlessSceneSubmission() {
     glBindTexture(GL_TEXTURE_2D,greenTexture);
     glDrawElements(GL_TRIANGLES,6,GL_UNSIGNED_INT,nullptr);
     assert(fqvk::renderer->pending[2].materialSlot==2 && fqvk::renderer->pending[3].materialSlot==2);
+    // Revisit non-adjacent red and green bindings. The first pair shares
+    // a descriptor despite different uniforms. Green must still win in both eyes.
+    glBindTexture(GL_TEXTURE_2D,texture);
+    glDrawElements(GL_TRIANGLES,6,GL_UNSIGNED_INT,nullptr);
+    glBindTexture(GL_TEXTURE_2D,greenTexture);
+    glDrawElements(GL_TRIANGLES,6,GL_UNSIGNED_INT,nullptr);
     // Mutating live uniforms and CPU state after queueing cannot alter the draw.
     scalar("uMaterialAlpha",0);glDisable(GL_DEPTH_TEST);glBindTexture(GL_TEXTURE_2D,0);
     auto& capture=fqperf::capture;capture.current={};capture.recording=true;
     fqvk::EndWorldProbe();capture.recording=false;
-    assert(capture.current.opaqueSetupDraws==4 && capture.current.opaquePipelineReuses==3);
-    assert(capture.current.opaqueTextureReuses==2 && capture.current.opaqueUniformReuses==2);assert(fqvk::renderer->pendingCount==0);
+    assert(capture.current.worldSetLookups==4&&capture.current.worldSetHits==2);
+    assert(capture.current.opaqueSetupDraws==6 && capture.current.opaquePipelineReuses==5);
+    assert(capture.current.opaqueTextureReuses==2 && capture.current.opaqueUniformReuses==4);assert(fqvk::renderer->pendingCount==0);
     const auto pixels=fqvk::renderer->Readback();
     Near(Pixel(pixels,0,32,32,0),1);Near(Pixel(pixels,1,32,32,0),1);
     for(int eyeIndex=0;eyeIndex<2;++eyeIndex){

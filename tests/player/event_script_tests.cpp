@@ -971,8 +971,10 @@ static void CompiledProgramsRemainLive() {
   c.eventPrograms[101]=fo3script::ParseEvents(c.pipboy.scripts[101]);
   fo3player::Player p(std::move(c));auto rejectWorld=[](auto){return false;};
   p.PumpWorldAwareGameMode(.25,{},rejectWorld);assert(p.Snapshot().karma==0);
+  assert(p.LastGameModeWork().readOnly==1&&p.LastGameModeWork().transactions==0);
   std::string error;assert(p.ExecuteQuestStage(20,10,error));
   p.PumpWorldAwareGameMode(.25,{},rejectWorld);assert(p.Snapshot().karma==4);
+  assert(p.LastGameModeWork().readOnly==0&&p.LastGameModeWork().transactions==1);
   p.PumpWorldAwareGameMode(.25,{},rejectWorld);assert(p.Snapshot().karma==8);
   // A later runtime failure still discards earlier commands on every attempt.
   fo3pipdata::ResultScript fail;fail.source="RewardKarma 7\nPlayer.EquipItem ExistingItem";
@@ -983,7 +985,32 @@ static void CompiledProgramsRemainLive() {
   assert(p.Snapshot().karma==15&&p.ItemCount(400)==1&&p.EquippedWeapon());
   std::cout<<"Bounded compiled programs preserve live conditions, catalogue identity, evidence limits and atomic failure\n";
 }
+static void GameModeGuardTests(){
+  const auto make=[](const std::string& body){
+    auto c=Catalog();c.pipboy.quests[20].flags|=1u;
+    c.pipboy.scripts[101].source="Begin GameMode\n"+body+"\nEnd";
+    c.eventPrograms[101]=fo3script::ParseEvents(c.pipboy.scripts[101]);
+    return c;
+  };
+  const auto tick=[](auto& p){
+    assert(!p.PumpWorldAwareGameMode(.25,{},[](auto){assert(false);return false;}));
+    assert(!p.ScriptReference()&&!p.ScriptActivator());
+  };
+  fo3player::Player idle(make("if 0\nif GetRandomPercent > 1\nRewardKarma 8\nendif\nelse\nreturn\nendif"));
+  tick(idle);assert(idle.LastGameModeWork().readOnly==1&&!idle.Snapshot().scriptRandom);
+  fo3player::Player random(make("if GetRandomPercent >= 0\nRewardKarma 3\nendif"));
+  const auto before=random.Revision();
+  tick(random);
+  assert(random.LastGameModeWork().transactions==1&&random.Snapshot().scriptRandom);
+  assert(random.Snapshot().karma==3&&random.Revision()==before+2);
+  fo3player::Player failed(make("if GetRandomPercent >= 0\nRewardKarma 7\nRewardKarma 1 / 0\nendif"));
+  tick(failed);
+  assert(!failed.Snapshot().scriptRandom&&!failed.Snapshot().karma);
+  fo3player::Player multi(make("if 0\nRewardKarma 8\nendif\nEnd\nBegin GameMode\nRewardKarma 2"));
+  tick(multi);assert(multi.Snapshot().karma==2&&multi.LastGameModeWork().transactions==1);
+}
 int main(int argc,char** argv){
+  GameModeGuardTests();
   ResultBytecodeBranches();
   ReferenceLocalBranches();LinkedReferenceOrders();
   AdditionalQuestPoints();

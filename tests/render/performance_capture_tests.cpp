@@ -40,6 +40,9 @@ int main() {
     s.frames[0].transitionDraws=4;s.frames[0].farCorners=900;
     s.frames[0].npcPoseBoundsEnabled=1;s.frames[0].npcBoundsCandidates=52;
     s.frames[0].npcBoundsRefined=50;s.frames[0].npcBoundsCulled=32;s.frames[0].npcDeferredParts=300;
+    s.frames[0].gameModeQuests=45;s.frames[0].gameModeReferences=25;
+    s.frames[0].gameModeReadOnly=36;s.frames[0].gameModeTransactions=23;s.frames[0].gameModePumpUs=6190;
+    s.frames[0].npcPackageEvaluations=12;s.frames[0].worldSetLookups=940;s.frames[0].worldSetHits=190;
     assert(s.Write("/tmp/fq-perf-test.csv"));
     std::ifstream in("/tmp/fq-perf-test.csv");std::string line;
     unsigned lines=0;while(std::getline(in,line)){

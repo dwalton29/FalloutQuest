@@ -86,6 +86,9 @@ struct Frame {
     uint32_t motionDrawsAvoided=0;
     int distantActorEnabled=-1;
     int npcPoseBoundsEnabled=-1;
+    unsigned gameModeQuests=0,gameModeReferences=0,gameModeReadOnly=0,gameModeTransactions=0;
+    uint64_t gameModePumpUs=0;
+    unsigned npcPackageEvaluations=0,worldSetLookups=0,worldSetHits=0;
     unsigned npcBoundsCandidates=0,npcBoundsRefined=0,npcBoundsCulled=0,npcDeferredParts=0;
     std::array<uint64_t,4> actorPartCorners{},actorPartSaved{};
     std::array<uint64_t,3> actorDistanceCorners{};
@@ -188,7 +191,7 @@ struct Session {
         for(unsigned i=0;i<current.bulletTicks.size();++i)
             for(const auto* name:{"StepMs","AwakeBodies","AwakeDebris","AwakeLimbs","ContactManifolds","ContactPoints","RagdollJoints","SupportedDebris","QuietDebris","ActiveRigs","SupportedRigs","QuietRigs"})
                 std::fprintf(f,",bulletTick%u%s",i+1,name);
-        std::fprintf(f,",exactActorCorners,exactMotionCorners,sceneryProbePhase,tireInputCorners,sandbagInputCorners,reflectiveBatchSavings,opaqueSetupDraws,opaqueTextureReuses,opaquePipelineReuses,opaqueUniformReuses,opaqueNifCorners,compactNifCorners,fallbackIneligibleDraws,fallbackUnmatchedDraws,fallbackMergedExtraShapes,decalBatchEnabled,decalBatchDraws,decalDrawsSaved,distantActorEnabled,actorBodyCorners,actorHeadCorners,actorCutoutCorners,actorOtherCorners,actorBodySaved,actorHeadSaved,actorCutoutSaved,actorOtherSaved,actorFullOrNearCorners,actorMidCorners,actorFarCorners,actorMotionSaved,sceneVelocityActive,motionDrawsAvoided,sharedHdrActive,hdrWorldCopies,bodyPoseVertices,bodyPoseHits,bodyPoseCorners,depthProbeSample,depthProbeDraws,depthProbeProjected,depthProbeHidden,depthProbeCorners,depthProbeHiddenCorners,distantShadingEnabled,transitionDraws,farDraws,farCorners,npcPoseBoundsEnabled,npcBoundsCandidates,npcBoundsRefined,npcBoundsCulled,npcDeferredParts,fallbackProfile\n");
+        std::fprintf(f,",exactActorCorners,exactMotionCorners,sceneryProbePhase,tireInputCorners,sandbagInputCorners,reflectiveBatchSavings,opaqueSetupDraws,opaqueTextureReuses,opaquePipelineReuses,opaqueUniformReuses,opaqueNifCorners,compactNifCorners,fallbackIneligibleDraws,fallbackUnmatchedDraws,fallbackMergedExtraShapes,decalBatchEnabled,decalBatchDraws,decalDrawsSaved,distantActorEnabled,actorBodyCorners,actorHeadCorners,actorCutoutCorners,actorOtherCorners,actorBodySaved,actorHeadSaved,actorCutoutSaved,actorOtherSaved,actorFullOrNearCorners,actorMidCorners,actorFarCorners,actorMotionSaved,sceneVelocityActive,motionDrawsAvoided,sharedHdrActive,hdrWorldCopies,bodyPoseVertices,bodyPoseHits,bodyPoseCorners,depthProbeSample,depthProbeDraws,depthProbeProjected,depthProbeHidden,depthProbeCorners,depthProbeHiddenCorners,distantShadingEnabled,transitionDraws,farDraws,farCorners,npcPoseBoundsEnabled,npcBoundsCandidates,npcBoundsRefined,npcBoundsCulled,npcDeferredParts,gameModeQuests,gameModeReferences,gameModeReadOnly,gameModeTransactions,gameModePumpUs,npcPackageEvaluations,worldSetLookups,worldSetHits,fallbackProfile\n");
         for(size_t i=0;i<size;++i) {
             const auto& v=frames[i];
             std::fprintf(f,"%llu,%d,%d,%d,%d,%d,%u,%u,%.3f,%u,%u,%u,%u,%u,%u,%u,%u,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%.3f,%.3f,%.3f",
@@ -250,6 +253,9 @@ struct Session {
                 (unsigned long long)v.farDraws,(unsigned long long)v.farCorners);
             std::fprintf(f,"%d,%u,%u,%u,%u,",v.npcPoseBoundsEnabled,v.npcBoundsCandidates,
                 v.npcBoundsRefined,v.npcBoundsCulled,v.npcDeferredParts);
+            std::fprintf(f,"%u,%u,%u,%u,%llu,%u,%u,%u,",v.gameModeQuests,v.gameModeReferences,
+                v.gameModeReadOnly,v.gameModeTransactions,(unsigned long long)v.gameModePumpUs,
+                v.npcPackageEvaluations,v.worldSetLookups,v.worldSetHits);
             auto sample=fallbackProfiles.find(i);
             if(sample!=fallbackProfiles.end())sample->second.Write(f);
             std::fputc('\n',f);

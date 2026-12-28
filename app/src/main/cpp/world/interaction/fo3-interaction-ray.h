@@ -65,4 +65,27 @@ inline bool Triangle(const Point &o, const Point &d, const Point &a,
   const float hit = Dot(e2, q) / determinant;
   return std::isfinite(hit) && hit > 0.005f && hit < limit - 0.01f;
 }
+// Visit only grid cells crossed by the finite sight segment. Clip Z to
+// each X slab in double precision. Include both neighbours at a corner.
+// Short and axis-aligned queries avoid a divide altogether.
+template<class Visit>
+inline bool SightCells(float ox,float oz,float endX,float endZ,float cell,Visit&& visit){
+  const auto coord=[&](float x){return int(std::floor(x/cell));};
+  const int x0=coord(std::min(ox,endX)),x1=coord(std::max(ox,endX));
+  const int z0=coord(std::min(oz,endZ)),z1=coord(std::max(oz,endZ));
+  const bool clip=x0!=x1&&z0!=z1;
+  const double slope=clip?(double(endZ)-oz)/(double(endX)-ox):0;
+  for(int x=x0;x<=x1;++x){
+    int first=z0,last=z1;
+    if(clip){
+      const double a=std::max(double(std::min(ox,endX)),x*double(cell));
+      const double b=std::min(double(std::max(ox,endX)),(x+1)*double(cell));
+      const double za=oz+(a-ox)*slope,zb=oz+(b-ox)*slope;
+      first=std::max(z0,coord(float(std::min(za,zb)-.001)));
+      last=std::min(z1,coord(float(std::max(za,zb)+.001)));
+    }
+    for(int z=first;z<=last;++z)if(visit(x,z))return true;
+  }
+  return false;
+}
 } // namespace fo3interaction

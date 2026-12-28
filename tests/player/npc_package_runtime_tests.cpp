@@ -1,3 +1,4 @@
+#include "npc/fo3-navigation-index.h"
 #include "npc/fo3-npc.h"
 #include "npc/fo3-actor-animation.h"
 #include "data/fo3-texture-bsa.h"
@@ -40,6 +41,7 @@ uint32_t gCurrentCellFormId=1,gExteriorWorldspaceQ1890=2;
 struct Session {bool saveBlocked=false;fo3player::Player player;explicit Session(fo3player::Catalog c):player(std::move(c)) {}};
 std::unique_ptr<Session> gPlayerSession;
 struct Q240NavigationGraph {
+    fo3npc::NavigationIndex nearest;
   std::vector<std::shared_ptr<const Fo3NpcNavMeshQ240>> meshes;
   std::unordered_map<uint32_t,size_t> byForm;
   std::vector<size_t> triangleOffsets;
@@ -423,7 +425,32 @@ static void PackageCallbacks(){
   assert(!rejected.PreparePackageEventTransaction(42,50,true,failure)&&rejected.Snapshot().karma==2&&!rejected.Snapshot().actorPackageEvents.at(42).second);
   std::cout<<"Production NAVM package start/arrival/change callbacks and reload replay protection passed\n";
 }
+static void IndexedNavigationMatchesLinear(){
+  Q240NavigationGraph linear;
+  for(unsigned i=0;i<128;++i){
+    auto mesh=std::make_shared<Fo3NpcNavMeshQ240>();
+    const float x=float(i%16)*100,y=float(i/16)*100,z=float(i%3)*6;
+    mesh->vertices={{x,y,z},{x+100,y,z},{x,y+100,z},{x+100,y+100,z}};
+    Fo3NpcNavTriangleQ240 t;t.vertex[1]=1;t.vertex[2]=2;mesh->triangles.push_back(t);
+    t.vertex[0]=3;mesh->triangles.push_back(t);
+    linear.meshes.push_back(mesh);
+  }
+  auto indexed=linear;indexed.nearest.Build(indexed.meshes);
+  for(int i=0;i<1000;++i){
+    const std::array<float,3> point{float(i*31%2000-200),float(i*97%1200-200),float(i%80-40)};
+    float dx,dy;
+    auto x=Q240NearestNode(linear,point,&dx),y=Q240NearestNode(indexed,point,&dy);
+    assert(x.mesh==y.mesh&&x.triangle==y.triangle&&dx==dy);
+  }
+  assert(Q240NearestNode(indexed,{50,50,0}).triangle==0);
+  size_t visits=0;float best=INFINITY;
+  assert(indexed.nearest.Nearest({10,10,0},best,[&](size_t m,size_t t){
+    ++visits;if(!m&&!t)best=0;
+  }));
+  assert(visits>0&&visits<32);
+}
 int main(int argc,char** argv) {
+  IndexedNavigationMatchesLinear();
   auto peakSpeed=[](uint32_t flags){
     auto actor=Actor(6);auto catalog=gPlayerSession->player.Definitions();
     auto& package=catalog.pipboy.packages.at(50);package.flags=flags;package.location.radius=0;

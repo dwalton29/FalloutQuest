@@ -9,6 +9,7 @@
 #include "../../app/src/main/cpp/rendering/mesh/fo3-static-nif.h"
 #include "fo3-actor-animation.h"
 #include "npc/fo3-combat-animation.h"
+#include "npc/fo3-navigation-index.h"
 #include "fo3-npc.h"
 #include "../..//app/src/main/cpp/npc/fo3-npc-state.h"
 #include "../..//app/src/main/cpp/pipboy/fo3-pipboy-data.h"
@@ -63,6 +64,7 @@ struct Q230RigPart {
   float centerX = 0, centerY = 0, floorZ = 0;
 };
 struct Q240NavigationGraph {
+    fo3npc::NavigationIndex nearest;
   std::vector<std::shared_ptr<const Fo3NpcNavMeshQ240>> meshes;
   std::unordered_map<uint32_t,size_t> byForm;
   std::vector<size_t> triangleOffsets;

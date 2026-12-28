@@ -1,3 +1,4 @@
+#include <cassert>
 #include "world/interaction/fo3-transfer-menu.h"
 #include "world/interaction/fo3-shoulder-zone.h"
 #include "ui/interaction/fo3-item-notifications.h"
@@ -168,6 +169,19 @@ void Check(bool ok, const char *why) {
     throw std::runtime_error(why);
 }
 int main() {
+  // A diagonal crosses a linear number of cells, including both corner
+  // neighbours. Check the same coverage backwards and on grid boundaries.
+  for(float sign:{-1.f,1.f}){
+    int count=0;bool crossed[41][41]{};
+    const float from=sign>0?-30:30,to=-from;
+    assert(!fo3interaction::SightCells(from,from,to,to,1.5f,[&](int x,int z){
+      ++count;crossed[x+20][z+20]=true;return false;
+    }));
+    assert(count<130);
+    for(int i=0;i<40;++i)assert(crossed[i][i]&&crossed[i+1][i]&&crossed[i][i+1]);
+  }
+  assert(fo3interaction::SightCells(-1.5f,0,-1.5f,-15,1.5f,[](int x,int z){return x==-1&&z==-5;}));
+
   try {
     fo3player::Catalog c;
     fo3player::Item item;

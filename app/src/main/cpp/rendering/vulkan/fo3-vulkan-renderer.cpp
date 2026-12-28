@@ -1132,7 +1132,40 @@ public:
         int mode=0;std::memcpy(&mode,bytes.data()+p.skinOffset,4);return mode!=0;
     }
 
+    // Resource changes drain queued draws first. Within a drain, the world
+    // sampler bindings identify immutable views, samplers and a single arena.
+    // Keep the full key for collision checks. Never carry a set across drains.
+    struct WorldSet {
+        uint64_t batch=0;
+        uint32_t range=0;
+        std::array<uint32_t,8> bindings{};
+        VkDescriptorSet set{};
+    };
+    uint64_t drawBatch=0;
+    std::array<WorldSet,1024> worldSets{};
+    // A changing actor palette often leaves every other texture unchanged.
+    // Reuse individual resolved images even on a descriptor-set miss.
+    struct WorldImage {
+        uint64_t batch=0;
+        uint32_t binding=0;
+        bool cube=false;
+        VkDescriptorImageInfo info{};
+    };
+    std::array<WorldImage,512> worldImages{};
+    WorldSet* WorldSlot(const fqrender::DrawState& state,const std::vector<int>& units,WorldSet& key){
+        const auto& shader=shaders::programs[0];
+        if(units.size()!=shader.samplerCount||units.size()>key.bindings.size())return nullptr;
+        uint32_t hash=key.range;
+        for(size_t i=0;i<units.size();++i){
+            const unsigned unit=unsigned(units[i]);
+            if(unit>=state.textures.size())return nullptr;
+            key.bindings[i]=shader.samplers[i].cube?state.cubes[unit]:state.textures[unit];
+            hash=(hash^key.bindings[i])*16777619u;
+        }
+        return &worldSets[(hash^(hash>>16))&(worldSets.size()-1)];
+    }
     struct PendingDraw {
+        const ProgramData* programData=nullptr;
         fqrender::DrawCommand command;
         std::vector<uint8_t> uniforms;
         std::vector<int> units;
@@ -1157,6 +1190,9 @@ public:
         const auto started=passTiming?NowUs():0;
         if(pendingCount==pending.size())pending.emplace_back();
         auto& slot=pending[pendingCount];
+        // Program registration drains the queue before replacement. Reuse
+        // the stable metadata pointer, with mutable uniforms snapshotted below.
+        slot.programData=&p->second;
         slot.command=command;
         slot.revision=p->second.materialRevision;
         slot.materialSlot=pendingCount;
@@ -1171,6 +1207,8 @@ public:
         if(passTiming)queueCpuUs+=NowUs()-started;
     }
     void DrainDraws() {
+        if(!pendingCount)return;
+        ++drawBatch;
         OpaqueRun run;
         for(size_t i=0;i<pendingCount;++i)Draw(pending[i],run);
         pendingCount=0;
@@ -1183,9 +1221,7 @@ public:
         const auto first=draw.first,count=draw.count,instances=draw.instances;const auto offset=draw.indexOffset;
         if(!begun||!passOpen||failed)return;
         auto skip=[&](size_t reason){++skipped;++skipReasons[reason];};
-        const auto pIt=programs.find(program);
-        if(pIt==programs.end()){skip(0);if(!firstSkippedProgram)firstSkippedProgram=program;return;}
-        const auto& p=pIt->second;
+        const auto& p=*item.programData;
         const auto mIt=meshes.find(vao);
         if(mIt==meshes.end()||!mIt->second.vertices.buffer){skip(1);return;}
         if((mode!=GL_TRIANGLES&&mode!=GL_TRIANGLE_STRIP)||(type&&type!=GL_UNSIGNED_INT)){skip(2);return;}
@@ -1295,13 +1331,32 @@ public:
             prev->command.state.textures==s.textures && prev->command.state.cubes==s.cubes &&
             pending[prev->materialSlot].units==material.units;
         VkDescriptorSet set=run.set;
-        if(!sameTextures){
+        WorldSet lookup;
+        WorldSet* cached=nullptr;
+        if(!sameTextures&&kind==0&&opaqueNif){
+            lookup.range=uint32_t(uniformBytes);
+            cached=WorldSlot(s,material.units,lookup);
+            if(cached&&fqperf::capture.recording)++fqperf::capture.current.worldSetLookups;
+        }
+        if(cached&&cached->batch==drawBatch&&cached->range==lookup.range&&cached->bindings==lookup.bindings){
+            set=cached->set;++descriptorHits;
+            if(fqperf::capture.recording)++fqperf::capture.current.worldSetHits;
+        }else if(!sameTextures){
             drawDescriptor.kind=kind;
             drawDescriptor.uniformBytes=uint32_t(uniformBytes);
             auto& imageInfo=drawDescriptor.images;
             imageInfo.resize(shaders::programs[kind].samplerCount);
             const auto* samplerMeta=shaders::programs[kind].samplers;
             for(size_t i=0;i<imageInfo.size();++i){
+                WorldImage* image=nullptr;
+                if(cached){
+                    const uint32_t id=lookup.bindings[i];
+                    image=&worldImages[(id*2654435761u)>>23];
+                    if(image->batch==drawBatch&&image->binding==id&&image->cube==samplerMeta[i].cube){
+                        imageInfo[i]=image->info;
+                        continue;
+                    }
+                }
                 VkImageView view=samplerMeta[i].cube?cube.view:white.view;
                 const int unit=material.units[i];
                 VkSampler chosenSampler=samplerMeta[i].cube?clamped:sampler;
@@ -1320,8 +1375,10 @@ public:
                     if(ui!=uiTargets.end()&&ui->second.target.initialized){view=ui->second.sampled;chosenSampler=clamped;}
                 }
                 imageInfo[i]={chosenSampler,view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+                if(image)*image={drawBatch,lookup.bindings[i],bool(samplerMeta[i].cube),imageInfo[i]};
             }
             set=Descriptor(drawDescriptor);
+            if(cached){lookup.batch=drawBatch;lookup.set=set;*cached=lookup;}
         }else ++descriptorHits;
         const uint32_t dynamic=reuseUniform?run.offset:uint32_t(cursor);
         cursor+=uploadBytes;
@@ -1335,6 +1392,9 @@ public:
         const bool reuseMesh=directMaterials && prev && opaqueNif;
         const VkBuffer priorVertex=reuseMesh?run.vertex:VK_NULL_HANDLE;
         const VkBuffer priorIndex=reuseMesh?run.index:VK_NULL_HANDLE;
+        // Ignore inactive blend, depth and cull state in the adjacent-draw
+        // comparison, just as Pipeline() already does for the Vulkan cache.
+        key.Normalize();
         const bool samePipeline=prev && run.pipeline==key;
         if(!samePipeline)vkCmdBindPipeline(command,VK_PIPELINE_BIND_POINT_GRAPHICS,Pipeline(key));
         if(!reuseUniform || run.set!=set)

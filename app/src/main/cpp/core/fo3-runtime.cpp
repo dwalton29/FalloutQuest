@@ -128,6 +128,7 @@ extern void PumpFo3AndroidEventsQ1860();
 #include "ui/loading/fo3-loading-state.h"
 #include "ui/loading/fo3-loading-screen.h"
 #include "fo3-megaton-scene.h"
+#include "npc/fo3-navigation-index.h"
 #include "fo3-npc.h"
 #include "fo3-actor-animation.h"
 #include "npc/fo3-combat-animation.h"
@@ -948,6 +949,7 @@ struct Q230RigPart {
     float centerX=0, centerY=0, floorZ=0;
 };
 struct Q240NavigationGraph {
+    fo3npc::NavigationIndex nearest;
     std::vector<std::shared_ptr<const Fo3NpcNavMeshQ240>> meshes;
     std::unordered_map<uint32_t,size_t> byForm;
     std::vector<size_t> triangleOffsets;
@@ -14267,6 +14269,7 @@ void QActorPrepareStereoFrame() {
         f.us[fqperf::Clip]=fqactor::npc.clip;f.us[fqperf::Pose]=fqactor::npc.pose;
         f.paletteBytes=fqactor::npc.paletteBytes;f.vertices=fqactor::npc.gpuVertices+fqactor::npc.vertices;
         f.paths=npcPaths;f.expanded=npcExpanded;
+        f.npcPackageEvaluations=unsigned(gQ280PackageEvaluations-evaluationsBefore);
     }
     // Separates AI route spikes from actor skinning, uploads and GPU draw.
     if(gStereoFrame%60==0||(npcPaths>=4&&npcAiUs>2000.))

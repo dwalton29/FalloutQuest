@@ -366,6 +366,7 @@ void Q230PrepareActors(uint32_t cell, uint32_t worldspace,
     navigation->byForm[stored->formId]=navigation->meshes.size();
     navigation->meshes.push_back(std::move(stored));
   }
+  navigation->nearest.Build(navigation->meshes);
   std::shared_ptr<fo3furniture::Scene> furniture;
 #ifndef FO3_ACTOR_RUNTIME_HOST_TEST
   if(defs)furniture=fo3furniture::BuildScene(*defs,cell,worldspace,[](const std::string& path,std::vector<uint8_t>& bytes){return LoadFalloutMeshFile(path,bytes);},true,&navCells,true);

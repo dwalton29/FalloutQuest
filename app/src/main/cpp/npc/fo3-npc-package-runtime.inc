@@ -166,10 +166,19 @@ static std::array<float,3> Q240GroundPoint(const Fo3NpcNavMeshQ240& mesh,size_t 
 }
 static Q240Node Q240NearestNode(const Q240NavigationGraph& graph,const std::array<float,3>& point,float* distance=nullptr) {
   Q240Node best;float nearest=INFINITY;
-  for(size_t mesh=0;mesh<graph.meshes.size();++mesh)for(size_t triangle=0;triangle<graph.meshes[mesh]->triangles.size();++triangle) {
+  const auto consider=[&](size_t mesh,size_t triangle){
     const auto c=Q240ClosestPoint(*graph.meshes[mesh],triangle,point);
     const float dx=c[0]-point[0],dy=c[1]-point[1],dz=c[2]-point[2],d=dx*dx+dy*dy+dz*dz;
-    if(d<nearest){nearest=d;best={mesh,triangle};}
+    // Equal distances on portals must retain the original file-order winner.
+    if(d<nearest||(d==nearest&&best.Valid()&&
+        (mesh<best.mesh||(mesh==best.mesh&&triangle<best.triangle)))){
+      nearest=d;best={mesh,triangle};
+    }
+  };
+  if(!graph.nearest.Nearest(point,nearest,consider)){
+    for(size_t mesh=0;mesh<graph.meshes.size();++mesh)
+      for(size_t triangle=0;triangle<graph.meshes[mesh]->triangles.size();++triangle)
+        consider(mesh,triangle);
   }
   if(distance)*distance=std::sqrt(nearest);
   return best;
@@ -753,10 +762,15 @@ static const fo3pipdata::PackageDefinition* Q280EvaluatePackage(Q230ActorVisual&
     state.xtelDoor=door;state.xtelCell=cell;
     state.evaluatedPackage=id;state.evaluationOwnerPackage=actor.aiPackage;
     state.evaluatedAnchor=anchor;state.evaluatedRadius=radius;
+    // Evaluate immediately on arrival and clock changes. Spread the first
+    // routine refresh across residents, then resume the normal 4 Hz cadence.
+    // Forced invalidations above still take effect in the current frame.
+    const bool align=state.evaluatedPlayer!=&gPlayerSession->player||state.packageMinute!=minute;
+    const uint32_t phase=(actor.source.refFormId*2654435761u)>>29;
     state.packageRevision=revision;state.packageMinute=minute;
     state.evaluatedCell=gCurrentCellFormId;state.evaluatedWorld=gExteriorWorldspaceQ1890;
     state.evaluatedGraph=actor.navigationGraph.get();state.evaluatedPlayer=&gPlayerSession->player;
-    state.nextPackageEvaluation=now+.25;++gQ280PackageEvaluations;
+    state.nextPackageEvaluation=now+.25-(align?phase/56.0:0.0);++gQ280PackageEvaluations;
     return package;
   }
   id=state.evaluatedPackage;anchor=state.evaluatedAnchor;radius=state.evaluatedRadius;

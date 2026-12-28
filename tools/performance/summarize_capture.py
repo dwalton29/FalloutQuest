@@ -47,6 +47,15 @@ def diagnostic_summary(rows):
         print('No active gameplay frames. Keep the game focused and headset awake during capture.')
         return
     print('\nActive gameplay diagnosis (inclusive scopes; never add parent and child timings):')
+    if 'gameModePumpUs' in selected[0]:
+        lookups=sum(int(r['worldSetLookups']) for r in selected)
+        hits=sum(int(r['worldSetHits']) for r in selected)
+        print(f'Vulkan reused {hits}/{lookups} non-adjacent world descriptor lookups. '
+              f'Peak NPC package evaluations in a frame reached {max(int(r["npcPackageEvaluations"]) for r in selected)}.')
+        peak=max(selected,key=lambda r:int(r['gameModePumpUs']))
+        print(f'Slowest GameMode pump took {int(peak["gameModePumpUs"])/1000:.2f} ms on frame {peak["serial"]} '
+              f'with {peak["gameModeQuests"]} quest and {peak["gameModeReferences"]} reference events, '
+              f'{peak["gameModeReadOnly"]} read-only completions and {peak["gameModeTransactions"]} transactions.')
     if 'npcBoundsCulled' in selected[0]:
         enabled = sum(r['npcPoseBoundsEnabled']=='1' for r in selected)
         def per_frame(key):
