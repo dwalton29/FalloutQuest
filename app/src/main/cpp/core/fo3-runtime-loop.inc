@@ -480,6 +480,7 @@ public:
         FlushFo3PlayerState();
         fo3addonrenderer::Shutdown();
         fo3worldfx::Shutdown();
+        fo3titleprojector::projector.Stop(true);
         ShutdownFo3LoadingVr();
         fo3pipui::Shutdown();ResetFo3Pipboy();fo3lockui::Shutdown();fo3terminalui::Shutdown();CancelFo3Lockpick();CancelFo3Terminal();
         fo3notifyui::Shutdown();
@@ -2595,6 +2596,9 @@ private:
                         loadingHead.orientation.x,loadingHead.orientation.y,loadingHead.orientation.z,loadingHead.orientation.w);
                     startup_.Prepare(double(frameState.predictedDisplayTime)*1e-9,focused);
                 }
+                fo3titleprojector::projector.Tick(double(frameState.predictedDisplayTime)*1e-9,
+                    gFo3Title.open && !startup_.Showing(),gFo3Title.page==fo3title::Model::Page::Main,
+                    sessionState_==XR_SESSION_STATE_FOCUSED);
                 if(IsFo3LoadingVisible() && fo3loadingvr::gGeneration!=GetFo3LoadingGeneration())
                     fo3loadingvr::AdvanceAssets();
                 loadingGpu.End();
@@ -2816,6 +2820,7 @@ private:
 #endif
         static uint64_t pendingPlayableGeneration=0;
         if (q1700FrameSubmitted && layerCount > 0) {
+            if(gFo3Title.open && !startup_.Showing())fo3titleprojector::projector.Audio();
             const bool wasLoading = IsFo3LoadingVisible();
             if(wasLoading) {
                 MarkFo3LoadingFramePresented(fo3loadingvr::FullyVisible());
@@ -2980,7 +2985,7 @@ private:
                 if(titleEye){
                     glViewport(0,0,eye.width,eye.height);glDepthMask(GL_TRUE);glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
                     if(startup_.Showing())startup_.Render(loadingVp.m);
-                    else fo3titleui::Render(loadingVp.m);
+                    else fo3titleui::Render(loadingVp.m,fo3titleprojector::projector);
                 }else if(movieEye){
                     glViewport(0,0,eye.width,eye.height);glDepthMask(GL_TRUE);glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
                     const auto movieVp=Multiply(projection,ViewFromPose(ToVirtualPose(view.pose)));RenderFo3Movie(movieVp.m);

@@ -13,6 +13,9 @@ struct Definition {
     std::string compassAnimation="Idle";
     int red=199,green=255,blue=165;
     float fadeSeconds=0.75f;
+    float titleInterval=10.f;
+    unsigned titleLimit=20;
+    std::string titleBackground="main_background";
 };
 inline std::string Trim(std::string s) {
     auto space=[](unsigned char c){return std::isspace(c)!=0;};
@@ -49,9 +52,23 @@ inline void ReadIni(const std::string& ini,Definition& out) {
         line=Trim(line.substr(0,line.find(';')));
         if(line.empty())continue;
         if(line.front()=='['&&line.back()==']'){section=Lower(Trim(line.substr(1,line.size()-2)));continue;}
-        if(section!="interface")continue;
+        if(section!="interface" && section!="loading")continue;
         const auto eq=line.find('=');if(eq==std::string::npos)continue;
         const auto key=Lower(Trim(line.substr(0,eq))),value=Trim(line.substr(eq+1));
+        if(section=="loading") {
+            if(value.empty())continue;
+            char* end=nullptr;
+            if(key=="fmainmenubkgdupdateinterval") {
+                const float seconds=std::strtof(value.c_str(),&end);
+                if(!*end && seconds>0 && seconds<=3600)out.titleInterval=seconds;
+            } else if(key=="imaxscreens_mainmenu") {
+                const long n=std::strtol(value.c_str(),&end,10);
+                if(!*end && n>=0 && n<=1000)out.titleLimit=unsigned(n);
+            } else if(key=="smainmenubackground" && value.size()<=128 &&
+                      value.find_first_of("/\\:")==std::string::npos && value.find("..")==std::string::npos)
+                out.titleBackground=value;
+            continue;
+        }
         char* end=nullptr;const long n=std::strtol(value.c_str(),&end,10);
         if(value.empty()||!end||*end||n<0||n>255)continue;
         if(key=="isystemcolormainmenured")out.red=static_cast<int>(n);

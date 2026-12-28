@@ -54,9 +54,6 @@ inline Matrix gHead=fo3loadingpose::Identity(),gAnchor=fo3loadingpose::Identity(
 inline std::vector<Shape> gModel,gCompass,gOverlay,gNextModel,gNextCompass,gNextOverlay;
 inline size_t gModelUpload=0,gCompassUpload=0,gOverlayUpload=0;
 inline bool gArtUploaded=false;
-inline Shape gPendingShape;
-inline bool gShapeActive=false;
-inline size_t gVertexOffset=0,gIndexOffset=0;
 inline std::vector<GLuint> gSlides,gNextSlides;
 inline size_t gSlideUpload=0;
 inline fo3anim::Skeleton gUiHierarchy;
@@ -235,61 +232,87 @@ inline bool PrepareOverlay(CpuDisplay& display) {
             std::copy(point.begin(),point.end(),v.p);v.n[0]=v.n[1]=0;v.n[2]=1;
             for(int a=0;a<2;++a)v.uv[a]=mesh.texcoords.size()==shape.vertices.size()*2?mesh.texcoords[i*2+a]:0;
             if(shape.slide>=0)v.uv[1]=1.0f-v.uv[1];
+            // Both title and loading playback sort the animated planes by
+            // transformed centre. Sorting only by bone translation can put
+            // the opaque projector plate in front of the slide.
+            for(int a=0;a<3;++a)shape.centre[a]+=v.p[a]/shape.vertices.size();
             for(int a=0;a<4;++a)v.colour[a]=mesh.vertexColors.size()==shape.vertices.size()*4?mesh.vertexColors[i*4+a]:1;
         }
         mesh.positions.clear();mesh.normals.clear();mesh.texcoords.clear();mesh.vertexColors.clear();
     }
     return true;
 }
+inline bool ReadProjector(const std::string& path,CpuDisplay& out,const std::atomic<bool>& cancelled) {
+    std::vector<uint8_t> bytes;
+    fo3slideshow::Player check;
+    if(ReadShapes(path,out.overlay,cancelled,true) && !cancelled.load() &&
+       LoadFalloutMeshFile(path,bytes,nullptr) &&
+       fo3anim::DecodeUiAnimation(bytes,out.hierarchy,out.blockBones,out.clips) &&
+       check.Configure(out.hierarchy,out.clips) && PrepareOverlay(out))return true;
+    // Never leave off-screen slide layers parked over the fallback picture.
+    out.overlay.clear();out.clips.clear();
+    return false;
+}
 inline void DeleteImages(std::vector<GLuint>& images) {
     for(GLuint texture:images)if(texture)glDeleteTextures(1,&texture);
     images.clear();
 }
-inline void CancelShapeTransfer() {
-    std::vector<Shape> pending{gPendingShape};DeleteShapes(pending);
-    gPendingShape={};gShapeActive=false;gVertexOffset=gIndexOffset=0;
-}
-inline bool UploadShape(CpuShape& src,std::vector<Shape>& target,bool compass) {
-    auto& m=src.mesh;auto& v=src.vertices;
-    if(v.empty() || m.indices.empty())return true;
-    if(!gShapeActive) {
-        if(!src.image.rgba.empty() && !gImageTransfer.Step(src.image,false,false))return false;
-        auto& s=gPendingShape;
-        s.bone=src.bone;s.slide=src.slide;s.count=static_cast<GLsizei>(m.indices.size());s.unlit=compass||m.noLighting;s.alpha=m.alpha;s.blend=m.alphaBlend;s.sourceBlend=m.alphaSourceBlend;s.destBlend=m.alphaDestBlend;
-        std::copy(src.centre,src.centre+3,s.centre);
-        s.cutoff=m.alphaTest?m.alphaThreshold:0.0f;s.texture=gImageTransfer.Take();
-        if(!s.texture) {Fo3RgbaTexture white;white.width=white.height=1;white.rgba={255,255,255,255};s.texture=UploadImage(white);}
-        glGenVertexArrays(1,&s.vao);glBindVertexArray(s.vao);
-        glGenBuffers(1,&s.vbo);glBindBuffer(GL_ARRAY_BUFFER,s.vbo);
-        glBufferData(GL_ARRAY_BUFFER,v.size()*sizeof(Vertex),nullptr,GL_STATIC_DRAW);
-        glGenBuffers(1,&s.ibo);glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,s.ibo);
-        glBufferData(GL_ELEMENT_ARRAY_BUFFER,m.indices.size()*sizeof(uint32_t),nullptr,GL_STATIC_DRAW);
-        for(GLuint a=0;a<4;++a)glEnableVertexAttribArray(a);
-        glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(Vertex),reinterpret_cast<void*>(offsetof(Vertex,p)));
-        glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,sizeof(Vertex),reinterpret_cast<void*>(offsetof(Vertex,n)));
-        glVertexAttribPointer(2,2,GL_FLOAT,GL_FALSE,sizeof(Vertex),reinterpret_cast<void*>(offsetof(Vertex,uv)));
-        glVertexAttribPointer(3,4,GL_FLOAT,GL_FALSE,sizeof(Vertex),reinterpret_cast<void*>(offsetof(Vertex,colour)));
-        gShapeActive=true;return false;
+// The title and world loading screen can have transfers in flight at the
+// same time. Neither owns the other presentation's partially uploaded shape.
+struct ShapeTransfer {
+    Shape pendingShape;
+    bool active=false;
+    size_t vertexOffset=0,indexOffset=0;
+    void Cancel() {
+        std::vector<Shape> pending{pendingShape};DeleteShapes(pending);
+        pendingShape={};active=false;vertexOffset=indexOffset=0;
     }
-    glBindVertexArray(gPendingShape.vao);
-    if(gVertexOffset<v.size()*sizeof(Vertex)) {
-        const size_t bytes=std::min(fqloading::TransferBytes,v.size()*sizeof(Vertex)-gVertexOffset);
-        glBindBuffer(GL_ARRAY_BUFFER,gPendingShape.vbo);
-        glBufferSubData(GL_ARRAY_BUFFER,GLintptr(gVertexOffset),GLsizeiptr(bytes),reinterpret_cast<const uint8_t*>(v.data())+gVertexOffset);
-        gVertexOffset+=bytes;return false;
-    }
-    if(gIndexOffset<m.indices.size()*sizeof(uint32_t)) {
-        const size_t bytes=std::min(fqloading::TransferBytes,m.indices.size()*sizeof(uint32_t)-gIndexOffset);
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,gPendingShape.ibo);
-        glBufferSubData(GL_ELEMENT_ARRAY_BUFFER,GLintptr(gIndexOffset),GLsizeiptr(bytes),reinterpret_cast<const uint8_t*>(m.indices.data())+gIndexOffset);
-        gIndexOffset+=bytes;return false;
-    }
+    bool Step(fqloading::ImageTransfer& image,CpuShape& src,std::vector<Shape>& target,bool compass) {
+        auto& m=src.mesh;auto& v=src.vertices;
+        if(v.empty() || m.indices.empty())return true;
+        if(!active) {
+            if(!src.image.rgba.empty() && !image.Step(src.image,false,false))return false;
+            auto& s=pendingShape;
+            s.bone=src.bone;s.slide=src.slide;s.count=static_cast<GLsizei>(m.indices.size());s.unlit=compass||m.noLighting;s.alpha=m.alpha;s.blend=m.alphaBlend;s.sourceBlend=m.alphaSourceBlend;s.destBlend=m.alphaDestBlend;
+            std::copy(src.centre,src.centre+3,s.centre);
+            s.cutoff=m.alphaTest?m.alphaThreshold:0.0f;s.texture=image.Take();
+            if(!s.texture) {Fo3RgbaTexture white;white.width=white.height=1;white.rgba={255,255,255,255};s.texture=UploadImage(white);}
+            glGenVertexArrays(1,&s.vao);glBindVertexArray(s.vao);
+            glGenBuffers(1,&s.vbo);glBindBuffer(GL_ARRAY_BUFFER,s.vbo);
+            glBufferData(GL_ARRAY_BUFFER,v.size()*sizeof(Vertex),nullptr,GL_STATIC_DRAW);
+            glGenBuffers(1,&s.ibo);glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,s.ibo);
+            glBufferData(GL_ELEMENT_ARRAY_BUFFER,m.indices.size()*sizeof(uint32_t),nullptr,GL_STATIC_DRAW);
+            for(GLuint a=0;a<4;++a)glEnableVertexAttribArray(a);
+            glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(Vertex),reinterpret_cast<void*>(offsetof(Vertex,p)));
+            glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,sizeof(Vertex),reinterpret_cast<void*>(offsetof(Vertex,n)));
+            glVertexAttribPointer(2,2,GL_FLOAT,GL_FALSE,sizeof(Vertex),reinterpret_cast<void*>(offsetof(Vertex,uv)));
+            glVertexAttribPointer(3,4,GL_FLOAT,GL_FALSE,sizeof(Vertex),reinterpret_cast<void*>(offsetof(Vertex,colour)));
+            active=true;return false;
+        }
+        glBindVertexArray(pendingShape.vao);
+        if(vertexOffset<v.size()*sizeof(Vertex)) {
+            const size_t bytes=std::min(fqloading::TransferBytes,v.size()*sizeof(Vertex)-vertexOffset);
+            glBindBuffer(GL_ARRAY_BUFFER,pendingShape.vbo);
+            glBufferSubData(GL_ARRAY_BUFFER,GLintptr(vertexOffset),GLsizeiptr(bytes),reinterpret_cast<const uint8_t*>(v.data())+vertexOffset);
+            vertexOffset+=bytes;return false;
+        }
+        if(indexOffset<m.indices.size()*sizeof(uint32_t)) {
+            const size_t bytes=std::min(fqloading::TransferBytes,m.indices.size()*sizeof(uint32_t)-indexOffset);
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,pendingShape.ibo);
+            glBufferSubData(GL_ELEMENT_ARRAY_BUFFER,GLintptr(indexOffset),GLsizeiptr(bytes),reinterpret_cast<const uint8_t*>(m.indices.data())+indexOffset);
+            indexOffset+=bytes;return false;
+        }
 #ifdef FQ_ENABLE_VULKAN
-    static_assert(sizeof(Vertex)==12*sizeof(float));
-    fqvk::Mesh(gPendingShape.vao,reinterpret_cast<const float*>(v.data()),v.size(),12,m.indices.data(),m.indices.size());
+        static_assert(sizeof(Vertex)==12*sizeof(float));
+        fqvk::Mesh(pendingShape.vao,reinterpret_cast<const float*>(v.data()),v.size(),12,m.indices.data(),m.indices.size());
 #endif
-    target.push_back(gPendingShape);gPendingShape={};gShapeActive=false;gVertexOffset=gIndexOffset=0;
-    src=CpuShape{};return true;
+        target.push_back(pendingShape);pendingShape={};active=false;vertexOffset=indexOffset=0;
+        src=CpuShape{};return true;
+    }
+};
+inline ShapeTransfer gShapeTransfer;
+inline bool UploadShape(CpuShape& src,std::vector<Shape>& target,bool unlit) {
+    return gShapeTransfer.Step(gImageTransfer,src,target,unlit);
 }
 
 inline bool EnsureProgram() {
@@ -344,7 +367,7 @@ inline void AdvanceAssets() {
         // Superseded presentation workers retire cooperatively; never join a
         // decoding worker from an eye render just to switch generations.
         if(!gBasePreparation.TryReset() || !gPreparation.TryReset())return;
-        gImageTransfer.Cancel();CancelShapeTransfer();gBaseStarted=gBaseReady=false;
+        gImageTransfer.Cancel();gShapeTransfer.Cancel();gBaseStarted=gBaseReady=false;
         gAssetStarted=Fo3LoadingClockUs();
         DeleteShapes(gNextModel);DeleteShapes(gNextCompass);DeleteShapes(gNextOverlay);DeleteImages(gNextSlides);
         gModelUpload=gCompassUpload=gOverlayUpload=gSlideUpload=0;gArtUploaded=false;
@@ -353,7 +376,7 @@ inline void AdvanceAssets() {
     }
     if(gImageTransfer.failed) {
         __android_log_print(ANDROID_LOG_WARN,"FalloutQuest","LOADING IMAGE TRANSFER FAILED: retaining valid presentation fallback");
-        gImageTransfer.Cancel();CancelShapeTransfer();
+        gImageTransfer.Cancel();gShapeTransfer.Cancel();
         gPreparation.RequestCancel();gBaseReady=true;gUploaded=true;
         DeleteShapes(gNextModel);DeleteShapes(gNextCompass);DeleteShapes(gNextOverlay);DeleteImages(gNextSlides);
         return;
@@ -411,20 +434,7 @@ inline void AdvanceAssets() {
                 for(auto& shape:out.compass)
                     if(shape.mesh.shapeBlock<out.compassBlocks.size())shape.bone=out.compassBlocks[shape.mesh.shapeBlock];
             }
-            if(needOverlay) {
-                ReadShapes(menu.overlayPath,out.overlay,cancelled,true);
-                std::vector<uint8_t> bytes;
-                if(LoadFalloutMeshFile(menu.overlayPath,bytes,nullptr) &&
-                   fo3anim::DecodeUiAnimation(bytes,out.hierarchy,out.blockBones,out.clips)) {
-                    fo3slideshow::Player check;
-                    if(!check.Configure(out.hierarchy,out.clips))out.clips.clear();
-                }
-                if(out.clips.empty() || !PrepareOverlay(out)) {
-                    // Show the resolved artwork when an unsupported NIF is
-                    // installed; never leave static, off-screen slide layers.
-                    out.overlay.clear();out.clips.clear();
-                }
-            }
+            if(needOverlay)ReadProjector(menu.overlayPath,out,cancelled);
             if(!fo3loading::gModels.empty()) {
                 const size_t start=random%fo3loading::gModels.size();
                 for(size_t i=0;i<std::min<size_t>(8,fo3loading::gModels.size()) && !cancelled.load();++i) {
@@ -441,7 +451,7 @@ inline void AdvanceAssets() {
             PrepareVertices(out.model,false);
             PrepareVertices(out.compass,true,0.17f,&out.compassToPanel,haveCompassPose?&compassInitial:nullptr);
             fo3anim::Inverse(out.compassToPanel,out.panelToCompass);
-            for(auto* shapes:{&out.model,&out.compass,&out.overlay})
+            for(auto* shapes:{&out.model,&out.compass})
                 for(auto& shape:*shapes)for(const auto& vertex:shape.vertices)
                     for(int a=0;a<3;++a)shape.centre[a]+=vertex.p[a]/shape.vertices.size();
             return !cancelled.load();
@@ -554,6 +564,35 @@ inline void Draw(const Shape& s,const Matrix& mvp,float green=0,GLuint image=0) 
     glBindTexture(GL_TEXTURE_2D,image?image:s.texture);glBindVertexArray(s.vao);
     glDrawElements(GL_TRIANGLES,s.count,GL_UNSIGNED_INT,nullptr);
 }
+inline void UpdateProjector(const std::vector<Shape>& shapes,const fo3anim::Matrix& toPanel,
+                            const fo3anim::Matrix& fromPanel,const fo3slideshow::Player& player,
+                            std::vector<Matrix>& deltas,std::vector<size_t>& order) {
+    for(size_t i=0;i<deltas.size();++i) {
+        auto delta=fo3anim::Multiply(toPanel,fo3anim::Multiply(player.pose.delta[i],fromPanel));
+        std::copy(delta.begin(),delta.end(),deltas[i].m);
+    }
+    auto depth=[&deltas](const Shape& shape) {
+        if(shape.bone<0 || static_cast<size_t>(shape.bone)>=deltas.size())return shape.centre[2];
+        const auto& m=deltas[shape.bone].m;
+        return m[2]*shape.centre[0]+m[6]*shape.centre[1]+m[10]*shape.centre[2]+m[14];
+    };
+    std::stable_sort(order.begin(),order.end(),[&](size_t a,size_t b){return depth(shapes[a])<depth(shapes[b]);});
+}
+inline void DrawProjector(const Matrix& overlay,const std::vector<Shape>& shapes,float halfHeight,
+                          const std::vector<Matrix>& deltas,const std::vector<size_t>& order,
+                          const fo3slideshow::Player& player,const std::vector<GLuint>& images) {
+    const Matrix identity=fo3loadingpose::Identity();
+    glUniform1f(gClipUi,1);glUniform2f(gClipHalf,1.2f,halfHeight);
+    for(size_t index:order) {
+        const auto& shape=shapes[index];
+        const Matrix& delta=shape.bone>=0 && static_cast<size_t>(shape.bone)<deltas.size()?deltas[shape.bone]:identity;
+        glUniformMatrix4fv(gUiTransform,1,GL_FALSE,delta.m);
+        GLuint texture=0;
+        if(shape.slide>=0 && !images.empty())texture=images[player.slots[shape.slide]%images.size()];
+        Draw(shape,Multiply(overlay,delta),0,texture);
+    }
+    glUniform1f(gClipUi,0);glUniformMatrix4fv(gUiTransform,1,GL_FALSE,identity.m);
+}
 inline void Render(GLuint framebuffer,GLsizei width,GLsizei height,const float* viewProjection,bool advance) {
     if(!IsFo3LoadingVisible() || width<=0 || height<=0)return;
     GLint program,vao,buffer,active,texture,readFb,drawFb,rbo,viewport[4],depthFunc,blend[4],equation[2];
@@ -580,16 +619,7 @@ inline void Render(GLuint framebuffer,GLsizei width,GLsizei height,const float* 
                 std::copy(delta.begin(),delta.end(),gCompassDeltas[i].m);
             }
         if(gSlideshow.Advance(gUiHierarchy,gUiClips,gSlideStarted?double(now-gSlideStarted)/1000000:0,gSlides.size())) {
-            for(size_t i=0;i<gUiDeltas.size();++i) {
-                auto delta=fo3anim::Multiply(gUiToPanel,fo3anim::Multiply(gSlideshow.pose.delta[i],gPanelToUi));
-                std::copy(delta.begin(),delta.end(),gUiDeltas[i].m);
-            }
-            auto depth=[](const Shape& shape) {
-                if(shape.bone<0 || static_cast<size_t>(shape.bone)>=gUiDeltas.size())return shape.centre[2];
-                const auto& m=gUiDeltas[shape.bone].m;
-                return m[2]*shape.centre[0]+m[6]*shape.centre[1]+m[10]*shape.centre[2]+m[14];
-            };
-            std::stable_sort(gUiDrawOrder.begin(),gUiDrawOrder.end(),[&](size_t a,size_t b){return depth(gOverlay[a])<depth(gOverlay[b]);});
+            UpdateProjector(gOverlay,gUiToPanel,gPanelToUi,gSlideshow,gUiDeltas,gUiDrawOrder);
         }
     }
     const bool target=EnsureTarget(width,height);
@@ -617,16 +647,7 @@ inline void Render(GLuint framebuffer,GLsizei width,GLsizei height,const float* 
             if(gSlideshow.running) {
                 if(advance&&!gUiDrawOrder.empty()&&gGeneration==GetFo3LoadingGeneration())
                     gAudioFrameGeneration=gGeneration;
-                glUniform1f(gClipUi,1);glUniform2f(gClipHalf,1.2f,gUiHalfHeight);
-                for(size_t index:gUiDrawOrder) {
-                    const auto& shape=gOverlay[index];
-                    const Matrix& delta=shape.bone>=0 && static_cast<size_t>(shape.bone)<gUiDeltas.size()?gUiDeltas[shape.bone]:identity;
-                    glUniformMatrix4fv(gUiTransform,1,GL_FALSE,delta.m);
-                    GLuint texture=0;
-                    if(shape.slide>=0 && !gSlides.empty())texture=gSlides[gSlideshow.slots[shape.slide]%gSlides.size()];
-                    Draw(shape,Multiply(overlay,delta),0,texture);
-                }
-                glUniform1f(gClipUi,0);glUniformMatrix4fv(gUiTransform,1,GL_FALSE,identity.m);
+                DrawProjector(overlay,gOverlay,gUiHalfHeight,gUiDeltas,gUiDrawOrder,gSlideshow,gSlides);
             }
             glDepthMask(GL_TRUE);
             Matrix model=Multiply(panel,Placement(fo3loadingpose::ModelX,fo3loadingpose::ModelY,fo3loadingpose::PanelDistance-fo3loadingpose::ModelDistance,gFrameRotationSeconds*fo3loadingpose::RotationRadiansPerSecond));
@@ -654,7 +675,7 @@ inline void Render(GLuint framebuffer,GLsizei width,GLsizei height,const float* 
     glBindTexture(GL_TEXTURE_2D,texture);glActiveTexture(active);
 }
 inline void Shutdown() {
-    gBasePreparation.Reset();gImageTransfer.Cancel();CancelShapeTransfer();gBaseStarted=gBaseReady=false;
+    gBasePreparation.Reset();gImageTransfer.Cancel();gShapeTransfer.Cancel();gBaseStarted=gBaseReady=false;
     gPreparation.Reset();gCatalog.Reset();
     fo3loading::gScreens.clear();fo3loading::gModels.clear();fo3loading::gScreensPrepared=false;
     gMenu=fo3loadingmenu::Definition{};

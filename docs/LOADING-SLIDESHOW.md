@@ -13,3 +13,21 @@ The circular loading compass decodes its separate `Idle` sequence: the dial rema
 Validation: synthetic regression tests run in the existing NIF CTest suite. Optional original-asset tests decode three clips, bind eighteen tracks and eight textured shapes, sample 3,600 slideshow frames, verify the intro finishes at the panel centre, and reject truncated files. A Quest device is required to verify the final stereo appearance and audio.
 
 Audio lookup accepts case-insensitive Sound/Music folders in either `Fallout3/Data` or `Fallout3`, and the original Sound BSA or sound/sounds.bsa aliases. Startup and playback logs distinguish missing files, JNI bridge failure, focus/lifecycle state and decoder failure. Original audio files must still be installed separately; they are not bundled in the APK.
+
+## Fallout 3 title screen (v445)
+
+StartMenu uses the same projector geometry, animation sampler, material blending
+and clip rectangle. It has its own preparation jobs, transfers and playback
+clock. The opening slide uses the installed sMainMenuBackground. The following
+pictures come from LSCR flag 0x400, independent of the current cell. The supplied
+master has 19 eligible records with 18 distinct image paths. The title shuffles
+the unique paths, respects iMaxScreens_MainMenu and holds a settled slide for
+fMainMenuBkgdUpdateInterval seconds (default 10). Only the incoming slide is
+prefetched. A late decode extends the hold. The compass and rotating exhibit
+remain exclusive to world loading.
+
+For VR, the 1280 × 726 projector frame is centred on the same plane as the
+1280 × 960 menu. Animated depth controls layer order. Both eyes share the
+same sample, and sound keys are dispatched once after submission. Submenus
+show the bare projector background and suspend playback. The original static
+title texture remains available if the animated scene cannot be loaded.

@@ -131,7 +131,7 @@ public:
         if(Game()){
             if(now>=state.retryAt){
                 if(!state.drawn && state.attempts)fo3titleui::Retry();
-                if(fo3titleui::Prepare(gFo3Title)){
+                if(fo3titleui::Prepare(gFo3Title,fo3titleprojector::projector.failed)){
                     if(!state.drawn){
                         __android_log_print(ANDROID_LOG_INFO,"FalloutQuest","STARTUP title ready attempts=%d",state.attempts+1);
                         Release();Command(4);

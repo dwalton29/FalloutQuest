@@ -31,6 +31,16 @@ int main(int argc,char** argv) {
     assert(player.Advance(scene,clips,15,4));assert(player.current==player.backward && player.slots[0]==2);
     assert(player.Advance(scene,clips,17,4));assert(player.visible==0);
     assert(player.Advance(scene,clips,23,4));assert(player.current==player.forward && player.slots[1]==3);
+    // Main menu uses its INI interval and two resident slots. A slow
+    // incoming DDS must never start a transition to an empty slot.
+    player.Reset(0,2);
+    assert(player.Advance(scene,clips,1,2,10) && player.waiting);
+    assert(player.Advance(scene,clips,10.99,2,10) && player.current==player.left);
+    assert(player.Advance(scene,clips,12,1,10) && player.current==player.left);
+    assert(player.Advance(scene,clips,13,2,10) && player.current==player.forward);
+    assert(player.Advance(scene,clips,15,2,10) && player.visible==1);
+    assert(player.Advance(scene,clips,25,2,10) && player.current==player.backward);
+    assert(player.slots[0]==0 && player.slots[1]==1);
     player.Reset(0,1);assert(player.Advance(scene,clips,1,1));assert(player.Advance(scene,clips,99,1));
     assert(player.current==player.left && player.slots[1]==0);
     player.Reset(0,4);assert(player.Advance(scene,clips,99,4));

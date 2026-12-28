@@ -16601,6 +16601,7 @@ bool GetFo3PcLightDirection(float out[3]) {
 // Loading owns its GL state and depth target. Compile it before legacy world
 // GL interception macros (notably forced depth-test and framebuffer teardown).
 #include "ui/loading/fo3-loading-vr.h"
+#include "ui/title/fo3-title-projector.h"
 #include "ui/title/fo3-gles-save-preview.h"
 
 #define glGenFramebuffers Q6HGenFramebuffers

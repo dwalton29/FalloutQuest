@@ -5,9 +5,8 @@
 namespace fo3titleui {
 inline fo3menuui::Document document;
 inline fo3menuui::Surface background;
-inline fo3menu::Layout backgroundLayout;
-inline bool backgroundAttempted = false, anchored = false;
-inline int backgroundDimmed = -1;
+inline fo3menuui::Surface fallback;
+inline bool backgroundAttempted = false, fallbackAttempted = false, anchored = false;
 inline fo3loadingpose::Matrix anchor;
 inline void Recenter() { anchored = false; }
 inline void Head(float x, float y, float z, float qx, float qy, float qz,
@@ -31,9 +30,8 @@ inline void Retry() {
   document.surface.Shutdown();
   document = {};
   background.Shutdown();
-  backgroundLayout = {};
-  backgroundAttempted = false;
-  backgroundDimmed = -1;
+  fallback.Shutdown();
+  backgroundAttempted = fallbackAttempted = false;
   auto &assets = fo3menuui::Shared();
   for (auto it = assets.fonts.begin(); it != assets.fonts.end(); )
     if (!it->second.texture) it = assets.fonts.erase(it); else ++it;
@@ -46,35 +44,28 @@ inline void Retry() {
   for (const auto &path : fo3assets::TextureArchivePaths()) fo3assets::RetryArchive(path);
 }
 inline bool boundPause=false;
-inline bool Prepare(const fo3title::Model &model) {
-  if (!model.paused && !backgroundAttempted) {
-    backgroundAttempted = true;
-    // The verified original static background is 1024x512. Preserve its
-    // aspect on the 1280x960 menu canvas; no invented 3D environment.
-    auto read = [](const std::string &p, std::string &out) {
-      if (p == "menus\\title-background.xml") {
-        out = "<menu name='Background'><image "
-              "name='Art'><filename>Interface\\Main\\main_background.dds</"
-              "filename><x>0</x><y>160</y><width>1280</width><height>640</"
-              "height><systemcolor>0</systemcolor></image></menu>";
-        return true;
-      }
-      return fo3menuui::Read(p, out);
+inline bool Prepare(const fo3title::Model &model,bool fallbackNeeded=false) {
+  if (!model.paused && (!backgroundAttempted || (fallbackNeeded && !fallbackAttempted))) {
+    // The NIF's visible plane is 1280 x 726, centred at y=480. Use its
+    // bare projector plate behind submenus and during asynchronous setup.
+    fo3hudrenderer::CachedStateGuard guard;
+    glActiveTexture(GL_TEXTURE0);
+    auto plate=[](fo3menuui::Surface& surface,const char* file){
+      const auto image=fo3menuui::Shared().Image(file,"");
+      if(!image.id)return;
+      const fo3menu::Box box{0,117,1280,726};
+      surface.Quad(box,box,image,0);
+      surface.batches.push_back({image.id,0,6,{1,1,1},1,false});
+      surface.Upload();
     };
-    backgroundLayout.width = 1280;
-    backgroundLayout.height = 960;
-    fo3menuui::Measure(backgroundLayout);
-    if (backgroundLayout.Load("menus\\title-background.xml", read) &&
-        !background.Build(backgroundLayout))
-      __android_log_print(
-          ANDROID_LOG_WARN, "FalloutQuest",
-          "TITLE missing original Interface/Main/main_background.dds");
-  }
-  const int dimmed = model.page != fo3title::Model::Page::Main;
-  if (!model.paused && backgroundAttempted && backgroundDimmed != dimmed) {
-    backgroundDimmed = dimmed;
-    backgroundLayout.Set("Art", "brightness", dimmed ? 46. : 255.);
-    background.Build(backgroundLayout);
+    if(!backgroundAttempted){
+      backgroundAttempted=true;
+      plate(background,"Interface\\Loading\\loading_background.dds");
+    }
+    if(!fallbackAttempted && (fallbackNeeded || !background.vao)){
+      fallbackAttempted=true;
+      plate(fallback,"Interface\\Main\\main_background.dds");
+    }
   }
   if (document.Ensure("menus\\options\\start_menu.xml", 1280, 960) &&
       (boundModel!=&model || boundPause!=model.paused || document.revision != model.revision)) {
@@ -118,10 +109,15 @@ inline fo3loadingpose::Matrix Screen(const float *vp) {
     m.m[i] *= 2;
   return m;
 }
-inline void Render(const float *vp) {
+template<class Projector>
+inline void Render(const float *vp,Projector& projector) {
   if (!anchored)return;
   const auto m=Screen(vp);
-  fo3menuui::World(background, backgroundLayout, m.m);
+  if(!projector.Render(m)){
+    const bool main=boundModel && boundModel->page==fo3title::Model::Page::Main;
+    auto& plate=(!background.vao || (main && projector.failed && fallback.vao))?fallback:background;
+    fo3menuui::World(plate,document.layout,m.m);
+  }
   fo3menuui::World(document.surface, document.layout, m.m);
 }
 inline void Shutdown() {
@@ -130,9 +126,8 @@ inline void Shutdown() {
   document.surface.Shutdown();
   document = {};
   background.Shutdown();
-  backgroundLayout = {};
-  backgroundAttempted = false;
+  fallback.Shutdown();
+  backgroundAttempted = fallbackAttempted = false;
   anchored = false;
-  backgroundDimmed = -1;
 }
 } // namespace fo3titleui

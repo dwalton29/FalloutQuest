@@ -67,11 +67,21 @@ int main(int argc,char**argv) {
     assert(!IsFo3LoadingAudioCurrent(firstLoad) && IsFo3LoadingAudioCurrent(secondLoad));
     CancelFo3Loading();
     assert(!IsFo3LoadingAudioCurrent(secondLoad));
+    {
+        fo3loadingmenu::Definition title;
+        fo3loadingmenu::ReadIni("[Display]\niMaxScreens_MainMenu=2\n[Loading]\nsMainMenuBackground=power\n"
+            "iMaxScreens_MainMenu=12\nfMainMenuBkgdUpdateInterval=8.5\n",title);
+        assert(title.titleLimit==12 && near(title.titleInterval,8.5f) && title.titleBackground=="power");
+        fo3loadingmenu::ReadIni("[Loading]\nsMainMenuBackground=../bad\niMaxScreens_MainMenu=-1\n"
+            "fMainMenuBkgdUpdateInterval=nan\n",title);
+        assert(title.titleLimit==12 && near(title.titleInterval,8.5f) && title.titleBackground=="power");
+    }
     if(argc==3) {
         auto read=[](const char* path){std::ifstream f(path);assert(f.good());return std::string(std::istreambuf_iterator<char>(f),{});};
         menu=fo3loadingmenu::Definition{};fo3loadingmenu::ReadXml(read(argv[1]),menu);fo3loadingmenu::ReadIni(read(argv[2]),menu);
         assert(menu.overlayPath=="Interface\\Loading\\LoadingAnim01.NIF" && menu.compassPath=="Interface\\Circular Loading\\loading01.nif");
         assert(menu.compassAnimation=="Idle" && menu.red==199 && menu.green==255 && menu.blue==165 && near(menu.fadeSeconds,0.75f));
+        assert(menu.titleLimit==20 && near(menu.titleInterval,10) && menu.titleBackground=="main_background");
         std::cout<<"Original XML/INI loading definition verified\n";
     }
     Matrix a=Anchor(1,1.6f,3,0,0,0,1);
@@ -93,6 +103,13 @@ int main(int argc,char**argv) {
     payload.insert(payload.end(),icon.begin(),icon.end());
     fo3loading::ParseLoadingRecord(42,payload);assert(fo3loading::gScreens.size()==1);
     assert(fo3loading::gScreens[0].iconPath=="Interface\\Loading\\test.dds");
+    assert(fo3loading::TitlePictures(1,20).empty());
+    fo3loading::ParseLoadingRecord(43,payload,0x400);
+    fo3loading::ParseLoadingRecord(44,field("ICON","Interface/Loading/TEST.dds"),0x400);
+    fo3loading::ParseLoadingRecord(45,field("ICON","Interface/Loading/other.dds"),0x404);
+    assert(fo3loading::TitlePictures(1,20).size()==2);
+    assert(fo3loading::TitlePictures(1,1).size()==1);
+    assert(fo3loading::TitlePictures(1,0).empty());
     auto model=field("MODL","Weapons\\Pistol.NIF");fo3loading::ParseModelRecord(model);
     fo3loading::ParseModelRecord(model);assert(fo3loading::gModels.size()==1);
     fo3loading::ParseModelRecord(field("MODL","Clutter\\BodyParts\\BodyPart01.NIF"));
@@ -108,6 +125,12 @@ int main(int argc,char**argv) {
     if(argc==2) {
         fo3loading::gScreens.clear();fo3loading::gModels.clear();fo3loading::gScreensPrepared=false;
         fo3loading::Prepare(argv[1]);assert(fo3loading::gScreens.size()==150);assert(!fo3loading::gModels.empty());
+        const auto eligible=std::count_if(fo3loading::gScreens.begin(),fo3loading::gScreens.end(),
+            [](const auto& s){return s.mainMenu;});
+        const auto slides=fo3loading::TitlePictures(1,20);
+        assert(eligible==19 && slides.size()==18 && slides==fo3loading::TitlePictures(1,20));
+        assert(slides!=fo3loading::TitlePictures(2,20));
+        std::cout<<"Title: "<<eligible<<" eligible records, "<<slides.size()<<" distinct pictures\n";
         std::cout<<"Original ESM: "<<fo3loading::gScreens.size()<<" pictures, "<<fo3loading::gModels.size()<<" exhibits\n";
     }
     std::cout<<"Loading presentation tests passed\n";

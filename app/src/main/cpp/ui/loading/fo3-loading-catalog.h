@@ -25,6 +25,7 @@ struct LoadingScreen {
     std::string description;
     std::string iconPath;
     std::vector<uint32_t> locations;
+    bool mainMenu = false;
 };
 
 inline std::vector<LoadingScreen> gScreens;
@@ -74,8 +75,11 @@ inline bool InflateRecord(const std::vector<uint8_t>& stored,
 }
 
 inline void ParseLoadingRecord(uint32_t formId,
-                               const std::vector<uint8_t>& payload) {
+                               const std::vector<uint8_t>& payload, uint32_t flags=0) {
     LoadingScreen screen;
+    // The original title selection tests bit 10 of the LSCR record flags,
+    // independently of the location filter used for cell transitions.
+    screen.mainMenu = (flags & 0x400u) != 0;
     screen.formId = formId;
     size_t pos = 0u;
     while (pos + 6u <= payload.size()) {
@@ -170,7 +174,7 @@ inline void Prepare(const char* path = fo3assets::FalloutMasterPath().c_str(), c
             std::vector<uint8_t> payload;
             if (InflateRecord(stored, flags, payload)) {
                 if (std::memcmp(header, "LSCR", 4u) == 0) {
-                    ParseLoadingRecord(formId, payload);
+                    ParseLoadingRecord(formId, payload, flags);
                 } else ParseModelRecord(payload);
             }
         } else if (std::fseek(f, static_cast<long>(sizeField), SEEK_CUR) != 0) {
@@ -180,6 +184,23 @@ inline void Prepare(const char* path = fo3assets::FalloutMasterPath().c_str(), c
     std::fclose(f);
 
 
+}
+
+// Keep the opening picture separate. Several LSCRs can name the same DDS.
+inline std::vector<std::string> TitlePictures(uint64_t seed, size_t limit) {
+    std::vector<std::string> paths;
+    for(const auto& screen:gScreens) {
+        if(!screen.mainMenu || screen.iconPath.empty())continue;
+        auto path=screen.iconPath;
+        for(char& c:path)c=c=='/'?'\\':char(std::tolower(static_cast<unsigned char>(c)));
+        if(std::find(paths.begin(),paths.end(),path)==paths.end())paths.push_back(std::move(path));
+    }
+    for(size_t i=paths.size();i>1;--i) {
+        seed=fo3loadingpose::Mix(seed);
+        std::swap(paths[i-1],paths[seed%i]);
+    }
+    if(paths.size()>limit)paths.resize(limit);
+    return paths;
 }
 
 inline bool ContainsLocation(const LoadingScreen& screen, uint32_t formId) {

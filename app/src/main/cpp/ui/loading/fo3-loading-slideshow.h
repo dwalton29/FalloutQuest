@@ -34,14 +34,14 @@ struct Player {
         visible=0;nextImage=1;slots[0]=0;slots[1]=images>1?1:0;sounds.clear();
     }
     bool Advance(const fo3anim::Skeleton& hierarchy, const std::vector<fo3anim::Clip>& clips,
-                 double now, size_t images) {
+                 double now, size_t images, double holdSeconds=HoldSeconds) {
         sounds.clear();
         if(!running || current<0 || !std::isfinite(now))return false;
         if(now<started)Reset(now,images);
         const auto& old=clips[current];
         const double duration=(old.stop-old.start)/old.frequency;
         double elapsed=std::max(0.0,now-started);
-        if(waiting && elapsed>=duration+HoldSeconds && images>1) {
+        if(waiting && elapsed>=duration+holdSeconds && images>1) {
             current=visible==0?forward:backward;
             const size_t incoming=1-visible;
             slots[incoming]=nextImage++%images;
