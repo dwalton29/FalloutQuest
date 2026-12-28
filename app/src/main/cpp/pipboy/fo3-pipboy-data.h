@@ -135,6 +135,7 @@ struct PerkEffect {
   std::vector<uint8_t> parameters;
   std::unordered_map<uint8_t, std::vector<Condition>> conditions;
   bool scripted = false;
+  std::string actionLabel{};
 };
 struct Perk {
   std::string name, description, icon;
@@ -201,6 +202,7 @@ struct ActorDefinition {
   float karma=0;int16_t disposition=0;
   uint16_t templateFlags=0;
   bool female=false,talkingActivator=false,creature=false;
+  uint8_t creatureType=255;
   std::unordered_map<uint32_t,int8_t> factions;
   std::vector<uint32_t> packages;
   std::vector<uint8_t> aiData;
@@ -313,6 +315,7 @@ struct Definitions {
   std::unordered_set<uint32_t> doorBases;
   std::unordered_map<uint32_t, std::vector<Placement>> doors;
   std::unordered_map<uint32_t, Marker> markers;
+  std::unordered_map<uint32_t,uint32_t> waterSources,waterSpells; // ACTI.WNAM -> WATR.XNAM -> SPEL
   std::unordered_map<uint32_t, Placement> targets;
   std::unordered_map<uint32_t, Quest> quests;
   std::unordered_map<uint32_t, Perk> perks;

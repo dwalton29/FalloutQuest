@@ -61,6 +61,7 @@ static void Q230ObservePlayer(Q230ActorVisual& actor,bool hostile,double now){
    audio.sneaking=noise.sneaking;
    const float walking=walkSpeed*(audio.sneaking?sneakWalk:1);
    audio.moving=footstep;audio.running=footstep&&walking>0&&noise.strength>walking;
+   if(audio.running&&e.sneaking&&player.AidEntryPoint(31,0)>0)audio.running=false;
    audio.action=footstep?0:noise.strength;
    // Sightline affects attenuation, but sound never contributes a visual term.
    audio.soundClear=Q230Sight(actor,0x14,noise.position);

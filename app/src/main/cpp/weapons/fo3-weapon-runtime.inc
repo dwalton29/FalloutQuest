@@ -257,13 +257,26 @@ uint32_t randomState=0x463351;
 float Random(){randomState^=randomState<<13;randomState^=randomState>>17;randomState^=randomState<<5;return (randomState&0xffffff)/float(0x1000000);}
 void ActorImpact(fo3player::Player& p,uint32_t attacker,uint32_t target,
                  uint32_t base,float damage,uint8_t region,V origin,
-                 const fo3weapon::BodyPart* part=nullptr){
+                 const fo3weapon::BodyPart* part=nullptr,bool vats=false){
   const float healthBefore=p.HealthPercentage(target);
   const bool provoke=attacker==fo3player::PlayerRef||target==fo3player::PlayerRef||
       !fo3npc::Friendly(fo3npc::Relationship(p,target,attacker));
   const bool targetInCombat=attacker==fo3player::PlayerRef&&std::any_of(gQ230NpcActors.begin(),gQ230NpcActors.end(),
       [&](const auto& actor){return actor.source.refFormId==target&&actor.runtime.activity==fo3npc::Activity::Combat;});
+  if(attacker==fo3player::PlayerRef)damage+=p.CriticalBonus(base,target,Random()*100.f,vats);
+  const float hpBefore=target==fo3player::PlayerRef?p.Health():0;
   if(!p.ApplyAttack(attacker,base,target,damage,part,provoke,targetInCombat))return;
+  if(target==fo3player::PlayerRef&&region>=1&&region<=6){
+    const auto& defs=p.Definitions();
+    const auto body=defs.weapons.bodyParts.find(defs.weapons.humanoidBodyParts);
+    if(body!=defs.weapons.bodyParts.end())for(const auto& limb:body->second){
+      if(!limb.healthPercent||uint8_t(fo3weapon::BoneRegion(limb.target))!=region)continue;
+      const float capacity=p.MaxHealth()*limb.healthPercent/100.f;
+      const float dealt=(hpBefore-p.Health())*defs.items.at(base).weapon.limbDamageMult;
+      if(capacity>0&&dealt>0)p.ChangeActorValueDamage(target,24u+region,p.AidEntryPoint(6,100.f*dealt/capacity),false);
+      break;
+    }
+  }
   if(attacker==fo3player::PlayerRef&&target!=fo3player::PlayerRef){
     const double eventTime=std::chrono::duration<double>(Fo3GameplayNow().time_since_epoch()).count();
     for(auto& actor:gQ230NpcActors)if(actor.source.refFormId==target){
@@ -312,6 +325,7 @@ void Detonate(fo3player::Player& player,uint32_t explosion,uint32_t attacker,uin
       if(TraceFo3WorldSurface(point.x,point.y,point.z,ray.x,ray.y,ray.z,
           fo3vr::Length(centre-point),0,target,&obstruction))return;
     }
+    if(attacker==fo3player::PlayerRef)damage=player.AidEntryPoint(0,damage);
     if(target==direct)damage+=contactDamage;
     if(damage<=0)return;
     if(target==attacker && target==fo3player::PlayerRef)
@@ -363,7 +377,17 @@ bool Hit(uint64_t instance,V origin,V direction,float limit,uint32_t base,float 
         const auto local=fqskin::Transform(blended.data(),part.bindExpanded.data()+(v+corner)*18,false);
         const auto point=Q211TransformPoint(gQ210PlayerRoot,{local[0],local[1],local[2]});triangle[corner]={point.x,point.y,point.z};
       }
-      if(fo3weapon::Surface({origin.x,origin.y,origin.z},{direction.x,direction.y,direction.z},triangle[0],triangle[1],triangle[2],nearest)){target=0x14;region=0;}
+      if(fo3weapon::Surface({origin.x,origin.y,origin.z},{direction.x,direction.y,direction.z},triangle[0],triangle[1],triangle[2],nearest)){
+        target=fo3player::PlayerRef;
+        // Resolve the struck limb from the skin weights of the actual hit triangle.
+        std::array<float,7> weights{};
+        for(size_t j=4*v;j<4*(v+3)&&j<part.expandedBoneIndices.size()&&j<part.expandedBoneWeights.size();++j){
+          const size_t bone=part.expandedBoneIndices[j];
+          if(bone<part.boneNames.size()&&part.expandedBoneWeights[j]>0)
+            weights[size_t(fo3weapon::BoneRegion(part.boneNames[bone]))]+=part.expandedBoneWeights[j];
+        }
+        region=uint8_t(std::max_element(weights.begin(),weights.end())-weights.begin());
+      }
     }
   }
   Fo3WorldSurfaceHit surface;

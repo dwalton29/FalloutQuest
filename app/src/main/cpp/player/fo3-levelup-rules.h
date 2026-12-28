@@ -34,7 +34,8 @@ inline bool Compare(float actual,float expected,uint8_t flags) {
 inline bool Requirement(const fo3pipdata::Condition& c,uint16_t targetLevel,
                         const Special& special,const Skills& skills,
                         bool playerFemale) {
-  if((c.flags&0x1f)!=0||c.run!=0||c.reference||c.b)return false;
+  const bool playerRef=c.run==2&&c.reference==0x14;
+  if((c.flags&0x1f)!=0||(!playerRef&&(c.run!=0||c.reference))||c.b)return false;
   float actual=0;
   switch(c.function) {
     case 495:

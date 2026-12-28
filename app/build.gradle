@@ -22,8 +22,8 @@ android {
         applicationId 'com.falloutquest.app'
         minSdk 29
         targetSdk 35
-        versionCode 448
-        versionName '0.274.1'
+        versionCode 449
+        versionName '0.275.0-perks'
 
         ndk {
             abiFilters 'arm64-v8a'

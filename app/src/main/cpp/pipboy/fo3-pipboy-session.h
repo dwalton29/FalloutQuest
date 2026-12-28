@@ -35,6 +35,9 @@ struct SessionState {
   std::unordered_set<uint32_t> silentRadios;
   // Runtime-observed counters. Original General label comes from GMST/exe.
   uint32_t aidUsed = 0, bobbleheadsFound = 0;
+  std::unordered_set<uint32_t> devoured;
+  std::unordered_map<uint32_t,float> paralysis;
+  uint32_t robotsDisabled=0,sandmanKills=0;
   float radiation = 0;
   std::unordered_set<uint32_t> talkedActors, knownTopics;
   std::unordered_set<uint64_t> saidInfos; // actor reference + INFO (Say Once is per actor)

@@ -121,10 +121,8 @@ bool Player::ExpandLoot(const std::vector<LootEntry>& entries,uint32_t seed,
     const auto &list = found->second;
     float chance = list.chanceNone;
     if (list.global) {
-      const auto g = catalog_->globals.find(list.global);
-      if (g == catalog_->globals.end() || g->second < 0 || g->second > 100)
+      if (!GlobalValue(list.global,chance) || !std::isfinite(chance) || chance<0 || chance>100)
         return false;
-      chance = g->second;
     }
     // Use All supersedes level filtering and per-count recalculation.
     const int rolls = (list.flags & 2) && !(list.flags & 4) ? count : 1;

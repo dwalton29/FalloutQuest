@@ -127,6 +127,9 @@ inline void ExtendedStats(fo3pip::Menu &menu, const fo3player::Player &p) {
     Text(std::to_string(s.discovered.size()), 680, 180);
     Text("Bobbleheads Found", 120, 231);
     Text(std::to_string(s.bobbleheadsFound), 680, 231);
+    Text("Corpses Eaten",120,282);Text(std::to_string(s.devoured.size()),680,282);
+    Text("Robots Disabled",120,333);Text(std::to_string(s.robotsDisabled),680,333);
+    Text("Sandman Kills",120,384);Text(std::to_string(s.sandmanKills),680,384);
     Draw(r.fontTexture[0]);
   }
 }

@@ -88,6 +88,7 @@ bool QueryFo3Interaction(float ox, float oy, float oz, float dx, float dy,
     }
     for (const auto& object : gObjects) {
         const bool container=catalog.containers.count(object.baseFormId)!=0;
+        const bool water=catalog.pipboy.waterSources.count(object.baseFormId)!=0;
         const bool terminal=catalog.pipboy.terminals.count(object.baseFormId)!=0;
         const bool furniture=catalog.pipboy.furniture.count(object.baseFormId)!=0&&HasFo3PlayerSeat(object.refFormId);
         const bool item=catalog.items.count(object.baseFormId)!=0;
@@ -99,7 +100,7 @@ bool QueryFo3Interaction(float ox, float oy, float oz, float dx, float dy,
         // of whether the physics runtime supports this loose-object type.
         const bool effectVolume=scripted && object.nonvisualResident && object.doorActivation;
         if ((!effectVolume && (object.nonvisualResident || !object.scriptVisible)) || player.IsCollected(object.refFormId) ||
-            (!container && !terminal && !furniture && !scripted && !item) ||
+            (!container && !terminal && !furniture && !scripted && !item && !water) ||
             !IsFo3ReferenceEnabled(player,object.refFormId)) continue;
         fo3interaction::Point lo{1e30f,1e30f,1e30f}, hi{-1e30f,-1e30f,-1e30f};
         float distance;
@@ -137,11 +138,11 @@ bool QueryFo3Interaction(float ox, float oy, float oz, float dx, float dy,
             }
             const bool dispatchScript=scripted&&(!container||!player.CanLootContainer(object.refFormId));
             best=distance; target.reference=object.refFormId; target.pickup=item&&!container&&!terminal&&!furniture;target.terminal=terminal;target.furniture=furniture;
-            target.container=container;target.scripted=dispatchScript;
+            target.container=container;target.scripted=dispatchScript;target.drink=water&&!dispatchScript;
             const float panelDistance=std::max(0.0f,distance-.15f);
             target.anchor={ox+dx*panelDistance,oy+dy*panelDistance+.22f,oz+dz*panelDistance};
             target.allowed=!gPlayerSession->saveBlocked &&
-                (furniture&&!dispatchScript?CanFo3PlayerSit(target.reference):(dispatchScript||terminal) ? (IsFo3ReferenceEnabled(player,target.reference)&&
+                (furniture&&!dispatchScript?CanFo3PlayerSit(target.reference):(dispatchScript||terminal||water) ? (IsFo3ReferenceEnabled(player,target.reference)&&
                     (!catalog.parentActivateOnly.count(target.reference)||player.IsActivationParent(target.reference,fo3player::PlayerRef))&&
                     (!container||player.CanScriptActivateContainer(target.reference)))
                   : (container ? player.CanLootContainer(target.reference) :
@@ -153,11 +154,15 @@ bool QueryFo3Interaction(float ox, float oy, float oz, float dx, float dy,
         if(actor.source.fullName.empty())continue;
         const bool corpse=player.ActorHealth(actor.source.refFormId)==0&&player.CanLootContainer(actor.source.refFormId);
         if(player.ActorHealth(actor.source.refFormId)<=0&&!corpse)continue;
+        const auto action=player.PerkAction(actor.source.refFormId);
+        const bool alternate=action!=fo3player::Player::SneakAction::None&&!corpse;
         std::array<float,3> lo,hi;float distance=0;
-        if(Q230LiveBounds(actor,lo,hi)&&fo3interaction::Box({ox,oy,oz},{dx,dy,dz},lo,hi,fo3npc::DialoguePolicy::TalkRange,distance)&&distance<best&&(corpse||DialogueCanStart(actor))) {
+        if(Q230LiveBounds(actor,lo,hi)&&fo3interaction::Box({ox,oy,oz},{dx,dy,dz},lo,hi,fo3npc::DialoguePolicy::TalkRange,distance)&&distance<best&&(corpse||alternate||DialogueCanStart(actor))) {
             best=distance;target={};target.reference=actor.source.refFormId;target.talk=!corpse;target.container=corpse;target.allowed=true;
             target.anchor={ox+dx*distance,oy+dy*distance+.22f,oz+dz*distance};
-            std::snprintf(target.prompt.data(),target.prompt.size(),corpse?"%s":"Talk %s",actor.source.fullName.c_str());
+            if(alternate)std::snprintf(target.prompt.data(),target.prompt.size(),"%s %s",
+                player.PerkActionName(action).c_str(),actor.source.fullName.c_str());
+            else std::snprintf(target.prompt.data(),target.prompt.size(),corpse?"%s":"Talk %s",actor.source.fullName.c_str());
         }
     }
     if(!target.reference&&Fo3PlayerSeatReference()){
@@ -173,7 +178,13 @@ bool QueryFo3Interaction(float ox, float oy, float oz, float dx, float dy,
     target.crime=ownership.Theft();
     if(target.door.valid)target.crime=player.DoorInteractionCrime(target.reference);
     if (target.container&&catalog.pipboy.targets.count(target.reference)&&catalog.actorInventories.count(catalog.pipboy.targets.at(target.reference).base))return true;
-    if(target.furniture&&!target.scripted){
+    if(target.drink){
+        const auto ref=catalog.references.find(target.reference);
+        if(ref==catalog.references.end())return false;
+        const auto label=catalog.eventBaseNames.find(ref->second.base);
+        std::snprintf(target.prompt.data(),target.prompt.size(),"Drink%s%s",label==catalog.eventBaseNames.end()?"":" ",
+            label==catalog.eventBaseNames.end()?"":label->second.c_str());
+    }else if(target.furniture&&!target.scripted){
         target.crime=false;
         const auto& names=catalog.eventBaseNames;const auto ref=catalog.references.find(target.reference);
         const auto name=ref==catalog.references.end()?names.end():names.find(ref->second.base);
@@ -528,6 +539,9 @@ void UpdateFo3LootSelection(const Fo3InteractionTarget& target,float stickY,doub
             auto& row=gLootPanel.rows[group.first->second];
             row.instances.push_back(stack.id);row.count+=std::min(INT32_MAX-row.count,stack.count);
         }
+        const auto action=player.PerkAction(target.reference);
+        if(action==fo3player::Player::SneakAction::Devour)
+            gLootPanel.rows.push_back({0,player.PerkActionName(action),1,true,true});
         gLootPanelRevision=player.Revision();
     }
     if (previousReference!=target.reference) fo3audio::Open(catalog.references.at(target.reference).base);
@@ -574,7 +588,18 @@ bool ActivateFo3Interaction(float ox,float oy,float oz,float dx,float dy,float d
     if(!target.talk&&!target.pickup&&gPlayerSession->player.GetLock(target.reference).locked){
         if(gPlayerSession->player.UnlockByKey(target.reference)){FlushFo3PlayerState();if(target.container&&!target.scripted)return false;}
     }
-    if(target.talk){StartFo3Dialogue(target.reference);return false;}
+    if(target.drink){
+        if(gPlayerSession->player.DrinkWater(target.reference))FlushFo3PlayerState();
+        return false;
+    }
+    if(target.talk){
+        auto& player=gPlayerSession->player;
+        const auto action=player.PerkAction(target.reference);
+        if(action!=fo3player::Player::SneakAction::None){
+            if(player.UsePerkAction(target.reference,action))FlushFo3PlayerState();
+        }else StartFo3Dialogue(target.reference);
+        return false;
+    }
     if(target.scripted){
         std::string error;
         const auto status=DispatchFo3ScriptedActivation(
@@ -598,6 +623,12 @@ bool ActivateFo3Interaction(float ox,float oy,float oz,float dx,float dy,float d
         // Selection comes from this frame's target; never use a previous container.
         if (gLootPanel.reference!=target.reference || gLootPanel.rows.empty()) return false;
         const auto& row=gLootPanel.rows[gLootPanel.selected];
+        if(!row.stack){
+            if(gPlayerSession->player.UsePerkAction(target.reference,fo3player::Player::SneakAction::Devour)){
+                FlushFo3PlayerState();UpdateFo3LootSelection(target,NAN,0);
+            }
+            return false;
+        }
         uint32_t base=0;
         int32_t count=0;
         for (const auto& stack:*gPlayerSession->player.ContainerContents(target.reference))

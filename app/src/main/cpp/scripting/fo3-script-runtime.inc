@@ -34,7 +34,7 @@ class Expression {
       ownerArgument=tokens[at++];
     if(syntaxOnly){
       size_t arguments=0;
-      if(query=="getequipped"||query=="gethasnote"||query=="getinworldspace"||query=="getstage"||query=="getquestrunning"||query=="isactionref"||query=="getisreference"||query=="getav"||
+      if(query=="hasperk"||query=="getequipped"||query=="gethasnote"||query=="getinworldspace"||query=="getstage"||query=="getquestrunning"||query=="isactionref"||query=="getisreference"||query=="getav"||
          query=="getpermanentactorvalue"||query=="getpcmiscstat"||query=="getisid"||
          query=="getdetected"||query=="getiscurrentpackage"||query=="iscombattarget"||query=="iskiller"||
          query=="getitemcount"||query=="getinsamecell"||query=="getincell"||query=="getdistance"||query=="getheadingangle"||query=="getdeadcount"||query=="isplayertagskill"||query=="getinfaction"||query=="getfactionrank")arguments=1;
@@ -101,6 +101,14 @@ class Expression {
     }
     if(dot==std::string::npos&&(t=="player"||t=="getactionref"||t=="getself"||t=="getlinkedref")){
       value=float(form(t));return true;
+    }
+    if(query=="hasperk"){
+      const auto target=dot==std::string::npos?owner:form(t.substr(0,dot));
+      if(at==tokens.size())return Fail("missing perk argument");
+      const auto perk=form(tokens[at++]);
+      if(!d.perks.count(perk))return Fail("invalid perk argument");
+      value=target==fo3player::PlayerRef&&p.Snapshot().pipboy.perks.count(perk);
+      return true;
     }
     if(query=="isactor"){
       const auto target=dot==std::string::npos?owner:form(t.substr(0,dot));

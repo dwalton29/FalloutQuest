@@ -148,6 +148,7 @@ bool DecodeItem(uint32_t form, uint32_t flags, ItemKind kind,
         return false;
       item.bipedMask = fo3esm::ReadU32(bm->data);
       item.playable = !(bm->data[4] & 0x40);
+      item.powerArmor = (bm->data[4]&0x20)!=0;
     }
     break;
   case ItemKind::Ammo:
@@ -643,6 +644,7 @@ bool LoadCatalog(const std::string &path, Catalog &out, std::string &error,const
         if(d&&d->size==4&&(id=="iFriendHitCombatAllowed"||id=="iFriendHitNonCombatAllowed"||
            id=="iAllyHitCombatAllowed"||id=="iAllyHitNonCombatAllowed")&&I32(d->data)>=0)
           next.npcCombatSettings[id]=float(I32(d->data));
+        if(id=="iVATSStrangerMaxHP"&&d&&d->size==4)next.barterSettings[id]=float(I32(d->data));
         if(id=="iBloodSplatterMaxCount"&&d&&d->size==4&&I32(d->data)>0)next.screenBloodMaxCount=uint32_t(I32(d->data));
         if(id=="iHoursToRespawnCell"&&d&&d->size==4&&I32(d->data)>0)next.merchantRespawnHours=uint32_t(I32(d->data));
         if(id=="iKarmaChangeThreshold"&&d&&d->size==4&&I32(d->data)>0)next.karmaMajorThreshold=I32(d->data);
@@ -1105,6 +1107,7 @@ bool Player::Equip(uint64_t id,bool scripted) {
   if (it->equipped)
     return true;
   const Item &item = catalog_->items.at(it->formId);
+  if(!scripted&&item.powerArmor&&!HasPerk("powerarmortraining"))return false;
   if(!scripted&&(it->equipmentLocked||std::any_of(v.begin(),v.end(),[&](const Stack& stack){
     return stack.equipped&&stack.equipmentLocked&&Conflicts(item,catalog_->items.at(stack.formId));
   })))return false;
@@ -1573,7 +1576,8 @@ bool Player::ActorValue(uint32_t reference,uint32_t id,float& value) const {
   else if(id==18)value=DamageResistance(PlayerRef);
   else if(id==20)value=std::clamp((EffectiveSpecial(2)+catalog_->rules.radEnduranceOffset)*
                                  catalog_->rules.radEnduranceMult+AidModifier(id),0.f,100.f);
-  else if(id==21||id==49||id==52||id==56)value=std::clamp(AidModifier(id),0.f,100.f);
+  else if(id==14)value=std::clamp(EffectiveSpecial(6)+AidModifier(14),0.f,100.f);
+  else if(id==19||id==21||id==49||id==52||id==55||id==56)value=std::clamp(AidModifier(id),0.f,100.f);
   else if(id>=25&&id<=30)value=100-state_.bodyDamage[id-25];
   else if(id==54)value=state_.pipboy.radiation;
   else if(id==16)value=Health();else if(id==12)value=ActionPoints();
@@ -1583,7 +1587,7 @@ bool Player::ActorValue(uint32_t reference,uint32_t id,float& value) const {
 bool Player::PermanentActorValue(uint32_t reference,uint32_t id,float& value) const {
   if(reference!=PlayerRef)return false;
   if(id>=5&&id<=11)value=state_.special[id-5];
-  else if(id>=32&&id<=45)value=state_.skills[id-32];
+  else if(id>=32&&id<=45)value=LevelSkillValue(id-32,state_.skills[id-32]);
   else return false;
   return true;
 }

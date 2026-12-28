@@ -4,7 +4,7 @@
 #include "player/fo3-levelup-rules.h"
 
 struct Fo3LevelUpSession {
-    enum class Page : uint8_t { Skills, Perks, Intense };
+    enum class Page : uint8_t { Skills, Perks, Intense, Tag };
     fo3dialogue::Panel panel;
     fo3loot::Cursor cursor;
     fo3levelup::Skills original{},allocated{};
@@ -45,7 +45,7 @@ void Fo3LevelUpRefresh() {
         for(size_t i=0;i<u.allocated.size();++i) {
             if(i==12)continue; // No Throwing skill in original Fallout 3.
             panel.choices.push_back(std::string(Fo3LevelUpSkillNames[i])+
-                "  "+std::to_string(u.allocated[i])+
+                "  "+std::to_string(player.LevelSkillValue(i,u.allocated[i]))+
                 (u.allocated[i]>u.original[i]?
                     " (+"+std::to_string(int(u.allocated[i])-int(u.original[i]))+")":""));
         }
@@ -56,10 +56,7 @@ void Fo3LevelUpRefresh() {
         u.eligible.clear();
         const auto& data=player.Definitions().pipboy;
         for(const auto& p:data.perks)
-            if(player.LevelUpPerkSupported(p.first)&&
-               fo3levelup::PerkEligible(p.first,p.second,uint16_t(level),
-                   player.Snapshot().special,u.allocated,data.playerFemale,
-                   player.Snapshot().pipboy.perks))u.eligible.push_back(p.first);
+            if(player.CanSelectPerk(p.first,u.allocated))u.eligible.push_back(p.first);
         std::sort(u.eligible.begin(),u.eligible.end(),[&](uint32_t a,uint32_t b){
             const auto& x=data.perks.at(a).name;const auto& y=data.perks.at(b).name;
             return x==y?a<b:x<y;
@@ -73,6 +70,12 @@ void Fo3LevelUpRefresh() {
         }
         panel.subtitle="CHOOSE 1 PERK";
         panel.footer="A Select Perk    B Back    Stick Navigate";
+    }else if(u.page==Fo3LevelUpSession::Page::Tag){
+        panel.subtitle="TAG! CHOOSE AN ADDITIONAL SKILL";
+        for(unsigned i=0;i<14;++i)if(i!=12)
+            panel.choices.push_back(std::string(Fo3LevelUpSkillNames[i])+
+                (player.IsPlayerTagSkill(32+i)?" (TAGGED)":"  "+std::to_string(player.LevelSkillValue(i,u.allocated[i]))));
+        panel.footer="A Select    B Back    Stick Navigate";
     }else {
         const auto& special=player.Snapshot().special;
         panel.subtitle="INTENSE TRAINING: CHOOSE 1 SPECIAL POINT";
@@ -84,12 +87,12 @@ void Fo3LevelUpRefresh() {
     }
     u.cursor.Target(uint32_t(u.page)+101,uint32_t(panel.choices.size()));
     panel.selected=u.cursor.selected;
-    if(u.page==Fo3LevelUpSession::Page::Skills&&
+    if((u.page==Fo3LevelUpSession::Page::Skills||u.page==Fo3LevelUpSession::Page::Tag)&&
        panel.selected<13) {
         const size_t slot=panel.selected<12?panel.selected:panel.selected+1;
         const auto& skill=player.Definitions().pipboy.skills[slot];
         panel.subtitle+="\n\n"+std::string(Fo3LevelUpSkillNames[slot])+
-            " "+std::to_string(u.allocated[slot])+
+            " "+std::to_string(player.LevelSkillValue(slot,u.allocated[slot]))+
             "\n"+skill.description;
     }
     if(u.page==Fo3LevelUpSession::Page::Intense &&
@@ -110,7 +113,7 @@ void Fo3LevelUpRefresh() {
 std::string Fo3LevelUpSelectedIcon(){
     const auto& u=gLevelUp;
     if(!u.panel.visible||!u.owner)return {};
-    if(u.page==Fo3LevelUpSession::Page::Skills&&
+    if((u.page==Fo3LevelUpSession::Page::Skills||u.page==Fo3LevelUpSession::Page::Tag)&&
        u.panel.selected<13) {
         const size_t slot=u.panel.selected<12?
             u.panel.selected:u.panel.selected+1;
@@ -172,11 +175,7 @@ void UpdateFo3LevelUp(double now,float scroll,bool pressedA,bool pressedB,
            Fo3LockpickFocus()||Fo3TerminalFocus()||Fo3BarterFocus()||
            GetFo3LootPanel().reference||
            fo3notify::Notifications().Size())return;
-        const int budget=fo3levelup::SkillBudget(
-            player.Snapshot().special,
-            player.Definitions().levelSkillPointsBase,
-            player.Definitions().levelSkillPointsInterval,
-            player.Snapshot().pipboy.perks,player.Definitions().pipboy.perks);
+        const int budget=player.LevelSkillBudget();
         if(budget<0)return;
         u.owner=&player;u.original=player.Snapshot().skills;
         u.allocated=u.original;u.points=u.remaining=budget;
@@ -198,7 +197,7 @@ void UpdateFo3LevelUp(double now,float scroll,bool pressedA,bool pressedB,
         // 13 playable skills, then Reset and Continue.
         if(selected<13) {
             const size_t slot=selected<12?selected:selected+1;
-            if(a&&u.remaining>0&&u.allocated[slot]<100){
+            if(a&&u.remaining>0&&player.LevelSkillValue(slot,u.allocated[slot])<100){
                 ++u.allocated[slot];--u.remaining;Fo3LevelUpRefresh();
                 fo3audio::NamedSound("UIMenuPrevNext");
             } else if(b&&u.allocated[slot]>u.original[slot]){
@@ -225,6 +224,11 @@ void UpdateFo3LevelUp(double now,float scroll,bool pressedA,bool pressedB,
             u.page=Fo3LevelUpSession::Page::Intense;
             Fo3LevelUpRefresh();fo3audio::NamedSound("UIMenuOK");return;
         }
+        const auto tag=player.Definitions().pipboy.formNames.find("tag");
+        if(tag!=player.Definitions().pipboy.formNames.end()&&u.selectedPerk==tag->second){
+            u.page=Fo3LevelUpSession::Page::Tag;u.cursor={};
+            Fo3LevelUpRefresh();fo3audio::NamedSound("UIMenuOK");return;
+        }
         if(player.CommitLevelUp(u.allocated,u.selectedPerk)){
             u.panel.visible=false;u.owner=nullptr;
             fo3audio::NamedSound("UIPerk");
@@ -233,8 +237,9 @@ void UpdateFo3LevelUp(double now,float scroll,bool pressedA,bool pressedB,
     }
     if(b){u.page=Fo3LevelUpSession::Page::Perks;
         Fo3LevelUpRefresh();fo3audio::NamedSound("UIMenuCancel");return;}
-    if(a&&selected<7&&player.CommitLevelUp(
-           u.allocated,u.selectedPerk,int(selected))){
+    const bool tag=u.page==Fo3LevelUpSession::Page::Tag;
+    if(a&&selected<(tag?13u:7u)&&player.CommitLevelUp(
+           u.allocated,u.selectedPerk,int(tag&&selected==12?13:selected))){
         u.panel.visible=false;u.owner=nullptr;
         fo3audio::NamedSound("UIPerk");
     }

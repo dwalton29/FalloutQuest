@@ -80,7 +80,7 @@ struct Item {
   int32_t equipType=-1;
   int8_t bookSkill=-1;
   bool playable = true, questItem = false, cannotDrop = false,
-       valueKnown = true;
+       valueKnown = true, powerArmor = false;
 };
 // Original XOWN/XRNK or COED owner + rank/global union. A missing owner
 // inherits CELL ownership. A null owner is not an ownership exemption.
@@ -633,6 +633,22 @@ public:
                      uint32_t perkForm, int intenseSpecial=-1);
   // Only expose level-up choices whose game effects are actually implemented.
   bool LevelUpPerkSupported(uint32_t perkForm) const;
+  bool CanSelectPerk(uint32_t id,const std::array<uint8_t,14>& chosen) const;
+  bool HasPerk(const char* editor) const;
+  float PerkModifier(uint32_t av) const {return PerkModifier(state_,av);}
+  float CombatPerkValue(uint8_t entry,float base,const fo3weapon::Definition& weapon,
+                        uint32_t form=0,uint32_t target=0,int part=-1)const;
+  float CriticalBonus(uint32_t form,uint32_t target,float roll,bool vats=false) const;
+  unsigned VatsPerkChance(unsigned chance,const fo3weapon::Definition& weapon,int part,unsigned hits)const;
+  int LevelSkillBudget() const;
+  int LevelSkillValue(unsigned slot,int allocated) const;
+  enum class SneakAction { None, Devour, Deactivate, Murder };
+  SneakAction PerkAction(uint32_t reference)const;
+  std::string PerkActionName(SneakAction action)const;
+  bool UsePerkAction(uint32_t reference,SneakAction action);
+  bool ParalyzingPalm(uint32_t reference,float roll);
+  float PerkSetting(const char* key,float fallback)const;
+  bool DrinkWater(uint32_t reference);
   // Persisted motion/procedure progress still dirties saves, but is sampled
   // by AI's cadence rather than invalidating every actor's conditions per step.
   uint64_t PackageRevision() const { return revision_ - actorPoseRevisions_; }
@@ -663,7 +679,7 @@ public:
   bool SetActorGhost(uint32_t reference,bool ghost);
   bool ActorGhost(uint32_t reference)const{return state_.ghostActors.count(reference)!=0;}
   bool SetActorUnconscious(uint32_t reference,bool value);
-  bool ActorUnconscious(uint32_t reference)const{return state_.unconsciousActors.count(reference)!=0;}
+  bool ActorUnconscious(uint32_t reference)const{return state_.unconsciousActors.count(reference)!=0||state_.pipboy.paralysis.count(reference)!=0;}
   bool ActorKnockedOut(uint32_t reference)const{return state_.actorKnockouts.count(reference)!=0;}
   void AdvanceActorRecovery(double seconds);
   bool SetActorAlert(uint32_t reference,bool alert);
@@ -1057,6 +1073,9 @@ private:
   bool RestockMerchant(uint32_t chest);
   bool MigrateWeaponInstances(State &state) const;
   bool ValidateAidState(const State& state) const;
+  void PerkDeathLoot(uint32_t reference);
+  bool PerkReward(State& next,uint32_t id,int choice)const;
+  float PerkModifier(const State&,uint32_t av,bool permanentOnly=false) const;
   float AidModifier(const State&,uint32_t actorValue) const;
   bool CanPickupPlacedItem(uint32_t reference,bool scripted) const;
   bool PickupPlacedItem(uint32_t reference,bool scripted);

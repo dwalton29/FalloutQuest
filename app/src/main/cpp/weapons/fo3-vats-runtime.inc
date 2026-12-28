@@ -19,6 +19,10 @@ struct View {
 };
 fo3vats::Input input;
 fo3vats::Session session;
+uint32_t lastHitTarget=0;
+uint8_t lastHitPart=fo3vats::NoPart;
+unsigned consecutiveHits=0;
+bool killedInVats=false;
 View view;
 Document chrome;
 std::array<Document,14> limbDocs;
@@ -57,16 +61,21 @@ unsigned Chance(const fo3player::Player& p,const fo3weapon::Definition& weapon,
                 const BodyPart& part,V origin,V point,uint32_t target){
   const auto& data=p.Definitions().weapons;
   float distance=fo3vr::Length(point-origin)*FO3_UNITS_PER_METRE;
+  // For an empty hand the real controller is already at arm's length.
+  // No melee warp in VR: require a clear strike within one metre of the hand.
+  if(weapon.animation==0)return distance<=FO3_UNITS_PER_METRE&&Clear(origin,point,target)?
+      unsigned(std::clamp(data.vats.maxChance,0.f,100.f)):0;
   const auto projectile=data.projectiles.find(weapon.projectile);
   if(projectile==data.projectiles.end()||distance>projectile->second.range)return 0;
   const float skill=weapon.skill>=32&&weapon.skill<=45?p.EffectiveSkill(weapon.skill-32):0;
-  return fo3vats::Chance(data.vats,weapon,part,distance,skill,Clear(origin,point,target));
+  const auto base=fo3vats::Chance(data.vats,weapon,part,distance,skill,Clear(origin,point,target));
+  return p.VatsPerkChance(base,weapon,part.type,0);
 }
 
 View Target(const fo3player::Player& player,const fo3weapon::Definition& weapon,V origin,V direction){
   View result;
   const auto& settings=player.Definitions().weapons.vats;
-  const float maxDistance=settings.maxDistance/FO3_UNITS_PER_METRE;
+  const float maxDistance=weapon.animation==0?1.f:settings.maxDistance/FO3_UNITS_PER_METRE;
   const float threshold=std::cos(float(settings.targetAngle)*fo3vr::Pi/180);
   float best=threshold,bestDistance=INFINITY;
   for(auto& actor:gQ230NpcActors){
@@ -76,14 +85,14 @@ View Target(const fo3player::Player& player,const fo3weapon::Definition& weapon,
     const auto* parts=player.ActorBodyParts(reference);
     if(!parts||actor.rigs.empty())continue;
     const V root{actor.runtime.position[0],actor.runtime.position[1],actor.runtime.position[2]};
-    if(fo3vr::Length(root-origin)>maxDistance)continue;
+    if(weapon.animation!=0&&fo3vr::Length(root-origin)>maxDistance)continue;
     for(const auto& part:*parts){
       if(part.type>=14)continue;
       V point;
       if(!Anchor(actor,part,point))continue;
       const float score=fo3vats::AimScore(origin,direction,point,threshold);
       const float distance=fo3vr::Length(point-origin);
-      if(score<best||(score==best&&distance>=bestDistance)||!Clear(origin,point,reference))continue;
+      if(distance>maxDistance||score<best||(score==best&&distance>=bestDistance)||!Clear(origin,point,reference))continue;
       best=score;bestDistance=distance;
       result.target=reference;
       result.selected=part.type;
@@ -117,6 +126,12 @@ Matrix AimPose(const weaponruntime::Model& model,V point){
 
 void Finish(bool cue){
   if(!session.Active())return;
+  if(killedInVats&&gPlayerSession&&owner==&gPlayerSession->player&&generation==owner->ScriptRuntimeGeneration()){
+    auto& player=gPlayerSession->player;
+    const float restore=player.AidEntryPoint(35,0);
+    if(restore>0)player.RestoreActionPoints(restore);
+  }
+  lastHitTarget=0;lastHitPart=fo3vats::NoPart;consecutiveHits=0;killedInVats=false;
   session={};view={};owner=nullptr;status.clear();statusUntil=0;
   weaponruntime::flashUntil=0;
   if(savedShot){FlushFo3PlayerState();savedShot=false;}
@@ -131,7 +146,7 @@ void Queue(const fo3player::Player& player,const fo3player::Stack& stack,
   if(limb==view.limbs.end())return;
   const auto& settings=player.Definitions().weapons.vats;
   const auto result=session.Queue({view.target,view.selected,fo3vats::Burst(settings,weapon),
-      limb->chance,fo3vats::Cost(settings,weapon)},player.ActionPoints(),stack.loadedRounds/weapon.ammoUse);
+      limb->chance,fo3vats::Cost(settings,weapon)},player.ActionPoints(),weapon.animation==0?unsigned(fo3vats::QueueLimit):stack.loadedRounds/weapon.ammoUse);
   if(result==fo3vats::QueueResult::Added){
     status.clear();fo3audio::NamedSound("UIVATSSelectTargetPart");
     return;
@@ -143,8 +158,31 @@ void Queue(const fo3player::Player& player,const fo3player::Stack& stack,
   fo3audio::NamedSound("UIVATSInsufficientAP");
 }
 
+// Resolve one intervention at the end of a VATS sequence. Use the equipped
+// weapon from the original Stranger inventory, never an unconditional kill.
+bool StrangerAssist(fo3player::Player& player,uint32_t target,V source){
+  const auto& c=player.Definitions();
+  const float hp=player.ActorHealth(target);
+  if(!player.HasPerk("mysteriousstranger")||hp<=0||hp>player.PerkSetting("iVATSStrangerMaxHP",0)||
+     weaponruntime::Random()>=player.PerkSetting("fVATSStrangerOdds",0))return false;
+  const auto who=c.pipboy.formNames.find("stranger");
+  if(who==c.pipboy.formNames.end())return false;
+  const auto inv=c.actorInventories.find(who->second);
+  if(inv==c.actorInventories.end())return false;
+  for(const auto& entry:inv->second.entries){
+    const auto item=c.items.find(entry.form);
+    if(item==c.items.end()||!item->second.weapon.Firearm())continue;
+    const auto& gun=item->second.weapon;
+    fo3audio::Gunshot(gun.fire3D?gun.fire3D:gun.fire2D,0,0);
+    weaponruntime::ActorImpact(player,fo3player::PlayerRef,target,entry.form,gun.damage,0,source);
+    status=inv->second.name;
+    return true;
+  }
+  return false;
+}
+
 void Execute(fo3player::Player& player,const fo3player::Stack& stack,
-             const fo3weapon::Definition& weapon,const weaponruntime::Model& model,double raw,double game){
+             const fo3weapon::Definition& weapon,const weaponruntime::Model* model,double raw,double game){
   const auto* shot=session.Current();
   if(!shot){if(raw>=nextRound)Finish(true);return;}
   if(raw<nextRound)return;
@@ -155,28 +193,47 @@ void Execute(fo3player::Player& player,const fo3player::Stack& stack,
   V point;
   if(part==parts->end()||!Anchor(*actor,*part,point)){session.Skip();return;}
   using namespace weaponruntime;
-  const V muzzle=Point(pose,GamePoint(model.asset.muzzle));
+  const V muzzle=model?Point(pose,GamePoint(model->asset.muzzle)):Position(RawPrimaryHand());
   if(!Clear(muzzle,point,shot->target)){session.Skip();return;}
   const uint32_t base=stack.formId;
-  const float damage=player.WeaponDamage(stack);
   const float cost=session.roundsFired?0:shot->ap;
-  if(!player.FireVatsRound(session.weapon,cost)){Finish(true);return;}
-  pose=AimPose(model,point);
-  HeldShotEffects(player,weapon,muzzle,game);
-  flashEnd=raw+std::max(.025f,float(flashUntil-game));
   const unsigned current=Chance(player,weapon,*part,muzzle,point,shot->target);
-  if(Random()*100.f<float(std::min(shot->chance,current))){
-    const auto region=fo3weapon::BoneRegion(part->target);
-    const auto& projectile=player.Definitions().weapons.projectiles.at(weapon.projectile);
-    if(projectile.ImpactMissile())
-      Detonate(player,projectile.explosion,fo3player::PlayerRef,base,point,muzzle,shot->target,damage*part->damageMult,uint8_t(region));
-    else ActorImpact(player,fo3player::PlayerRef,shot->target,base,damage,uint8_t(region),muzzle,&*part);
+  if(!model&&!current){session.Skip();return;}
+  const float damage=model?player.WeaponDamage(stack):player.ActorUnarmedDamage(fo3player::PlayerRef);
+  if(model){
+    if(!player.FireVatsRound(session.weapon,cost)){Finish(true);return;}
+    pose=AimPose(*model,point);
+    HeldShotEffects(player,weapon,muzzle,game);
+    flashEnd=raw+std::max(.025f,float(flashUntil-game));
+  }else{
+    if(!player.SpendActionPoints(cost)){Finish(true);return;}
+    MeleeHaptics(1,false);
   }
+  if(shot->target!=lastHitTarget||shot->part!=lastHitPart)consecutiveHits=0;
+  unsigned chance=std::min(shot->chance,current);
+  if(chance&&consecutiveHits&&player.HasPerk("concentratedfire"))
+    chance=std::min(unsigned(player.Definitions().weapons.vats.maxChance),chance+5*consecutiveHits);
+  if(Random()*100.f<float(chance)){
+    const auto region=fo3weapon::BoneRegion(part->target);
+    const auto& projectiles=player.Definitions().weapons.projectiles;
+    const auto projectile=projectiles.find(weapon.projectile);
+    if(model&&projectile!=projectiles.end()&&projectile->second.ImpactMissile())
+      Detonate(player,projectile->second.explosion,fo3player::PlayerRef,base,point,muzzle,shot->target,damage*part->damageMult,uint8_t(region));
+    else ActorImpact(player,fo3player::PlayerRef,shot->target,base,damage,uint8_t(region),muzzle,&*part,true);
+    if(!model)player.ParalyzingPalm(shot->target,Random());
+    lastHitTarget=shot->target;lastHitPart=shot->part;++consecutiveHits;
+    if(player.ActorHealth(shot->target)==0&&!player.ActorKnockedOut(shot->target))killedInVats=true;
+  }else consecutiveHits=0;
   savedShot=true;
   Log("VATS FIRE",session.weapon,base);
+  const auto victim=shot->target;
   session.Fired();
+  if(!session.Current()&&player.Health()>0&&StrangerAssist(player,victim,muzzle)){
+    statusUntil=raw+1.;
+    if(player.ActorHealth(victim)==0&&!player.ActorKnockedOut(victim))killedInVats=true;
+  }
   // Use the existing weapon cadence, bounded for comfortable VR playback.
-  nextRound=raw+std::clamp(1.f/std::max(1.f,weapon.shotsPerSecond),.08f,.40f);
+  nextRound=raw+(statusUntil>raw?1.f:0.f)+std::clamp(1.f/std::max(1.f,weapon.shotsPerSecond),.08f,.40f);
 }
 
 std::string Number(float number){return std::to_string(int(std::round(number)));}
@@ -278,16 +335,24 @@ bool UpdateFo3Vats(double raw,double game,float lt,float rt,bool a,bool b,bool t
     return was;
   }
   auto& player=gPlayerSession->player;
-  const auto* stack=player.EquippedWeapon();
-  if(!held||!rawHeldReady||!stack||stack->id!=active||WeaponReloadActive()||
-     player.PlayerControlDisabled(2)||player.Health()<=0||gQ217FingerGrip[1]<=.25f){
-    Finish(false);return was;
-  }
   if(!was&&!edges.enter)return false;
-  const auto model=weaponruntime::models.find(stack->formId);
-  if(model==weaponruntime::models.end()||!model->second.ready){Finish(false);return was;}
+  const auto* stack=player.EquippedWeapon();
+  fo3player::Stack fists{};
+  const weaponruntime::Model* asset=nullptr;
+  if(WeaponReloadActive()||player.PlayerControlDisabled(2)||player.Health()<=0){Finish(false);return was;}
+  if(!stack&&!held&&player.HasPerk("paralyzingpalm")){
+    const auto& data=player.Definitions();
+    const auto form=data.pipboy.formNames.find("fists");
+    if(form==data.pipboy.formNames.end()||!data.items.count(form->second)){Finish(false);return was;}
+    fists.formId=form->second;stack=&fists;
+  }else{
+    if(!held||!rawHeldReady||!stack||stack->id!=active||gQ217FingerGrip[1]<=.25f){Finish(false);return was;}
+    const auto model=weaponruntime::models.find(stack->formId);
+    if(model==weaponruntime::models.end()||!model->second.ready){Finish(false);return was;}
+    asset=&model->second;
+  }
   const auto& weapon=player.Definitions().items.at(stack->formId).weapon;
-  if(!weapon.Firearm()){Finish(false);return was;}
+  if(asset ? !weapon.Firearm() : (!weapon.valid||weapon.animation!=0)){Finish(false);return was;}
   if(!was){
     if(!chrome.Ensure("menus\\vats_menu.xml",1280,900)){fo3audio::NamedSound("UIVATSEnterFail");return true;}
     PauseFo3ResidentGameplayTime();
@@ -300,11 +365,11 @@ bool UpdateFo3Vats(double raw,double game,float lt,float rt,bool a,bool b,bool t
      worldspace!=gExteriorWorldspaceQ1890||generation!=player.ScriptRuntimeGeneration()||edges.cancel){
     Finish(edges.cancel);return true;
   }
-  pose=fo3anim::Multiply(RawPrimaryHand(),rawToWeapon);
-  const auto& asset=model->second;
+  const auto hand=RawPrimaryHand();
+  if(asset)pose=fo3anim::Multiply(hand,rawToWeapon);
   if(session.phase==fo3vats::Phase::Aiming){
-    const auto muzzle=Point(pose,GamePoint(asset.asset.muzzle));
-    const auto direction=fo3vr::Unit(Direction(pose,GamePoint(asset.asset.muzzleForward)));
+    const auto muzzle=asset?Point(pose,GamePoint(asset->asset.muzzle)):Position(hand);
+    const auto direction=fo3vr::Unit(asset?Direction(pose,GamePoint(asset->asset.muzzleForward)):Direction(hand,{0,0,-1}));
     const auto old=view.selected;
     const auto target=view.target;
     view=Target(player,weapon,muzzle,direction);

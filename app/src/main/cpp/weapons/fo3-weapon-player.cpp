@@ -379,6 +379,8 @@ bool Player::KillActor(uint32_t reference,uint32_t killer){
   auto state=it->second;state.dead=true;state.hostile=0;
   if(!UpdateActor(reference,state))return false;
   if(killer)state_.actorKillers[reference]=killer;
+  state_.pipboy.paralysis.erase(reference);
+  PerkDeathLoot(reference);
   return true;
 }
 bool Player::SetActorCombatStyle(uint32_t reference,uint32_t style){
@@ -414,12 +416,16 @@ bool Player::SetActorGhost(uint32_t reference,bool ghost){
 }
 bool Player::SetActorUnconscious(uint32_t reference,bool value){
   if(!catalog_->actorPlacements.count(reference))return false;
-  if(value==ActorUnconscious(reference))return true;
+  if(value==bool(state_.unconsciousActors.count(reference)))return true;
   if(value)state_.unconsciousActors.insert(reference);else state_.unconsciousActors.erase(reference);
   ++revision_;return true;
 }
 void Player::AdvanceActorRecovery(double seconds){
   if(!std::isfinite(seconds)||seconds<=0)return;
+  for(auto it=state_.pipboy.paralysis.begin();it!=state_.pipboy.paralysis.end();){
+    if(it->second>seconds){it->second-=float(seconds);++it;continue;}
+    it=state_.pipboy.paralysis.erase(it);++revision_;
+  }
   for(auto it=state_.actorKnockouts.begin();it!=state_.actorKnockouts.end();){
     if(it->second>seconds){it->second-=float(seconds);++it;continue;}
     const auto ref=it->first;it=state_.actorKnockouts.erase(it);
@@ -449,6 +455,7 @@ bool Player::ResurrectActor(uint32_t reference){
   standing.dead=false;standing.corpse.reset();standing.hostile=0;standing.alert=false;
   standing.packageWaitSeconds=0;standing.sequence=0;standing.revivedAuthoredCorpse=authored;
   if(!UpdateActor(reference,standing))return false;
+  state_.pipboy.devoured.erase(reference);state_.pipboy.paralysis.erase(reference);
   state_.actorDamage.erase(reference);state_.actorKnockouts.erase(reference);state_.unconsciousActors.erase(reference);
   state_.actorKillers.erase(reference);state_.ragdollPushes.erase(reference);
   for(uint32_t part=0;part<14;++part)state_.actorLimbDamage.erase((uint64_t(reference)<<32)|part);
@@ -611,6 +618,7 @@ bool Player::ApplyAttack(uint32_t attacker,uint32_t base,uint32_t target,float d
   if(attacker==target||weapon==catalog_->items.end()||!weapon->second.weapon.valid||health<=0||!std::isfinite(damage)||damage<=0)return false;
   if(attacker!=0x14&&ActorHealth(attacker)<0)return false;
   if((target!=PlayerRef&&ActorGhost(target))||(Essential(target)&&!state_.actors.count(target)))return false;
+  if(attacker==PlayerRef)damage=CombatPerkValue(0,damage,weapon->second.weapon,base,target);
   damage*=fqsettings::DamageScale(attacker==PlayerRef,target==PlayerRef);
   damage*=(1-DamageResistance(target)/100)*(part?part->damageMult:1.f);
   const float applied=std::min(damage,health);
@@ -653,6 +661,8 @@ bool Player::ApplyAttack(uint32_t attacker,uint32_t base,uint32_t target,float d
   const bool died=applied>=health&&!knockout;
   if(died&&catalog_->actorPlacements.count(target))state_.actorKillers[target]=attacker;
   if(died){
+    state_.pipboy.paralysis.erase(target);
+    PerkDeathLoot(target);
     state_.playerTeammates.erase(target);
     if(auto* actor=state_.actors.Edit(target)){actor->dead=true;actor->packageWaitSeconds=0;}
   }
@@ -813,7 +823,8 @@ float Player::ActorUnarmedDamage(uint32_t reference) const {
     skill=actor->skills[13];
   }
   const auto& settings=catalog_->weapons;
-  return std::ceil(settings.unarmedBase+settings.unarmedMult*std::clamp(skill,0.f,100.f));
+  const float damage=std::ceil(settings.unarmedBase+settings.unarmedMult*std::clamp(skill,0.f,100.f));
+  return reference==PlayerRef?AidEntryPoint(0,damage+AidModifier(56)):damage;
 }
 bool Player::ReloadActorWeapon(uint32_t reference,uint64_t instance) {
   const auto* w=ActorWeapon(reference);if(!w||w->id!=instance||ActorHealth(reference)<=0)return false;

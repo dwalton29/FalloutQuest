@@ -272,6 +272,11 @@ public:
         if(!changed&&index==0){
           const auto intense=p.Definitions().pipboy.formNames.find("intensetraining");
           if(intense!=p.Definitions().pipboy.formNames.end()&&form==intense->second)Reject("Use normal level-up for Intense Training, or edit SPECIAL directly.");
+          else if(p.Definitions().pipboy.formNames.count("tag")&&p.Definitions().pipboy.formNames.at("tag")==form)
+            Reject("Use normal level-up for Tag! to choose a skill.");
+          else if(index&&std::any_of(p.Definitions().pipboy.perks.at(form).effects.begin(),
+              p.Definitions().pipboy.perks.at(form).effects.end(),[](const auto& effect){return effect.type==0;}))
+            Reject("This perk has a permanent quest reward. Load a prior save to undo it.");
           else if(!p.LevelUpPerkSupported(form))Reject("This perk's effects are not implemented; rank was not granted.");
           else if(!p.Snapshot().debugPerkPoints)Reject("No perk points. Set a budget in Debug > Perk Points.");
           else Reject("Maximum original perk rank reached");

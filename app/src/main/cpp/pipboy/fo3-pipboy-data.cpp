@@ -94,7 +94,7 @@ std::string VoicePath(const Definitions &d, const Info &i, const Response &r,
   return "@voice:" + v->second + ":" + tail;
 }
 bool Relevant(const std::string &t) {
-  return t == "EXPL" || t == "AVIF" || t == "MESG" || t == "ANIO" || t == "IDLM" || t == "FURN" || t == "TERM" || t == "RADS" || t == "WRLD" || t == "PERK" || t == "QUST" ||
+  return t=="WATR" || t == "EXPL" || t == "AVIF" || t == "MESG" || t == "ANIO" || t == "IDLM" || t == "FURN" || t == "TERM" || t == "RADS" || t == "WRLD" || t == "PERK" || t == "QUST" ||
          t == "MGEF" || t == "ENCH" || t == "EFSH" || t == "DEBR" || t == "SPEL" || t == "TACT" || t == "INFO" || t == "DIAL" ||
          t == "RACE" || t == "HAIR" || t == "EYES" || t == "HDPT" || t == "FLST" || t == "IDLE" || t == "SOUN" || t == "VTYP" || t == "SCPT" || t == "NPC_" || t == "CREA" || t == "PACK";
 }
@@ -121,6 +121,8 @@ void Decode(Definitions &d, const std::string &t, uint32_t id, uint32_t flags,
   const auto editor=Text(s,"EDID");
   auto editorKey=editor;
   if(!editorKey.empty()) { for(auto& c:editorKey)c=char(std::tolower((unsigned char)c));d.formNames[editorKey]=id; }
+  if(t=="ACTI"&&U(Find(s,"WNAM")))d.waterSources[id]=U(Find(s,"WNAM"));
+  if(t=="WATR"&&U(Find(s,"XNAM")))d.waterSpells[id]=U(Find(s,"XNAM"));
   if(t=="GMST"){
     const auto v=Find(s,"DATA");if(!v||v->n!=4)return;
     const float value=editor.empty()?0:editor[0]=='i'?float(int32_t(U(v))):fo3esm::ReadF32(v->p);
@@ -420,6 +422,7 @@ void Decode(Definitions &d, const std::string &t, uint32_t id, uint32_t flags,
     uint8_t tab = 0;
     for (auto &v : s) {
       if (v.type == "PRKE" && v.n == 3) {
+        tab=0;
         p.effects.push_back({});
         e = &p.effects.back();
         e->type = v.p[0];
@@ -446,6 +449,8 @@ void Decode(Definitions &d, const std::string &t, uint32_t id, uint32_t flags,
           e->conditions[tab].push_back(Cond(v));
         else if (v.type == "EPFT" && v.n)
           e->parameterType = v.p[0];
+        else if (v.type == "EPF2")
+          e->actionLabel=fo3esm::ZString(v.p,v.n);
         else if (v.type == "EPFD")
           e->parameters.assign(v.p, v.p + v.n);
         else if (v.type == "SCDA" && v.n)
@@ -525,7 +530,11 @@ void Decode(Definitions &d, const std::string &t, uint32_t id, uint32_t flags,
     ActorDefinition actor;actor.editor=editor;actor.name=Text(s,"FULL");actor.talkingActivator=t=="TACT";actor.creature=t=="CREA";
     if(auto bounds=Find(s,"OBND");bounds&&bounds->n==12&&t!="TACT")
       for(size_t i=0;i<6;++i)actor.objectBounds[i]=int16_t(fo3esm::ReadU16(bounds->p+2*i));
-    if(t=="CREA")actor.bodyParts=U(Find(s,"PNAM"));
+    if(t=="CREA"){
+      actor.bodyParts=U(Find(s,"PNAM"));
+      const auto* data=Find(s,"DATA");
+      if(data&&data->n)actor.creatureType=data->p[0];
+    }
     actor.race=U(Find(s,"RNAM"));actor.actorClass=U(Find(s,"CNAM"));actor.voice=d.npcVoices[id];
     actor.script=U(Find(s,"SCRI"));actor.templateActor=U(Find(s,"TPLT"));
     actor.female=(U(Find(s,"ACBS"))&1)!=0;

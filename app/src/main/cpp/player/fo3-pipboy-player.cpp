@@ -6,6 +6,8 @@
 #include "npc/fo3-package-schedule.h"
 #include <algorithm>
 #include <cmath>
+#include <sstream>
+#include "player/fo3-tag-skills.h"
 namespace fo3player {
 bool Player::RecordDialogue(uint32_t actor,uint32_t info,const std::vector<uint32_t>& topics,bool playerConversation,uint32_t dailyInfo) {
   if(!catalog_->pipboy.referenceScripts.count(actor))return false;
@@ -24,55 +26,23 @@ bool Player::SetDialogueVariable(uint64_t key,float value) {
   if(!key||!std::isfinite(value))return false;
   state_.pipboy.dialogueVariables[key]=value;++revision_;return true;
 }
-bool Player::LevelUpPerkSupported(uint32_t id) const {
-  const auto it=catalog_->pipboy.perks.find(id);
-  if(it==catalog_->pipboy.perks.end())return false;
-  const auto& p=it->second;
-  // Exceptional vanilla perks with existing native outcomes.
-  const auto whiz=catalog_->pipboy.formNames.find("computerwhiz");
-  if(whiz!=catalog_->pipboy.formNames.end()&&id==whiz->second)return true;
-  const auto special=catalog_->pipboy.formNames.find("intensetraining");
-  if((special!=catalog_->pipboy.formNames.end()&&id==special->second)||
-     (catalog_->infiltrator&&id==catalog_->infiltrator))return true;
-  // The reward, skill budget and Aid runtime handle these entry points. Other effects must not be silently accepted as functional.
-  if(p.effects.empty())return false;
-  for(const auto& e:p.effects) {
-    if(e.type!=2||(e.entryPoint!=9&&e.entryPoint!=10&&e.entryPoint!=11&&e.entryPoint!=23&&e.entryPoint!=25)||
-       e.scripted||e.parameterType!=1||e.parameters.size()!=sizeof(float)||
-       (e.function!=1&&e.function!=2&&e.function!=3))return false;
-    for(const auto& tab:e.conditions)if(!tab.second.empty())return false;
-  }
-  return true;
-}
+#include "fo3-perk-runtime.inc"
 
 bool Player::CommitLevelUp(const std::array<uint8_t,14>& chosenSkills,
                            uint32_t perkForm,int intenseSpecial) {
   const auto progress=ExperienceProgress();
   if(!progress.ready||state_.level>=fo3experience::BaseGameLevelCap)return false;
-  const int budget=fo3levelup::SkillBudget(
-      state_.special,catalog_->levelSkillPointsBase,
-      catalog_->levelSkillPointsInterval,state_.pipboy.perks,
-      catalog_->pipboy.perks);
+  const int budget=LevelSkillBudget();
   if(!fo3levelup::SkillAllocationValid(state_.skills,chosenSkills,budget)||
-     !LevelUpPerkSupported(perkForm))return false;
-  const uint16_t targetLevel=uint16_t(state_.level+1);
-  const auto found=catalog_->pipboy.perks.find(perkForm);
-  if(found==catalog_->pipboy.perks.end()||
-     !fo3levelup::PerkEligible(perkForm,found->second,targetLevel,
-         state_.special,chosenSkills,PlayerFemale(),
-         state_.pipboy.perks))return false;
-  const auto specialPerk=catalog_->pipboy.formNames.find("intensetraining");
-  const bool intense=specialPerk!=catalog_->pipboy.formNames.end()&&
-      perkForm==specialPerk->second;
-  if((!intense&&intenseSpecial!=-1)||
-     (intense&&(intenseSpecial<0||intenseSpecial>=7||
-                state_.special[size_t(intenseSpecial)]>=10)))return false;
+     !CanSelectPerk(perkForm,chosenSkills))return false;
+  for(unsigned i=0;i<14;++i)
+    if(chosenSkills[i]>state_.skills[i]&&LevelSkillValue(i,state_.skills[i])+chosenSkills[i]-state_.skills[i]>100)return false;
   auto next=state_;
-  next.level=targetLevel;
+  ++next.level;
   next.skills=chosenSkills;
-  if(intense)++next.special[size_t(intenseSpecial)];
   const auto owned=next.pipboy.perks.find(perkForm);
   next.pipboy.perks[perkForm]=owned==next.pipboy.perks.end()?1:uint8_t(owned->second+1);
+  if(!PerkReward(next,perkForm,intenseSpecial))return false;
   const auto& rule=catalog_->rules;
   const float health=next.baseHealth+
       (next.special[2]+rule.healthEnduranceOffset)*rule.healthEnduranceMult+
@@ -89,7 +59,13 @@ bool Player::GrantPerk(uint32_t id, uint8_t rank) {
   auto p = catalog_->pipboy.perks.find(id);
   if (p == catalog_->pipboy.perks.end() || !rank || rank > p->second.ranks)
     return false;
-  state_.pipboy.perks[id] = rank;
+  const auto old=state_.pipboy.perks.find(id);
+  if(old!=state_.pipboy.perks.end()&&old->second==rank)return true;
+  auto next=state_;
+  next.pipboy.perks[id]=rank;
+  if(!PerkReward(next,id,-1))return false;
+  state_=std::move(next);
+  ClampAidResources();
   ++revision_;
   return true;
 }
@@ -457,11 +433,18 @@ bool Player::DebugSetPerkRank(uint32_t id,int rank) {
   // Intense Training changes SPECIAL via its normal allocation UI. Editing
   // that acquired rank alone cannot reconstruct which attribute it changed.
   const auto intense=catalog_->pipboy.formNames.find("intensetraining");
-  if(rank>old&&(!p->second.playable||p->second.hidden||!LevelUpPerkSupported(id)||
-      (intense!=catalog_->pipboy.formNames.end()&&id==intense->second)))return false;
+  if((intense!=catalog_->pipboy.formNames.end()&&id==intense->second)||id==PerkForm(catalog_->pipboy,"tag"))return false;
+  // Removing a rank cannot undo revealed markers, awarded levels, or quest globals.
+  if(rank<old&&std::any_of(p->second.effects.begin(),p->second.effects.end(),[](const auto& e){return e.type==0;}))return false;
+  if(rank>old&&(!p->second.playable||p->second.hidden||!LevelUpPerkSupported(id)))return false;
   const int points=int(state_.debugPerkPoints)+old-rank;
   if(points<0||points>1000)return false;
-  if(rank)state_.pipboy.perks[id]=uint8_t(rank);else state_.pipboy.perks.erase(id);
+  if(rank){
+    if(!GrantPerk(id,uint8_t(rank)))return false;
+  }else{
+    state_.pipboy.perks.erase(id);
+    ClampAidResources();
+  }
   state_.debugPerkPoints=uint16_t(points);++revision_;return true;
 }
 }

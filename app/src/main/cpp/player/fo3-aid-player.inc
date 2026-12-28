@@ -99,6 +99,8 @@ bool Player::AidEffects(uint32_t form,std::vector<AidEffect>& out,std::string* r
       default:return reject("Unsupported item effect");
     }
     float magnitude=float(effect.magnitude)*scale;
+    // Stimpaks select their 30 or 36 base magnitude through HasPerk on EFIT.
+    // Applying a second multiplier here would compound Fast Metabolism.
     float resistance=0;
     if((magic.flags&MagicDetrimental)&&magic.resistance!=UINT32_MAX&&
        ActorValue(PlayerRef,magic.resistance,resistance))
@@ -144,7 +146,7 @@ bool Player::SetAddiction(uint32_t spell,bool enabled) {
 
 float Player::AidModifier(const State& state,uint32_t av) const {
   const auto& data=catalog_->pipboy;
-  float result=0;
+  float result=PerkModifier(state,av);
   for(const auto& active:state.activeAid){
     const auto* effect=SourceEffect(data,active);
     if(!effect||effect->id==UsageMonitorEffect)continue;
@@ -365,7 +367,14 @@ bool Player::DispelIngestible(uint32_t source){
 }
 
 void Player::AdvanceAid(double seconds) {
-  if(state_.activeAid.empty()||!std::isfinite(seconds)||seconds<=0)return;
+  if(!std::isfinite(seconds)||seconds<=0)return;
+  // SolarPoweredRegenScript uses elapsed real seconds, outdoors only.
+  if(state_.healthDamage>0&&scriptPlayerWorld_&&state_.gameHour>6&&state_.gameHour<18&&
+     HasPerk("solarpowered")&&Health()>0)RestoreHealth(float(seconds/10.));
+  if(state_.pipboy.radiation>=400&&HasPerk("ms03mutationperk"))
+    for(unsigned i=0;i<6;++i)if(state_.bodyDamage[i]>0)
+      ChangeActorValueDamage(PlayerRef,25+i,float(seconds),true);
+  if(state_.activeAid.empty())return;
   using namespace fo3pipdata;
   const auto& data=catalog_->pipboy;
   for(auto& active:state_.activeAid){

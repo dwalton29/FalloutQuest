@@ -146,7 +146,7 @@ bool Player::BarterPrice(const Stack& s,bool buying,int discount,float& out) con
     for(const auto& owned:state_.pipboy.perks){const auto perk=catalog_->pipboy.perks.find(owned.first);
       if(perk==catalog_->pipboy.perks.end())return false;
       for(size_t index=0;index<perk->second.effects.size();++index){const auto& e=perk->second.effects[index];
-        if(e.type==2&&e.entryPoint==17&&e.rank<owned.second)effects.push_back({owned.first,index,&e});}
+        if(e.type==2&&e.entryPoint==17&&e.rank+1==owned.second)effects.push_back({owned.first,index,&e});}
     }
     std::sort(effects.begin(),effects.end(),[](const Effect& a,const Effect& b){
       if(a.effect->priority!=b.effect->priority)return a.effect->priority<b.effect->priority;

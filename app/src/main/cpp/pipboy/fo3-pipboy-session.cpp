@@ -126,6 +126,15 @@ void EncodeState(const SessionState &s, std::vector<uint8_t> &b) {
     Put(b,0x3154534d); // MST1: player miscellaneous statistics.
     Put(b,s.bobbleheadsFound);
   }
+  if(!s.devoured.empty()||!s.paralysis.empty()||s.robotsDisabled||s.sandmanKills){
+    Put(b,0x314b5250); // PRK1. Do not roll temporary incapacitation into permanent unconsciousness.
+    Put(b,s.robotsDisabled);Put(b,s.sandmanKills);
+    std::vector<uint32_t> ids(s.devoured.begin(),s.devoured.end());
+    std::sort(ids.begin(),ids.end());Put(b,ids.size());
+    for(auto id:ids)Put(b,id);
+    Put(b,s.paralysis.size());
+    for(auto id:Keys(s.paralysis)){Put(b,id);Put(b,Bits(s.paralysis.at(id)));}
+  }
   if(!s.referenceVariables.empty()){
     Put(b,0x52454631); // REF1. Form IDs retain all 32 bits.
     std::vector<uint64_t> slots;
@@ -264,6 +273,20 @@ bool DecodeState(SessionState &out, const Definitions &d, const uint8_t *p,
   if(r.ok&&n-r.at>=4&&fo3esm::ReadU32(p+r.at)==0x3154534d){
     r.U();
     s.bobbleheadsFound=r.U();
+  }
+  if(r.ok&&n-r.at>=4&&fo3esm::ReadU32(p+r.at)==0x314b5250){
+    r.U();s.robotsDisabled=r.U();s.sandmanKills=r.U();
+    const auto count=r.Count(100000);
+    for(uint32_t i=0;i<count&&r.ok;++i){
+      const auto id=r.U();
+      if(!d.targets.count(id)||!s.devoured.insert(id).second)return fail();
+    }
+    const auto timed=r.Count(10000);
+    for(uint32_t i=0;i<timed&&r.ok;++i){
+      const auto id=r.U();const float duration=r.F();
+      if(!d.targets.count(id)||!std::isfinite(duration)||duration<=0||duration>30||
+         !s.paralysis.emplace(id,duration).second)return fail();
+    }
   }
   if(r.ok&&r.at<n){
     if(r.U()!=0x52454631)return fail();
