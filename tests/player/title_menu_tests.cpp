@@ -225,9 +225,9 @@ static void Original(const char *path) {
       ++details;
     }
     if(draw.file==PreviewImage){assert(draw.box.y==79 && draw.box.h==288);++details;}
-    if(draw.text.rfind("Game ",0)==0 && draw.box.y>=500 && draw.box.y<700)++visible;
+    if(draw.text.rfind("Game ",0)==0 && draw.box.y>=500 && draw.box.y<740){assert(draw.clip.h>0);++visible;}
   }
-  assert(visible==4 && details==4);
+  assert(visible==5 && details==4 && l.N("saveload_container","height")==240);
   m.paused=true;m.saving=true;
   m.selected=0;
   m.saves.insert(m.saves.begin(),Save{});
@@ -239,6 +239,7 @@ static void Original(const char *path) {
     if(draw.text=="#9")number=draw.box.y==561 && draw.alpha>0;
     assert(draw.file!=PreviewImage);
   }
+  assert(l.N("saveload_container","height")==192);
   assert(create && number && l.Unsupported().empty() && !l.N("main_title","visible"));
   m.saves.erase(m.saves.begin());m.saving=false;m.paused=false;
   m.selected=24;

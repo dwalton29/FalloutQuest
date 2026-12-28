@@ -24,7 +24,9 @@ inline void ClearPreview() {
   glDeleteTextures(1,&previewTexture);
   previewTexture=0;
 }
+inline const fo3title::Model* boundModel=nullptr;
 inline void Retry() {
+  boundModel=nullptr;
   ClearPreview();
   document.surface.Shutdown();
   document = {};
@@ -45,7 +47,7 @@ inline void Retry() {
 }
 inline bool boundPause=false;
 inline bool Prepare(const fo3title::Model &model) {
-  if (!backgroundAttempted) {
+  if (!model.paused && !backgroundAttempted) {
     backgroundAttempted = true;
     // The verified original static background is 1024x512. Preserve its
     // aspect on the 1280x960 menu canvas; no invented 3D environment.
@@ -69,13 +71,14 @@ inline bool Prepare(const fo3title::Model &model) {
           "TITLE missing original Interface/Main/main_background.dds");
   }
   const int dimmed = model.page != fo3title::Model::Page::Main;
-  if (backgroundAttempted && backgroundDimmed != dimmed) {
+  if (!model.paused && backgroundAttempted && backgroundDimmed != dimmed) {
     backgroundDimmed = dimmed;
     backgroundLayout.Set("Art", "brightness", dimmed ? 46. : 255.);
     background.Build(backgroundLayout);
   }
   if (document.Ensure("menus\\options\\start_menu.xml", 1280, 960) &&
-      (boundPause!=model.paused || document.revision != model.revision)) {
+      (boundModel!=&model || boundPause!=model.paused || document.revision != model.revision)) {
+    boundModel=&model;
     boundPause=model.paused;
     document.revision = model.revision;
     ClearPreview();
@@ -105,9 +108,7 @@ inline void RenderPaused(const float* mvp) {
   if(boundPause && document.ready)
     fo3menuui::World(document.surface,document.layout,mvp);
 }
-inline void Render(const float *vp) {
-  if (!anchored)
-    return;
+inline fo3loadingpose::Matrix Screen(const float *vp) {
   fo3loadingpose::Matrix view;
   std::copy(vp, vp + 16, view.m);
   auto m = fo3loadingpose::Multiply(view, anchor);
@@ -115,10 +116,16 @@ inline void Render(const float *vp) {
   // space until recentered; both eyes share the same geometry and anchor.
   for (int i = 0; i < 12; ++i)
     m.m[i] *= 2;
+  return m;
+}
+inline void Render(const float *vp) {
+  if (!anchored)return;
+  const auto m=Screen(vp);
   fo3menuui::World(background, backgroundLayout, m.m);
   fo3menuui::World(document.surface, document.layout, m.m);
 }
 inline void Shutdown() {
+  boundModel=nullptr;
   ClearPreview();
   document.surface.Shutdown();
   document = {};

@@ -15,11 +15,19 @@ inline std::string Time(float hour){char b[16];const int m=int(hour*60+.001f)%14
 // persistence; no highlighted row ever changes canonical player state.
 class Menu {
 public:
-  enum class Page { Root,Files,ConfirmFile,ConfirmQuit,Result,Settings,VrSettings,Debug,Time,XP,Categories,Items,Hex,Item,Points,Perks,Perk,Special,Quests,Quest };
+  enum class Page { Root,Files,ConfirmFile,ConfirmQuit,Result,Settings,Debug,Time,XP,Categories,Items,Hex,Item,Points,Perks,Perk,Special,Quests,Quest };
   fo3dialogue::Panel panel;
   enum class Request { None,Save,Load,Quit };
   Request request=Request::None;
-  fo3title::Model files;
+  // Keep file selection and its screenshot metadata intact during a prompt.
+  fo3title::Model files, presentation;
+  std::function<void(fo3title::Model::Action)> settingsAction;
+  const fo3title::Model& View() const {
+    return page==Page::Files || page==Page::Settings ? files : presentation;
+  }
+  void ApplySetting(fo3title::Model::Action a){
+    if(a!=fo3title::Model::Action::None && settingsAction)settingsAction(a);
+  }
   std::function<std::vector<fo3title::Save>()> listFiles;
   bool canSave=true;
   Page page=Page::Root;
@@ -42,8 +50,6 @@ public:
   fo3player::Player* owner=nullptr;
   std::vector<uint32_t> items,perks,quests;
   std::function<bool(fo3player::Player&,uint32_t,std::string&)> startQuest;
-  fo3vrheight::Settings* vrSettings=nullptr;
-  std::function<bool()> calibrateHeight,resetHeight,saveVrSettings;
   std::array<uint8_t,7> special{};
   int hour=0,minute=0,points=0,category=0;
   uint32_t form=0,hex=0;
@@ -56,17 +62,21 @@ public:
   static constexpr const char* SpecialNames[7]={"Strength","Perception","Endurance","Charisma","Intelligence","Agility","Luck"};
   void Open(fo3player::Player& player){owner=&player;panel.visible=true;Go(Page::Root);}
   void Close(){panel.visible=false;owner=nullptr;request=Request::None;files.saves.clear();}
-  void Go(Page p){page=p;selected=0;feedback.clear();Refresh();}
+  void Go(Page p){
+    page=p;selected=0;feedback.clear();
+    if(p==Page::Settings){files.paused=true;files.saving=false;files.Go(fo3title::Model::Page::Settings);}
+    Refresh();
+  }
   void Reject(const char* message){feedback=message;Refresh();}
   void Feedback(bool ok,const char* success){feedback=ok?success:"Rejected: invalid, unsupported, resource limit or insufficient points";Refresh();}
   void Refresh(){
     if(!owner)return;
     panel.choices.clear();panel.title="DEBUG";panel.subtitle=feedback;
-    panel.footer="Stick Navigate / Adjust    A Confirm    B Back";
+
     const auto& player=*owner;const auto& state=player.Snapshot();
     auto add=[&](std::string s){panel.choices.push_back(std::move(s));};
     switch(page){
-      case Page::Root:panel.title="";panel.footer="A Select    B Continue";
+      case Page::Root:panel.title="";
         for(const char* key:{"sContinue","sSave","sLoad","sSettings","sQuit"}){
           const auto it=player.Definitions().strings.find(key);
           add(it==player.Definitions().strings.end()?std::string(key+1):it->second);
@@ -75,7 +85,7 @@ public:
         break;
       case Page::Files:
         panel.title=files.saving?"Save":"Load";
-        panel.footer="";
+
         break;
       case Page::ConfirmFile:{
         const auto& slot=files.saves[files.selected];
@@ -83,25 +93,14 @@ public:
         panel.subtitle=(slot.manual?"#"+std::to_string(slot.displayNumber):std::string("AUTO"))+
             "  "+(slot.details.location[0]?std::string(slot.details.location):slot.label);
         if(!files.saving)panel.subtitle+="\nWARNING:  Any unsaved progress will be lost.";
-        add("Yes");add("No");panel.footer="A Confirm    B Back";break;
+        add("Yes");add("No");break;
       }
       case Page::ConfirmQuit:
         panel.title="Quit to the main menu?";
         panel.subtitle="WARNING:  Any unsaved progress will be lost.";
-        add("Yes");add("No");panel.footer="A Confirm    B Back";break;
-      case Page::Result:panel.title=feedback;panel.subtitle="";add("Back");panel.footer="";break;
-      case Page::Settings:panel.title="SETTINGS";add("VR Height and Crouching");break;
-      case Page::VrSettings:{
-        panel.title="VR HEIGHT AND CROUCHING";
-        panel.subtitle="Stand upright before calibrating. Left/right adjusts values.\n"+feedback;
-        if(!vrSettings){add("Tracking settings unavailable");break;}
-        char value[96];
-        std::snprintf(value,sizeof value,"Height adjustment: %+.0f cm",vrSettings->adjustment*100);add(value);
-        std::snprintf(value,sizeof value,"Calibrate standing height (%.0f cm)",vrSettings->standing*100);add(value);
-        add(std::string("Physical crouching: ")+(vrSettings->physicalCrouch?"On":"Off"));
-        std::snprintf(value,sizeof value,"Crouch detection drop: %.0f cm",vrSettings->crouchDrop*100);add(value);
-        add("Reset to standing height");break;
-      }
+        add("Yes");add("No");break;
+      case Page::Result:panel.title=feedback;panel.subtitle="";add("Back");break;
+      case Page::Settings:break;
       case Page::Debug:
         for(const char* s:{"Set Time","Add XP / Level","Add Items","Perk Points","Chosen Perks","SPECIAL Allocations"}) {add(s);}
         add(std::string("Performance HUD: ")+(perfHudMode==0?"Off":perfHudMode==1?"FPS":"Detailed"));
@@ -118,7 +117,7 @@ public:
         const auto current=state.pipboy.quests.find(form);
         const std::string status=current==state.pipboy.quests.end()?"No saved quest progress":"Current stage: "+std::to_string(current->second.stage)+(current->second.running?" (running)":" (stopped)");
         panel.subtitle=q.name+" ["+Hex(form)+"]\n"+q.editor+"\n"+status+"\n"+(!feedback.empty()?feedback:available?"":error);
-        panel.footer="A Start original entry    B Back";
+
         add(available?"Start original entry (stage "+std::to_string(stage)+")":"Entry unavailable");break;
       }
       case Page::Time:panel.title="SET TIME";
@@ -154,7 +153,7 @@ public:
       case Page::Perk:{panel.title="EDIT PERK";const auto& p=player.Definitions().pipboy.perks.at(form);const auto it=state.pipboy.perks.find(form);
         panel.subtitle=p.name+" ["+Hex(form)+"]\nRank "+std::to_string(it==state.pipboy.perks.end()?0:it->second)+" / "+std::to_string(p.ranks)+"  Points "+std::to_string(state.debugPerkPoints)+"\n"+feedback;
         add("Add One Rank (uses 1 point)");add("Remove One Rank (refunds 1 point)");
-        panel.footer="A Confirm    B Back. Rank edits do not undo past skill/SPECIAL allocations.";break;}
+        break;}
       case Page::Special:panel.title="SPECIAL ALLOCATIONS";
         panel.subtitle="Edit base SPECIAL (1-10). Existing skill allocations are retained.\n"+feedback;
         for(size_t i=0;i<special.size();++i) {add(std::string(SpecialNames[i])+": "+std::to_string(special[i]));}
@@ -162,20 +161,24 @@ public:
     }
     selected=std::min(selected,panel.choices.empty()?size_t(0):panel.choices.size()-1);
     panel.selected=selected;panel.revision=++serial;
+    if(page==Page::Files || page==Page::Settings)return;
+    using Screen=fo3title::Model::Page;
+    auto& view=presentation;
+    view.paused=true;view.canSave=canSave;
+    view.page=page==Page::Root?Screen::Main:
+        page==Page::ConfirmFile||page==Page::ConfirmQuit?Screen::Prompt:
+        page==Page::Result?Screen::Notice:Screen::Panel;
+    view.selected=selected;view.choices=panel.choices;
+    view.heading=panel.title;view.notice=page==Page::Result?feedback:panel.subtitle;
+    view.revision=serial;
   }
   void Move(int direction){
-    if(page==Page::Files){files.Move(direction);return;}
+    if(page==Page::Files||page==Page::Settings){files.Move(direction);return;}
     if(panel.choices.empty())return;
     selected=size_t((int(selected)+direction+int(panel.choices.size()))%int(panel.choices.size()));Refresh();}
   void Adjust(int direction){
-    if(page==Page::VrSettings&&vrSettings){
-      if(selected==0)vrSettings->adjustment=float(std::clamp(int(std::round(vrSettings->adjustment*100))+direction,-50,50))/100;
-      else if(selected==2)vrSettings->physicalCrouch=!vrSettings->physicalCrouch;
-      else if(selected==3)vrSettings->crouchDrop=float(std::clamp(int(std::round(vrSettings->crouchDrop*100))+direction,15,50))/100;
-      else return;
-      if(saveVrSettings&&!saveVrSettings())feedback="Could not save VR settings";
-    }
-    else if(page==Page::Time&&selected<2){int& v=selected?minute:hour;const int max=selected?60:24;v=(v+direction+max)%max;}
+    if(page==Page::Settings){ApplySetting(files.Adjust(direction));return;}
+    if(page==Page::Time&&selected<2){int& v=selected?minute:hour;const int max=selected?60:24;v=(v+direction+max)%max;}
     else if(page==Page::Hex&&selected<8){const int shift=int(7-selected)*4;const auto digit=((hex>>shift)+direction)&15u;hex=(hex&~(15u<<shift))|(digit<<shift);}
     else if(page==Page::Points&&selected==0)points=std::clamp(points+direction,0,1000);
     else if(page==Page::Special&&selected<7)special[selected]=uint8_t(std::clamp(int(special[selected])+direction,1,10));
@@ -216,21 +219,7 @@ public:
         break;
       case Page::ConfirmQuit:if(index==0)request=Request::Quit;else Back();break;
       case Page::Result:Back();break;
-      case Page::Settings:Go(Page::VrSettings);break;
-      case Page::VrSettings:
-        if(!vrSettings)break;
-        if(index==1){
-          const bool ok=calibrateHeight&&calibrateHeight();
-          feedback=ok?"Standing height calibrated":"Stand upright with headset tracking available";
-          if(ok&&saveVrSettings&&!saveVrSettings())feedback="Calibrated; could not save VR settings";
-          Refresh();
-        }else if(index==4){
-          const bool ok=resetHeight&&resetHeight();
-          feedback=ok?"Standing view reset":"Headset tracking unavailable";
-          if(ok&&saveVrSettings&&!saveVrSettings())feedback="Height reset; could not save VR settings";
-          Refresh();
-        }else Adjust(1);
-        break;
+      case Page::Settings:ApplySetting(files.Confirm());break;
       case Page::Debug:
         if(index==0){const int m=int(p.Snapshot().gameHour*60)%1440;hour=m/60;minute=m%60;Go(Page::Time);}
         else if(index==1)Go(Page::XP);else if(index==2)Go(Page::Categories);
@@ -278,6 +267,10 @@ public:
       const auto index=page==Page::ConfirmQuit?4:files.saving?1:2;
       Go(Page::Root);selected=index;Refresh();break;}
     case Page::ConfirmFile:Go(Page::Files);break;
-    case Page::Root:Close();break;case Page::Settings:Go(Page::Root);break;case Page::VrSettings:Go(Page::Settings);break;case Page::Debug:Go(Page::Root);break;case Page::Items:case Page::Hex:Go(Page::Categories);break;case Page::Quest:Go(Page::Quests);break;case Page::Quests:Go(Page::Debug);break;case Page::Item:Go(Page::Categories);break;case Page::Perk:Go(Page::Perks);break;default:Go(Page::Debug);break;}}
+    case Page::Root:Close();break;case Page::Settings:
+      if(files.page==fo3title::Model::Page::Settings){Go(Page::Root);selected=3;Refresh();}
+      else files.Back();
+      break;
+    case Page::Debug:Go(Page::Root);break;case Page::Items:case Page::Hex:Go(Page::Categories);break;case Page::Quest:Go(Page::Quests);break;case Page::Quests:Go(Page::Debug);break;case Page::Item:Go(Page::Categories);break;case Page::Perk:Go(Page::Perks);break;default:Go(Page::Debug);break;}}
 };
 }

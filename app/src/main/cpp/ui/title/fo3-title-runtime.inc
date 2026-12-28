@@ -1,4 +1,14 @@
 namespace {
+void ApplyMenuSetting(fo3title::Model& model,fo3title::Model::Action action) {
+  using A=fo3title::Model::Action;
+  if (action == A::Volume) {
+    gFo3Title.volume=model.volume;
+    fo3audio::Volumes(gFo3Title.volume);
+    if (!fo3title::WriteVolumes(gFo3Title, fo3title::SaveRoot))
+      model.Notice("Could not save audio settings.");
+  } else if (action == A::Recenter)
+    fo3titleui::Recenter();
+}
 bool gFo3TitleInitialized = false, gFo3TitleMenuDown = false;
 std::future<std::vector<fo3title::Save>> legacyTitles;
 void BeginLegacyTitles() {
@@ -96,13 +106,8 @@ void UpdateFo3Title(bool menu, bool a, bool b, float x, float y, double now,
   const auto action = gFo3Title.Input(
       a, b, x, y, now, focused, [](const char *s) { fo3audio::NamedSound(s); });
   using A = fo3title::Model::Action;
-  if (action == A::Volume) {
-    fo3audio::Volumes(gFo3Title.volume);
-    if (!fo3title::WriteVolumes(gFo3Title, fo3title::SaveRoot))
-      gFo3Title.Notice("Could not save audio settings.");
-  } else if (action == A::Recenter)
-    fo3titleui::Recenter();
-  else if (action == A::Quit) {
+  ApplyMenuSetting(gFo3Title,action);
+  if (action == A::Quit) {
     quit = true;
   } else if (action == A::Continue || action == A::NewGame) {
     gFo3StartupQuest=0;

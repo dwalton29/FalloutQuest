@@ -1,5 +1,7 @@
 #pragma once
 #include "fo3-manual-slots.h"
+#include "player/fo3-vr-height.h"
+#include <functional>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -82,12 +84,23 @@ inline std::string NewPath(const std::string &root, uint64_t stamp) {
   }
   return {};
 }
+struct VrOptions {
+  fo3vrheight::Settings* vrSettings=nullptr;
+  std::function<bool()> calibrateHeight,resetHeight,saveVrSettings;
+};
 struct Model {
+  VrOptions vr;
+  std::vector<std::string> choices;
+  std::string heading, feedback;
+  bool canSave=true;
   enum class Page {
     Main,
     Load,
     Settings,
     Audio,
+    VrSettings,
+    Panel,
+    Prompt,
     Controls,
     ConfirmNew,
     ConfirmQuit,
@@ -113,7 +126,11 @@ struct Model {
     case Page::Load:
       return saves.size();
     case Page::Settings:
-      return 3;
+      return 4;
+    case Page::Panel:
+      return choices.size();
+    case Page::VrSettings:
+      return vr.vrSettings ? 5 : 1;
     case Page::Audio:
       return 5;
     case Page::Controls:
@@ -126,6 +143,7 @@ struct Model {
     }
   }
   void Go(Page next) {
+    feedback.clear();
     page = next;
     selected = 0;
     ++revision;
@@ -142,10 +160,31 @@ struct Model {
     }
   }
   void Back() {
-    Go(page == Page::Audio || page == Page::Controls ? Page::Settings
-                                                     : Page::Main);
+    if (paused && page == Page::Notice) { Go(Page::Settings); return; }
+    const auto from = page;
+    if (from == Page::Audio || from == Page::Controls || from == Page::VrSettings) {
+      Go(Page::Settings);
+      selected = from == Page::Audio ? 0 : from == Page::Controls ? 1 : 2;
+    } else {
+      Go(Page::Main);
+      if (from == Page::Settings) selected = 3;
+      if (from == Page::Load) selected = 2;
+    }
   }
   Action Adjust(int d) {
+    if (page == Page::VrSettings && vr.vrSettings) {
+      auto& v = *vr.vrSettings;
+      if (selected == 0)
+        v.adjustment = std::clamp(int(std::round(v.adjustment*100))+d,-50,50)/100.f;
+      else if (selected == 2)
+        v.physicalCrouch = !v.physicalCrouch;
+      else if (selected == 3)
+        v.crouchDrop = std::clamp(int(std::round(v.crouchDrop*100))+d,15,50)/100.f;
+      else return Action::None;
+      feedback = vr.saveVrSettings && !vr.saveVrSettings() ? "Could not save VR settings" : "";
+      ++revision;
+      return Action::None;
+    }
     if (page != Page::Audio || selected >= 4)
       return Action::None;
     volume[selected] = std::clamp(volume[selected] + d * .05f, 0.f, 1.f);
@@ -198,8 +237,23 @@ struct Model {
         Go(Page::Audio);
       else if (selected == 1)
         Go(Page::Controls);
+      else if (selected == 2)
+        Go(Page::VrSettings);
       else
         return Action::Recenter;
+      break;
+    case Page::VrSettings:
+      if (!vr.vrSettings) Back();
+      else if (selected == 1 || selected == 4) {
+        const bool reset = selected == 4;
+        auto& apply = reset ? vr.resetHeight : vr.calibrateHeight;
+        const bool ok = apply && apply();
+        feedback = ok ? (reset ? "Standing view reset" : "Standing height calibrated")
+                      : "Stand upright with headset tracking available";
+        if (ok && vr.saveVrSettings && !vr.saveVrSettings())
+          feedback = "Could not save VR settings";
+        ++revision;
+      } else Adjust(1);
       break;
     case Page::Audio:
       if (selected == 4) {
@@ -272,8 +326,9 @@ struct Model {
     }
     Action action = Action::None;
     if (int d = step(x, axisX, repeatX)) {
+      const auto before = revision;
       action = Adjust(d);
-      if (action != Action::None)
+      if (revision != before)
         sound("UIMenuPrevNext");
     }
     if (be) {

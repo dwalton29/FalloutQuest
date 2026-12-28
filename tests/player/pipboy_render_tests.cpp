@@ -135,6 +135,28 @@ int main(int argc, char **argv) {
       for(const auto& vertex:surface.vertices){assert(vertex.x>=0&&vertex.x<=1280&&vertex.y>=0&&vertex.y<=960);}
       surface.Shutdown();
     }
+    // Layout commands alone can pass with an empty clip window. Inspect
+    // the final glyph and selection vertices, including scrolled lists.
+    for(int mode:{0,1,2})for(int selected:{0,6}){
+      state.paused=mode!=0;state.saving=mode==2;
+      state.saves.assign(10,{"save","Megaton",1});
+      state.Go(fo3title::Model::Page::Load);state.selected=selected;
+      fo3title::Bind(title,state);
+      for(const auto& cmd:title.Paint())if(!cmd.file.empty())
+        fo3menuui::Shared().textures[cmd.atlas+"|"+cmd.file]={GLuint(cmd.file=="solid.dds"?227:202),0,0,1,1,128,64};
+      fo3menuui::Surface surface;assert(surface.Build(title));
+      const int rows=state.paused?4:5;
+      int mask=0;bool highlight=false;
+      for(const auto& batch:surface.batches)for(int i=batch.first;i<batch.first+batch.count;++i){
+        const auto& v=surface.vertices[i];
+        if(v.x<380||v.x>1030||v.y<500||v.y>=500+rows*48)continue;
+        const int row=int(v.y-500)/48;
+        if(batch.texture==107)mask|=1<<row;
+        if(batch.texture==227&&row==std::min(selected,rows-1))highlight=true;
+      }
+      assert(mask==(1<<rows)-1&&highlight);
+      surface.Shutdown();
+    }
   }
   // Real image decoding is covered separately; this fixture checks authored
   // layout binding, glyph geometry, clipping and GL state, with resident IDs.

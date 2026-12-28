@@ -346,16 +346,20 @@ public:
         vrSettingsPath_=std::string(app_->activity->internalDataPath)+"/vr-settings.cfg";
         vrSettings_.Load(vrSettingsPath_);
         gFo3PauseMenu.listFiles=PauseSaveList;
-        gFo3PauseMenu.vrSettings=&vrSettings_;
-        gFo3PauseMenu.saveVrSettings=[this]{return vrSettings_.Save(vrSettingsPath_);};
-        gFo3PauseMenu.calibrateHeight=[this]{
+        auto& vr=gFo3PauseMenu.files.vr;
+        vr.vrSettings=&vrSettings_;
+        vr.saveVrSettings=[this]{return vrSettings_.Save(vrSettingsPath_);};
+        vr.calibrateHeight=[this]{
             if(!heightTracking_.Calibrate(vrSettings_))return false;
             sneak_.Calibrate(vrSettings_.standing,sneakDown_);return true;
         };
-        gFo3PauseMenu.resetHeight=[this]{
+        vr.resetHeight=[this]{
             if(!heightTracking_.ResetHeight(vrSettings_))return false;
             sneak_.Calibrate(vrSettings_.standing,sneakDown_);
             supportAnchor_.ready=false;spacewarpHistory_.Reset();return true;
+        };
+        gFo3PauseMenu.settingsAction=[](fo3title::Model::Action action){
+            ApplyMenuSetting(gFo3PauseMenu.files,action);
         };
     }
 
@@ -364,6 +368,7 @@ public:
     bool Initialize() {
         if(!startup_.Begin(app_->activity))return false;
         gFo3Title = fo3title::Model{};
+        gFo3Title.vr=gFo3PauseMenu.files.vr;
         gFo3TitleInitialized = gFo3TitleMenuDown = false;
         FQ_LOGI("Q7.1 BOOT STEP: InitializeLoader");
         if (!InitializeLoader()) return false;
@@ -465,7 +470,7 @@ public:
 
     void Shutdown() {
         vrSettings_.Save(vrSettingsPath_);
-        gFo3PauseMenu.vrSettings=nullptr;gFo3PauseMenu.calibrateHeight={};gFo3PauseMenu.saveVrSettings={};
+        gFo3PauseMenu.files.vr={};gFo3Title.vr={};gFo3PauseMenu.settingsAction={};
         // Explicit even when initialization never created either framebuffer.
         // UI, canonical session and GL ownership caches must still be alive.
         if(!ShutdownFo3ResidentWorkflow()){
@@ -1573,7 +1578,11 @@ private:
             if(!wasPaused && menuDown)gFo3PauseMenu.canSave=CanSaveHere();
             UpdateFo3Pause(menuDown,activateDownQ1700_,pipBackDown_,turnX_,lootScrollY_,
                 double(time)*1e-9,sessionState_==XR_SESSION_STATE_FOCUSED&&!Fo3PlayerDead());
-            if(!wasPaused && gFo3PauseOpen)pausePose_=CurrentSavePose();
+            if(!wasPaused && gFo3PauseOpen){
+                pausePose_=CurrentSavePose();
+                gFo3PauseMenu.files.volume=gFo3Title.volume;
+                fo3titleui::Recenter();
+            }
             if(gFo3PauseOpen && gFo3PauseMenu.request!=fo3debug::Menu::Request::None)
                 ApplyPauseRequest();
         }
@@ -1598,7 +1607,7 @@ private:
     void ObserveVrHeight(float headY,XrTime time,bool tracked){
         bool recentered=false;
         if(heightRecenterTime_&&time>=heightRecenterTime_){
-            if(gFo3Title.open)fo3titleui::Recenter();
+            if(gFo3Title.open||gFo3PauseOpen)fo3titleui::Recenter();
             if(heightRecenterValid_)heightTracking_.Recenter(heightRecenterY_);
             else heightTracking_.floorReady=false;
             supportAnchor_.ready=false; heightRecenterTime_=0;spacewarpHistory_.Reset();recentered=true;
@@ -2541,9 +2550,11 @@ private:
                 }
                 if(gFo3PauseOpen){
                     auto& pause=gFo3PauseMenu;
-                    if(pause.page==fo3debug::Menu::Page::Files && !fo3titleui::Prepare(pause.files))
+                    fo3titleui::Head(loadingHead.position.x,loadingHead.position.y,loadingHead.position.z,
+                        loadingHead.orientation.x,loadingHead.orientation.y,loadingHead.orientation.z,loadingHead.orientation.w);
+                    fo3pauseui::Prepare();
+                    if(!fo3titleui::Prepare(pause.View()) && pause.page==fo3debug::Menu::Page::Files)
                         pause.Result("Save list unavailable.");
-                    fo3pauseui::Prepare(pause);
                 }
                 if(gFo3PauseMenu.perfHudMode&&!IsFo3LoadingVisible())fo3perfui::Prepare(gFo3PauseMenu.perfHudMode);
                 if(auto* player=GetFo3PlayerSession())fo3pipui::Render(gPipMenu,player->player,Fo3PipboyFocus());
@@ -2973,11 +2984,10 @@ private:
                 }else if(movieEye){
                     glViewport(0,0,eye.width,eye.height);glDepthMask(GL_TRUE);glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
                     const auto movieVp=Multiply(projection,ViewFromPose(ToVirtualPose(view.pose)));RenderFo3Movie(movieVp.m);
-                    if(gFo3PauseOpen){const float yaw=gQ210Head[3];Mat4 model{};
-                        model.m[0]=std::cos(yaw);model.m[2]=-std::sin(yaw);model.m[5]=1;model.m[8]=std::sin(yaw);model.m[10]=std::cos(yaw);
-                        model.m[12]=gQ210Head[0]-std::sin(yaw)*1.5f;model.m[13]=gQ210Head[1];model.m[14]=gQ210Head[2]-std::cos(yaw)*1.5f;model.m[15]=1;
-                        const auto pause=Multiply(movieVp,model);fo3pauseui::Render(pause.m);
-                        if(gFo3PauseMenu.page==fo3debug::Menu::Page::Files)fo3titleui::RenderPaused(pause.m);
+                    if(gFo3PauseOpen){
+                        const auto pause=fo3titleui::Screen(loadingVp.m);
+                        fo3pauseui::Render(pause.m);
+                        fo3titleui::RenderPaused(pause.m);
                     }
                 }else RenderFo3LoadingVr(framebuffer_,eye.width,eye.height,loadingVp.m,eyeIndex==0);
                 rendered=true;
@@ -3251,13 +3261,12 @@ private:
                 fo3perfui::Render(hudMvp.m,gFo3PauseMenu.perfHudMode);
             }
             if(showHud&&gFo3PauseOpen&&!IsFo3LoadingVisible()) {
-                const float yaw=gQ210Head[3];Mat4 model{};
-                model.m[0]=std::cos(yaw);model.m[2]=-std::sin(yaw);model.m[5]=1;
-                model.m[8]=std::sin(yaw);model.m[10]=std::cos(yaw);
-                model.m[12]=gQ210Head[0]-std::sin(yaw)*1.5f;
-                model.m[13]=gQ210Head[1];model.m[14]=gQ210Head[2]-std::cos(yaw)*1.5f;model.m[15]=1;
-                const auto pauseMvp=Multiply(viewProjection,model);fo3pauseui::Render(pauseMvp.m);
-                if(gFo3PauseMenu.page==fo3debug::Menu::Page::Files)fo3titleui::RenderPaused(pauseMvp.m);
+                // Anchor in tracking space just like the title, independent of
+                // player scale, body turn and the frozen save position.
+                const auto vp=Multiply(projection,ViewFromPose(view.pose));
+                const auto pause=fo3titleui::Screen(vp.m);
+                fo3pauseui::Render(pause.m);
+                fo3titleui::RenderPaused(pause.m);
             }
             // Submit notices after every world, hand, and overlay draw.
             if(ordinaryHud){
