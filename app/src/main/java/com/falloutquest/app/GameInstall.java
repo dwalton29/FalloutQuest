@@ -77,6 +77,8 @@ final class GameInstall {
     static Check inspect(File root, Game game) {
         File folder = child(root, game.folder);
         if (!folder.exists()) folder.mkdirs();
+        if (!directory(folder))
+            return new Check(null, "Cannot open FalloutQuest/" + game.folder + ". Check storage access.");
         List<File> found = candidates(folder, game);
         if (found.size() > 1) return new Check(null, "Multiple copies found. Keep one installation.");
         if (found.isEmpty()) {

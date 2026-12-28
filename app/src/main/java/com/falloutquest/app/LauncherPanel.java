@@ -23,7 +23,6 @@ final class LauncherPanel {
             GREEN = 0xff47cd6d, ORANGE = 0xffff7c21, MUTED = 0xffa8adb1, INK = 0xff111315;
     private final Activity activity;
     private final ExecutorService files = Executors.newSingleThreadExecutor();
-    private final boolean playtest;
     private final File folder;
     private boolean busy, access, closed, returning;
     private int revision;
@@ -38,17 +37,15 @@ final class LauncherPanel {
 
     LauncherPanel(Activity activity) {
         this.activity = activity;
-        playtest = activity.getPackageName().endsWith(".playtest");
-        folder = playtest ? activity.getExternalFilesDir(null) :
-                new File(Environment.getExternalStorageDirectory(), "FalloutQuest");
+        folder = new File(Environment.getExternalStorageDirectory(), "FalloutQuest");
         regular = face(Typeface.NORMAL);
         bold = face(Typeface.BOLD);
         scan();
     }
     private boolean permitted() {
-        if (playtest) return folder != null && folder.isDirectory();
         return Build.VERSION.SDK_INT >= 30 ? Environment.isExternalStorageManager() :
-            activity.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+            activity.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED &&
+            activity.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
     }
     private synchronized void scan() {
         if (closed || busy) return;
@@ -100,7 +97,7 @@ final class LauncherPanel {
             } catch (RuntimeException e) {
                 synchronized (LauncherPanel.this) {
                     returning = false;
-                    error = "Settings unavailable. Use the PC command below.";
+                    error = "Open Quest settings to allow file access, then return here.";
                     ++revision;
                 }
             }
@@ -114,7 +111,7 @@ final class LauncherPanel {
     synchronized int command(int op) {
         if (op == 1) scan();
         if (op == 2) {
-            if (!playtest && !permitted()) requestAccess();
+            if (!permitted()) requestAccess();
             else scan();
         }
         if (op == 3) activity.runOnUiThread(() -> {
@@ -152,7 +149,7 @@ final class LauncherPanel {
     }
     private String detail(int game) {
         if (error != null) return error;
-        if (!access) return playtest ? "Storage unavailable. Restart FalloutQuest." : "Storage access required";
+        if (!access) return "Storage access required";
         if (busy) return "Checking files…";
         GameInstall.Check check = game == 0 ? fo3 : nv;
         return check != null ? check.detail : "Check installation";
@@ -250,28 +247,23 @@ final class LauncherPanel {
         int accent = vegas ? ORANGE : GREEN;
         lettering(vegas ? "New Vegas" : "Fallout 3", 638, 103, 72, accent, 1120, true, 4, WHITE);
         text(detail(selected), 640, 175, 36, WHITE, 1160, true);
-        if (playtest) {
-            String game = vegas ? "FalloutNV" : "Fallout3";
-            text("1   Use your own PC installation. Connect the Quest by USB.", 640, 260, 34, WHITE, 1160, false);
-            text("2   From the game folder on your PC, run", 640, 328, 34, WHITE, 1160, false);
-            text("adb push Data /sdcard/Android/data/" + activity.getPackageName() + "/files/" + game + "/",
-                    640, 395, 28, accent, 1200, true);
-            text("3   Wait for the transfer to finish, then recheck files.", 640, 475, 34, WHITE, 1160, false);
-            text(vegas ? "New Vegas support is in development." : "Uninstalling the playtest removes its data and saves.",
-                    640, 552, 30, MUTED, 1160, false);
-            actions(busy ? "Checking…" : "Recheck files", accent);
-            return;
-        }
-        text("1   Connect your Quest to a PC and allow USB file access.", 640, 260, 34, WHITE, 1160, false);
-        text("2   Copy your PC game’s complete Data folder into", 640, 326, 34, WHITE, 1160, false);
-        text("Internal shared storage / FalloutQuest / " + (vegas ? "FalloutNV" : "Fallout3") + " /", 640, 385, 39, accent, 1160, true);
-        text("3   Check Data contains " + (vegas ? "FalloutNV.esm" : "Fallout3.esm") + " and the original archives.", 640, 451, 34, WHITE, 1160, false);
+        String game = vegas ? "FalloutNV" : "Fallout3";
         if (!access) {
-            text("Enable all files access for FalloutQuest, or run this from a PC", 640, 525, 31, MUTED, 1170, false);
-            text("adb shell appops set --uid com.falloutquest.app MANAGE_EXTERNAL_STORAGE allow", 640, 578, 30, WHITE, 1200, true);
+            text("1   Select Allow storage access below.", 640, 262, 36, WHITE, 1160, false);
+            text(Build.VERSION.SDK_INT >= 30 ? "2   Turn on All files access for " + activity.getTitle() + "." :
+                    "2   Allow access to files when prompted.", 640, 330, 36, WHITE, 1160, false);
+            text("3   Return here to see where to copy your game files.", 640, 398, 36, WHITE, 1160, false);
+            text("FalloutQuest needs this permission to create the game folder", 640, 505, 31, MUTED, 1160, false);
+            text("and read your PC game files from shared storage.", 640, 550, 31, MUTED, 1160, false);
         } else {
+            text("1   Connect your Quest to your PC by USB. Allow file transfer in the headset.",
+                    640, 249, 33, WHITE, 1180, false);
+            text("2   In File Explorer, copy your PC game’s entire Data folder into", 640, 313, 34, WHITE, 1160, false);
+            text("Internal shared storage / FalloutQuest / " + game + " /", 640, 372, 39, accent, 1160, true);
+            text("Check that Data contains " + game + ".esm and the original archives.", 640, 429, 30, MUTED, 1160, false);
+            text("3   When the transfer finishes, select Recheck files.", 640, 504, 34, WHITE, 1160, false);
             text(vegas ? "New Vegas support is in development. Launch is disabled." :
-                    "Include Meshes, Textures, Misc and Voices. Keep only one copy.", 640, 548, 32, MUTED, 1160, false);
+                    "When ready, press B to go back and select Fallout 3 to play.", 640, 562, 31, MUTED, 1160, false);
         }
         actions(busy ? "Checking…" : access ? "Recheck files" : "Allow storage access", accent);
     }
