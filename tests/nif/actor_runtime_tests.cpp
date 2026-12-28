@@ -200,6 +200,7 @@ namespace fo3anim {bool DecodeClip(const std::vector<uint8_t>&,Clip&){return fal
 bool residentBlocked=false;
 auto residentRawNow=std::chrono::steady_clock::time_point{std::chrono::seconds{10}};
 bool Fo3GameplayBlocked(){return residentBlocked;}
+bool Fo3PipboyFocus(){return false;}
 std::chrono::steady_clock::time_point Fo3ResidentRawSteadyNow() noexcept {
   return residentRawNow;
 }

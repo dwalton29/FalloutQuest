@@ -370,8 +370,7 @@ bool Player::CanFastTravel(uint32_t marker,uint32_t cell,uint32_t world,std::str
   return true;
 }
 bool Player::SetWaypoint(uint32_t world, float x, float y) {
-  if (world && (!catalog_->pipboy.worlds.count(world) || !std::isfinite(x) ||
-                !std::isfinite(y)))
+  if (!fo3pipdata::WaypointSpace(catalog_->pipboy,world)||!std::isfinite(x)||!std::isfinite(y))
     return false;
   state_.pipboy.waypoint = {world, {x, y}};
   ++revision_;

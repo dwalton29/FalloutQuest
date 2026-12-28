@@ -1725,6 +1725,15 @@ private:
             staggerUntil_=0;
         else if(currentHp>0&&currentHp<previousHp_)staggerUntil_=seatNow+.35;
         previousHp_=currentHp;
+        gConcussionShade=0;
+        if(!gPlayerSession||currentHp<=0||gPlayerSession->player.Snapshot().bodyDamage[0]<100)concussionStart_=-1;
+        else if(!Fo3PipboyFocus()&&seatInput){
+            // Brief peripheral dimming on the GMST cadence, without forced head movement.
+            if(concussionStart_<0)concussionStart_=seatNow;
+            const float period=std::max(2.f,gPlayerSession->player.PerkSetting("fConcussionTimer",40));
+            const double phase=std::fmod(seatNow-concussionStart_,period);
+            if(phase>=0&&phase<1.5)gConcussionShade=.3f*float(std::sin(phase*2.0943951));
+        }
         const float velocity = MOVE_SPEED_METRES_PER_SECOND * (seatNow<staggerUntil_?0.f:sneakSpeed) * (gPlayerSession?gPlayerSession->player.LegSpeed():1.f) * characterScale * static_cast<float>(dt);
 
         const float requestedDx = (strafe * c - forward * s) * velocity;
@@ -2026,7 +2035,9 @@ private:
         const bool focusBlocked=sessionState_!=XR_SESSION_STATE_FOCUSED||!frameState.shouldRender;
         if(focusBlocked&&!gFo3FocusPaused)PauseFo3ResidentGameplayTime();
         gFo3FocusPaused=focusBlocked;
-        if(focusBlocked || gFo3PauseOpen || IsFo3LoadingVisible() || gFo3Title.open)fqsettings::vignette=0;
+        if(focusBlocked || gFo3PauseOpen || IsFo3LoadingVisible() || gFo3Title.open){
+            fqsettings::vignette=0;gConcussionShade=0;
+        }
         if(focusBlocked){death_.Suspend();CancelFo3Vats();ResetFo3Unarmed();gFo3PauseMenu.Close();gFo3PauseOpen=false;PauseFo3Movie();}
         // Sample even on non-rendered/invalid-view frames. Resumption establishes
         // a fresh baseline before any gameplay consumer; XR tracking stays raw.
@@ -2392,7 +2403,7 @@ private:
                     UpdateFo3Pipboy(gStereoFrame,double(frameState.predictedDisplayTime)*1e-9,pipHead.m,
                         gVrPipTracking.Step(gSceneReady&&gPipAppearanceWorn&&!weaponInHand&&!(Fo3LockpickFocus()||Fo3TerminalFocus())&&!Fo3LevelUpFocus(),IsFo3LoadingVisible(),sessionState_==XR_SESSION_STATE_FOCUSED,
                             headTracking,{gripHandPoseValid_[0],gripHandTracked_[0]},{handPoseValid_[0],pipLeftAimTracked_},
-                            gameplaySeconds),
+                            double(frameState.predictedDisplayTime)*1e-9),
                         q210RightValid&&!Fo3LevelUpFocus()?turnX_:0,
                         q210RightValid&&!Fo3LevelUpFocus()?lootScrollY_:0,
                         q210RightValid&&!Fo3LevelUpFocus()&&activateDownQ1700_,
@@ -3451,7 +3462,7 @@ private:
     bool snapTurnLatched_{false};
     XrTime lastFrameTime_{0};
     float previousHp_=0;
-    double staggerUntil_=0;
+    double staggerUntil_=0,concussionStart_=-1;
 
     EGLDisplay eglDisplay_{EGL_NO_DISPLAY};
     EGLConfig eglConfig_{nullptr};

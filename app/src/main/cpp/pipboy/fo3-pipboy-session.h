@@ -15,6 +15,12 @@ struct QuestState {
   std::unordered_set<uint16_t> stages;
   std::unordered_map<uint32_t, ObjectiveState> objectives;
 };
+// The saved FormID names a root WRLD or an interior CELL. They share a
+// namespace, so a local marker and its raw game coordinates fit the same save.
+inline bool WaypointSpace(const Definitions& d,uint32_t id){
+  auto cell=d.cellWorlds.find(id);
+  return !id||d.worlds.count(id)||(cell!=d.cellWorlds.end()&&!cell->second);
+}
 struct Waypoint {
   uint32_t world = 0;
   Point point;

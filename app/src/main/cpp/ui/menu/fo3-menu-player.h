@@ -484,6 +484,17 @@ inline void Map(fo3menu::Layout &l, fo3pip::Menu &menu,
                                 (y - map.localOrigin.y) / 70.f -
                                     map.sceneForward);
     };
+    const auto& pin=p.Snapshot().pipboy.waypoint;
+    if(pin.world&&!map.location.world&&pin.world==map.location.cell)
+      marker("WaypointTemplate",project(pin.point.x,pin.point.y),"Interface\\Worldmap\\waypoint_node.dds");
+    if(pin.world&&map.location.world&&pin.world==fo3pipdata::MapWorld(d,map.location.world)){
+      // Invert the child-world scale and offsets used by WorldPoint.
+      auto zero=fo3pipdata::WorldPoint(d,map.location.world,0,0);
+      auto axis=fo3pipdata::WorldPoint(d,map.location.world,4096,4096);
+      if(axis.x!=zero.x&&axis.y!=zero.y)
+        marker("WaypointTemplate",project(4096*(pin.point.x-zero.x)/(axis.x-zero.x),
+            4096*(pin.point.y-zero.y)/(axis.y-zero.y)),"Interface\\Worldmap\\waypoint_node.dds");
+    }
     auto doors = d.doors.find(map.location.cell);
     if (doors != d.doors.end())
       for (const auto &door : doors->second) {

@@ -28,6 +28,7 @@ struct Fo3StaticNifMesh {
     // Linear transform from raw geometry/EGM delta coordinates into the
     // model-space coordinates stored in positions. Translation is excluded.
     float geometryOriginInModel[3]{};
+    float parentOriginInModel[3]{}; // Rigid controls can span multiple shapes on one NiNode.
     float geometryDeltaToModel[9]{
         1.0f,0.0f,0.0f,
         0.0f,1.0f,0.0f,

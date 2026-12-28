@@ -586,6 +586,7 @@ struct GpuObject {
     std::shared_ptr<const fo3scene::ResidentTextureOwnership> residentTextures;
     bool pipboy=false,pipScreen=false,pipEffect=false;
     int pipButton=-1;
+    int pipDial=-1;
     mutable uint64_t interiorLightFrame = UINT64_MAX;
     mutable fo3interior::Selection interiorLights;
     mutable uint64_t interiorLightRevision=0;
@@ -1071,6 +1072,9 @@ fo3anim::Matrix gPipBind=fo3anim::Identity(),gPipWorld=fo3anim::Identity();
 fo3pip::Surface gPipSurface;
 fo3pip::Activation gPipActivation;
 fo3pip::Menu gPipMenu;
+struct WristDial {Vec3 pivot{}; float angle=0;};
+std::array<WristDial,3> gWristDials{};
+float gConcussionShade=0;
 fo3pip::Input gPipInput;
 bool gPipAnchorReady=false,gPipSolved=false;
 bool gPipEquipmentChanged=false;
@@ -13681,6 +13685,22 @@ bool Q210EnsurePlayerBody() {
             }
             gpu.q210PlayerBody = true;
             gpu.pipboy=pipboy;gpu.pipScreen=screen;
+            if(pipboy&&!part.mesh.positions.empty()){
+                const auto& name=part.mesh.shapeName;
+                const int dial=fo3appearance::SameModel(name,"TabKnob:0")?0:
+                    fo3appearance::SameModel(name,"ScrollKnob:0")?1:
+                    (fo3appearance::SameModel(name,"RadNeedle:0")||fo3appearance::SameModel(name,"RadNeedle:1"))?2:-1;
+                if(dial>=0){
+                    const auto& pos=part.mesh.positions;
+                    const auto& origin=part.mesh.parentOriginInModel;
+                    // Skip variants with a detached pivot rather than revolving the whole part around the arm.
+                    if(pos.size()>=3&&Q211Length({pos[0]-origin[0],pos[1]-origin[1],pos[2]-origin[2]})<4.f){
+                        gpu.pipDial=dial;
+                        gWristDials[dial].pivot={origin[0]/FO3_UNITS_PER_METRE,FLOOR_Y+origin[2]/FO3_UNITS_PER_METRE,
+                                                 SCENE_FORWARD-origin[1]/FO3_UNITS_PER_METRE};
+                    }
+                }
+            }
             gpu.pipEffect=pipboy&&fo3appearance::SameModel(part.mesh.shapeName,"PipboyLightEffect:0");
             if(pipboy){for(int i=0;i<3;++i)if(fo3appearance::SameModel(part.mesh.shapeName,i==0?"StatsGlow:0":i==1?"ItemsGlow:0":"DataGlow:0"))gpu.pipButton=i;}
 
@@ -13775,7 +13795,7 @@ void Q210RenderPlayerBody(bool alphaPass) {
     for (const GpuObject& object : gQ210PlayerBody) {
         if (object.q215IkReferenceOnly) continue;
         if(object.pipboy && (!gPipAppearanceWorn||!gPipAnchorReady||!gPipSurface.valid))continue;
-        if(object.pipEffect)continue; // authored light cone requires engine animation; no fake world light
+        if(object.pipEffect)continue; // The local LIGH pass supplies the illumination.
         if(object.pipButton>=0&&(!Fo3PipboyFocus()||object.pipButton!=int(gPipMenu.tab)))continue;
         if (object.alphaBlend != alphaPass) continue;
         if (object.zBufferTestQ1200) glEnable(GL_DEPTH_TEST);
@@ -13788,7 +13808,18 @@ void Q210RenderPlayerBody(bool alphaPass) {
         }
         const auto screenQueries=fqgl::counters.queries;
         const auto screenStarted=object.pipScreen?fqopaque::Clock::now():fqopaque::Clock::time_point{};
-        DrawSceneObject(object,false,{},clearance);
+        if(object.pipDial>=0){
+            const auto& dial=gWristDials[object.pipDial];
+            const auto& n=gPipSurface.normal;
+            const auto turn=Q218MakePivotRotation(dial.pivot,{n.x,n.z,-n.y},dial.angle);
+            auto delta=fo3anim::Identity();
+            for(int c=0;c<3;++c)for(int row=0;row<3;++row)delta[c*4+row]=turn.r[row*3+c];
+            delta[12]=turn.t.x;delta[13]=turn.t.y;delta[14]=turn.t.z;
+            const auto wrist=gPipWorld;
+            gPipWorld=fo3anim::Multiply(wrist,delta);
+            DrawSceneObject(object,false,{},clearance);
+            gPipWorld=wrist;
+        }else DrawSceneObject(object,false,{},clearance);
         if(object.pipScreen){gPipScreenDrawUs+=fqopaque::Micros(screenStarted);gPipScreenQueries+=fqgl::counters.queries-screenQueries;}
     }
 
@@ -16120,7 +16151,7 @@ void Q1280CompositeEyePostQ1280(GLuint swapchainFbo, GLsizei width, GLsizei heig
     glUniform3f(scriptGradeLocation,scriptImage.saturation,scriptImage.brightness,scriptImage.contrast);
     glUniform1f(scriptBlurLocation,scriptImage.blur);
     glUniform1f(gammaLocation,fqsettings::Gamma());
-    glUniform1f(turnVignetteLocation,fqsettings::vignette);
+    glUniform1f(turnVignetteLocation,std::max(fqsettings::vignette,gConcussionShade));
     glUniform1i(q1280InteriorModeLocation, gFo3Environment.interior ? 1 : 0);
     glUniform1f(q1520TargetLumLocation, gFo3Environment.interior
         ? (image.valid ? image.hdrTargetLum : 1.0f) : 1.2f);
@@ -16155,7 +16186,7 @@ void Q1280CompositeEyePostQ1280(GLuint swapchainFbo, GLsizei width, GLsizei heig
     nativePost.scriptGrade[0]=scriptImage.saturation;nativePost.scriptGrade[1]=scriptImage.brightness;nativePost.scriptGrade[2]=scriptImage.contrast;
     nativePost.scriptBlur=scriptImage.blur;
     nativePost.displayGamma=fqsettings::Gamma();
-    nativePost.turnVignette=fqsettings::vignette;
+    nativePost.turnVignette=std::max(fqsettings::vignette,gConcussionShade);
     nativePost.interior=gFo3Environment.interior?1:0;nativePost.flags=flags;
     nativePost.saturation=image.valid?image.cinematicSaturation:1.0f;
     nativePost.contrastAvg=image.valid?image.cinematicContrastAvgLum:.5f;

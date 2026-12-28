@@ -841,6 +841,9 @@ void ApplyTransforms(Fo3StaticNifMesh& mesh,
                      const NifTransform* rootFallback, bool referenceRoot = false) {
     const size_t parentCount=ancestors.size()-(referenceRoot&&!ancestors.empty()?1u:0u);
     const bool haveFullChain = !ancestors.empty();
+    auto& pivot=mesh.parentOriginInModel;
+    for(size_t p=0;p<parentCount;++p)ApplyPoint(ancestors[p],pivot[0],pivot[1],pivot[2]);
+    if(!haveFullChain&&rootFallback&&!referenceRoot)ApplyPoint(*rootFallback,pivot[0],pivot[1],pivot[2]);
     auto& origin=mesh.geometryOriginInModel;
     ApplyPoint(shape,origin[0],origin[1],origin[2]);
     if(haveFullChain){

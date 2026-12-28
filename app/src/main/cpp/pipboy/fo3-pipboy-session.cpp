@@ -171,7 +171,7 @@ bool DecodeState(SessionState &out, const Definitions &d, const uint8_t *p,
   s.waypoint.world = r.U();
   s.waypoint.point = {r.F(), r.F()};
   if ((s.tunedRadio && !d.transmitters.count(s.tunedRadio)) ||
-      (s.waypoint.world && !d.worlds.count(s.waypoint.world)) ||
+      !WaypointSpace(d,s.waypoint.world) ||
       !std::isfinite(s.radiation) || s.radiation < 0 ||
       !std::isfinite(s.waypoint.point.x) || !std::isfinite(s.waypoint.point.y))
     return fail();

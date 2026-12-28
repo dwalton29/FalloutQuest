@@ -526,11 +526,16 @@ struct Menu {
       }else if (tab == Tab::Data && page < 2) {
         if (!inPage)
           inPage = true;
-        else if(page==0&&map.local&&map.location.world){
+        else if(page==0&&map.local&&(map.location.world||map.location.cell)){
           const auto& l=*map.local;
           const float wx=map.localOrigin.x+70*(l.minX+map.centre.x*(l.maxX-l.minX));
           const float wy=map.localOrigin.y+70*(l.maxY-map.centre.y*(l.maxY-l.minY)+map.sceneForward);
-          mutation=p.SetWaypoint(map.location.world,wx,wy);
+          const auto& d=p.Definitions().pipboy;
+          if(!map.location.world)mutation=p.SetWaypoint(map.location.cell,wx,wy);
+          else if(const auto root=fo3pipdata::MapWorld(d,map.location.world)){
+            const auto pt=fo3pipdata::WorldPoint(d,map.location.world,wx,wy);
+            mutation=p.SetWaypoint(root,pt.x,pt.y);
+          }
         }else if (page == 1 && map.mapWorld) {
           if(travelPrompt){
             if(p.CanFastTravel(travelMarker,map.location.cell,map.location.world,actionError))travelRequest=travelMarker;

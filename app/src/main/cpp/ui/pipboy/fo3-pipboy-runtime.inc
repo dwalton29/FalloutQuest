@@ -129,6 +129,25 @@ void UpdateFo3Pipboy(uint64_t frame, double now, const float *headPose,
           {gPipHand.x, gPipHand.y, gPipHand.z}, gPipSolved);
     }
   }
+  // Interpolate once per XR frame for both eyes. Angular travel is a VR
+  // approximation. Measure incoming radiation over a short gameplay window.
+  static double lastDial=0,sampleTime=0;
+  static float lastRads=0,rate=0;
+  const float dt=float(std::clamp(now-lastDial,0.,.10));lastDial=now;
+  const float rads=session?session->player.Snapshot().pipboy.radiation:0;
+  if(!session||!available||now-sampleTime>1.){
+    sampleTime=now;lastRads=rads;rate=0;
+  }else if(Fo3PipboyFocus())sampleTime+=dt;
+  else if(now-sampleTime>=.25){
+    rate=std::max(0.f,(rads-lastRads)/float(now-sampleTime));
+    lastRads=rads;sampleTime=now;
+  }
+  const float targets[]={-.52f*gPipMenu.page,-.32f*float(gPipMenu.selected+gPipMenu.textScroll),
+                         -1.57f*std::min(1.f,rate/100.f)};
+  for(size_t i=0;i<gWristDials.size();++i){
+    auto& angle=gWristDials[i].angle;
+    angle+=std::remainder(targets[i]-angle,6.2831853f)*(1-std::exp(-20.f*dt));
+  }
   const auto old = gPipActivation.phase;
   gPipActivation.Step(view, now);
   if ((gQ211TrackingSerial % 180u) == 1u) {

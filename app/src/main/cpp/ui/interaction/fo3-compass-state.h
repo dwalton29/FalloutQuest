@@ -29,7 +29,9 @@ inline Frame Build(const fo3player::Player& player,const fo3pipdata::Location& l
   }
   std::unordered_map<uint32_t,bool> ignoresLocks;
   for(auto id:fo3pipdata::NavigationTargets(player,&ignoresLocks)){fo3pipdata::Point point;if(TargetPoint(player,location,id,point,ignoresLocks[id]))add(Kind::Quest,point);}
-  if(location.world&&state.waypoint.world==fo3pipdata::MapWorld(d,location.world)){
+  if(!location.world&&location.cell&&location.cell==state.waypoint.world)
+    add(Kind::Waypoint,state.waypoint.point);
+  if(location.world&&state.waypoint.world&&state.waypoint.world==fo3pipdata::MapWorld(d,location.world)){
     // Waypoints are stored in the root map's game coordinates.
     const auto here=fo3pipdata::WorldPoint(d,location.world,location.x,location.y);
     const auto& p=state.waypoint.point;const auto angle=Relative(p.x-here.x,p.y-here.y,bearing);

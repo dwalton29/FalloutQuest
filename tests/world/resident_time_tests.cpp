@@ -8,6 +8,8 @@ namespace {
 bool blocked=false,menuPaused=false,focusPaused=false;
 int64_t rawSteady=10000000000LL;
 bool Fo3GameplayBlocked(){return blocked||menuPaused||focusPaused;}
+bool wristOpen=false;
+bool Fo3PipboyFocus(){return wristOpen;}
 std::chrono::steady_clock::time_point Fo3ResidentRawSteadyNow() noexcept {
     return std::chrono::steady_clock::time_point{std::chrono::nanoseconds{rawSteady}};
 }
@@ -86,5 +88,13 @@ int main(){
     menuPaused=false;rawSteady+=1000000000LL;assert(now()==paused);
     blocked=true;focusPaused=false;rawSteady+=1000000000LL;assert(now()==paused);
     blocked=false;assert(now()==paused);rawSteady+=1000000000LL;assert(now()==paused+1000000000LL);
+    wristOpen=true;
+    const auto wristSteady=now(),wristXr=Fo3GameplayXrTime(5100600000000LL);
+    rawSteady+=60000000000LL;
+    assert(!Fo3GameplayBlocked()&&now()==wristSteady&&Fo3GameplayXrTime(5160600000000LL)==wristXr);
+    wristOpen=false;
+    assert(now()==wristSteady&&Fo3GameplayXrTime(5160600000000LL)==wristXr);
+    rawSteady+=10000000LL;
+    assert(now()==wristSteady+10000000LL&&Fo3GameplayXrTime(5160610000000LL)==wristXr+10000000LL);
     std::cout<<"Resident gameplay clock bridge tests passed\n";
 }

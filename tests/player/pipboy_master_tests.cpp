@@ -1,5 +1,6 @@
 // End-to-end checks against the player's own unmodified Fallout3.esm.
 #include "ui/pipboy/fo3-pipboy-state.h"
+#include "ui/interaction/fo3-compass-state.h"
 #include <cassert>
 #include <cstdio>
 #include <iostream>
@@ -48,10 +49,17 @@ int main(int argc,char** argv){
   pose.world=0x3c;
   assert(p.DropPipItem(stack(stim),2,pose));
   auto drop=p.Snapshot().worldWeapons.back().instance.id;
+  auto interior=std::find_if(c->pipboy.cellWorlds.begin(),c->pipboy.cellWorlds.end(),
+      [](const auto& entry){return entry.first&&!entry.second;});
+  assert(interior!=c->pipboy.cellWorlds.end()&&p.SetWaypoint(interior->first,10,40));
   auto path="/tmp/pipboy-"+std::to_string(getpid())+".fqps";
   assert(p.Save(path,error)&&p.Restore(path,error));
   std::remove(path.c_str());
   const auto& ui=p.Snapshot().pipboy;
+  assert(ui.waypoint.world==interior->first);
+  auto frame=fo3compass::Build(p,{interior->first,0,0,0,0},0);
+  assert(!frame.icons.empty()&&frame.icons.back().kind==fo3compass::Kind::Waypoint);
+  assert(p.SetWaypoint(0,0,0));
   assert(ui.hotkeys[4]==stim&&ui.light&&ui.itemsRepaired==1&&ui.stimpaksUsed==2);
   assert(p.PickupWorldWeapon(drop)&&p.ItemCount(stim)==count-2&&!p.PickupWorldWeapon(drop));
   assert(p.RestInBed(1)&&p.LegSpeed()==1);

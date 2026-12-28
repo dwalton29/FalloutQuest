@@ -298,7 +298,8 @@ void ActorImpact(fo3player::Player& p,uint32_t attacker,uint32_t target,
   if(!p.ApplyAttack(attacker,base,target,damage,part,provoke,targetInCombat))return;
   if(target==fo3player::PlayerRef){
     const float lost=hpBefore-p.Health();
-    const auto mult=p.Definitions().items.at(base).weapon.limbDamageMult;
+    const auto source=p.Definitions().items.find(base);
+    const float mult=source!=p.Definitions().items.end()?source->second.weapon.limbDamageMult:1.f;
     if(region)p.DamageLimb(region,lost,mult);
     else for(unsigned limb=1;limb<=6;++limb)p.DamageLimb(limb,lost/6.f,mult);
   }
