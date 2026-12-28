@@ -626,6 +626,40 @@ void HeadlessSceneSubmission() {
     std::cout<<"Context-free scene submission: CPU handles, named uniforms, queued state snapshots, native original material output and zero GLES driver calls passed\n";
 }
 
+void DistantMaterials() {
+    const float identity[]{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1},eye[]{0,0,2};
+    assert(fqvk::InitializeWorldProbe(reinterpret_cast<XrInstance>(uintptr_t(1)),1,64,64));
+    Scene(false);
+    auto& r=*fqvk::renderer;
+    // A sideways normal makes full shading red=.2 and mesh-normal shading red=.8.
+    const uint8_t sideways[]{255,128,128,0},hole[]{255,0,0,0};
+    fqvk::Texture(44,1,1,sideways);fqvk::Texture(45,1,1,hole);
+    Set(1,"uNoLighting",{0});Set(1,"uAmbientColor",{.2f,.2f,.2f});Set(1,"uSunlightColor",{.6f,.6f,.6f});
+    Set(1,"uNormalStrength",{1});
+    auto draw=[&](float weight) {
+        fqrender::DistantScope scope(weight);
+        Submit(1,9,GL_TRIANGLES,0,6,GL_UNSIGNED_INT,0,1);
+    };
+    for(float weight:{0.f,.5f,1.f}){
+        assert(fqvk::BeginWorldProbe(identity,identity,eye,eye));
+        fqgl::state.texture2d[0].Change(5);fqgl::state.texture2d[1].Change(44);
+        // Identical materials with different transition weights must not share stale uniforms.
+        draw(.25f);draw(weight);fqvk::EndWorldProbe();
+        const auto pixels=r.Readback();
+        for(int e=0;e<2;++e)Near(Pixel(pixels,e,32,32,0),.2f+.6f*weight);
+        assert(r.distantDraws==uint64_t(weight==1.f));
+        assert(r.transitionDraws==uint64_t(1+(weight==.5f)));
+    }
+    Set(1,"uAlphaTest",{1});Set(1,"uAlphaThreshold",{.5f});
+    assert(fqvk::BeginWorldProbe(identity,identity,eye,eye));
+    fqgl::state.texture2d[0].Change(45);draw(1.f);fqvk::EndWorldProbe();
+    const auto pixels=r.Readback();
+    for(int e=0;e<2;++e)Near(Pixel(pixels,e,32,32,0),0);
+    assert(r.distantDraws==1 && r.guardedDraws==1);
+    fqvk::ShutdownWorldProbe();
+    std::cout<<"Distant shading stereo, material reuse, transition and cutout passed\n";
+}
+
 void NativeLodMaterials() {
     const auto xr=reinterpret_cast<XrInstance>(uintptr_t(1));
     const float identity[]{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1},eye[]{0,0,2};
@@ -1214,7 +1248,7 @@ int main() {
     for(auto format:{VK_FORMAT_R8G8B8A8_UNORM,VK_FORMAT_B8G8R8A8_UNORM,VK_FORMAT_B8G8R8A8_SRGB})HdrPresentation(format,false);
     HdrPresentation(VK_FORMAT_R8G8B8A8_UNORM,true);
     BufferedOwnership();DirectPresentation();EarlyAcquireFailure();TimingCapacity();PerformanceCapture();
-    NativeLodMaterials();CompactNifParity();SolidMaterialParity();AsyncResources();HeadlessSceneSubmission();
+    DistantMaterials();NativeLodMaterials();CompactNifParity();SolidMaterialParity();AsyncResources();HeadlessSceneSubmission();
     GameplayPresentation(false);GameplayPresentation(true);
     for(bool asynchronous:{false,true}) {
     fqrender::nativeOnly=asynchronous;

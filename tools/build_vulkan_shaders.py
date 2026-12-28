@@ -126,6 +126,10 @@ def port(pair,kind="world"):
             if text.count(marker)!=1:
                 raise ValueError('Missing world specular guard')
             text=text.replace(marker,'layout(constant_id=6) '+marker)
+            tier='const int fqSceneryTier = 0;'
+            if text.count(tier)!=1:
+                raise ValueError('Missing world distance guard')
+            text=text.replace(tier,'layout(constant_id=7) '+tier)
         if stage==0 and kind=='world':
             # The native pipeline already distinguishes these vertex streams.
             # Let the driver eliminate unused inputs, palette fetches and matrix branches.

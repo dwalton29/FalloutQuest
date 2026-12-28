@@ -100,6 +100,18 @@ class VulkanShaders(unittest.TestCase):
                         costs.append(code.count('OpDot ') if stage=='vert' else code.count(' Pow '))
                     print(f'World {stage} full vs matte: {costs}',flush=True)
                     self.assertLess(costs[1],costs[0])
+                for stage,op in [('vert','OpDot '),('frag','OpImageSample')]:
+                    costs=[]
+                    for tier in (0,2):
+                        binary=out/f'distant-{tier}-{stage}.spv'
+                        subprocess.run(['spirv-opt','--set-spec-const-default-value',
+                            f'0:2 1:true 2:true 7:{tier}' if stage=='frag' else f'4:false 5:false 7:{tier}',
+                            '--freeze-spec-const','--fold-spec-const-op-composite','-O',
+                            str(out/f'world.{stage}.spv'),'-o',str(binary)],check=True)
+                        code=subprocess.check_output(['spirv-dis',str(binary)],text=True)
+                        costs.append(code.count(op))
+                    print(f'World {stage} full vs distant {op}: {costs}',flush=True)
+                    self.assertLess(costs[1],costs[0])
                 counts={}
                 for name,defaults in [('dynamic',[]),('unlit',['--set-spec-const-default-value','0:1 1:true 2:true'])]:
                     file=out/f'{name}-specialized.spv'

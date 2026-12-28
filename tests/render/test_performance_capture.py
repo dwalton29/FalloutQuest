@@ -58,6 +58,7 @@ class CaptureTests(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             summary.diagnostic_summary(sample)
         self.assertIn('1/2 gameplay frames', out.getvalue())
+        self.assertIn('7.5 distant draws, 450 distant corners, 2.0 transition draws',out.getvalue())
         self.assertIn('object 4294967297, ref 00001234, mesh 7', out.getvalue())
         self.assertEqual(float(rows[0]['gpuEyesUs']), 250)
         self.assertEqual(float(rows[0]['gpuEye0Us']), 100)

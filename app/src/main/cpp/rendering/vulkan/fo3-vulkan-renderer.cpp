@@ -102,6 +102,8 @@ constexpr uint32_t WorldOffset(const char* name,uint32_t width) {
     return UINT32_MAX;
 }
 constexpr auto surfaceStart=WorldOffset("uGlossiness",1);
+constexpr auto distantBlendOffset=WorldOffset("uDistantBlend",1);
+static_assert(distantBlendOffset!=UINT32_MAX && distantBlendOffset+sizeof(float)<=shaders::worldUniformSize);
 constexpr auto specularOffset=WorldOffset("uSpecularEnabled",1);
 constexpr auto scriptStart=WorldOffset("uScriptDiffuseRowU",4);
 static_assert(surfaceStart+sizeof(WorldMaterial::Surface)<=shaders::worldUniformSize);
@@ -178,27 +180,28 @@ void ConfigureDiscardGuards(ProgramData& p,const shaders::Program& shader) {
         if(!std::strcmp(shader.fields[i].name,guards[j]))p.discardOffsets[j]=shader.fields[i].offset;
 }
 struct PipelineKey {
+    uint32_t sceneryTier=0;
     uint32_t ui=0;bool matte=false,compact=false,strip=false,offscreen=false,swapchain=false,noDiscard=false,modal=false;
     uint32_t paintCount=0,lighting=0;bool noLocal=false,noEnvironment=false,foveated=false;
     uint32_t split=0; // 1 = separate world colour, 2 = shared world colour
     bool inlineActor=false,offset=false,water=false,sky=false,skinned=false,instanced=false,terrain=false,fused=false,depth=true,write=true,blend=false,cull=false,clockwise=false;
     uint32_t cullFace=GL_BACK,equation=GL_FUNC_ADD,equationA=GL_FUNC_ADD,stride=0,depthFunc=GL_LEQUAL,src=GL_ONE,dst=GL_ZERO,srcA=GL_ONE,dstA=GL_ZERO;
-    std::array<uint32_t,34> Words()const {return {{uint32_t(ui),uint32_t(strip),uint32_t(offscreen),uint32_t(swapchain),uint32_t(noDiscard),uint32_t(modal),uint32_t(paintCount),uint32_t(lighting),uint32_t(noLocal),uint32_t(noEnvironment),uint32_t(foveated),uint32_t(split),uint32_t(offset),uint32_t(water),uint32_t(sky),uint32_t(skinned),uint32_t(instanced),uint32_t(terrain),uint32_t(fused),uint32_t(depth),uint32_t(write),uint32_t(blend),uint32_t(cull),uint32_t(clockwise),uint32_t(cullFace),uint32_t(equation),uint32_t(equationA),(stride|(uint32_t(inlineActor)<<30)|(uint32_t(compact)<<31)),uint32_t(depthFunc),uint32_t(src),uint32_t(dst),uint32_t(srcA),uint32_t(dstA),uint32_t(matte)}};}
-    static PipelineKey FromWords(const std::array<uint32_t,34>& words){PipelineKey key;key.ui=words[0];key.strip=words[1];key.offscreen=words[2];key.swapchain=words[3];key.noDiscard=words[4];key.modal=words[5];key.paintCount=words[6];key.lighting=words[7];key.noLocal=words[8];key.noEnvironment=words[9];key.foveated=words[10];key.split=words[11];key.offset=words[12];key.water=words[13];key.sky=words[14];key.skinned=words[15];key.instanced=words[16];key.terrain=words[17];key.fused=words[18];key.depth=words[19];key.write=words[20];key.blend=words[21];key.cull=words[22];key.clockwise=words[23];key.cullFace=words[24];key.equation=words[25];key.equationA=words[26];key.inlineActor=(words[27]&(1u<<30))!=0;key.stride=words[27]&0x3fffffff;key.compact=(words[27]>>31)!=0;key.depthFunc=words[28];key.src=words[29];key.dst=words[30];key.srcA=words[31];key.dstA=words[32];key.matte=words[33];return key;}
+    std::array<uint32_t,35> Words()const {return {{uint32_t(ui),uint32_t(strip),uint32_t(offscreen),uint32_t(swapchain),uint32_t(noDiscard),uint32_t(modal),uint32_t(paintCount),uint32_t(lighting),uint32_t(noLocal),uint32_t(noEnvironment),uint32_t(foveated),uint32_t(split),uint32_t(offset),uint32_t(water),uint32_t(sky),uint32_t(skinned),uint32_t(instanced),uint32_t(terrain),uint32_t(fused),uint32_t(depth),uint32_t(write),uint32_t(blend),uint32_t(cull),uint32_t(clockwise),uint32_t(cullFace),uint32_t(equation),uint32_t(equationA),(stride|(uint32_t(inlineActor)<<30)|(uint32_t(compact)<<31)),uint32_t(depthFunc),uint32_t(src),uint32_t(dst),uint32_t(srcA),uint32_t(dstA),uint32_t(matte),sceneryTier}};}
+    static PipelineKey FromWords(const std::array<uint32_t,35>& words){PipelineKey key;key.ui=words[0];key.strip=words[1];key.offscreen=words[2];key.swapchain=words[3];key.noDiscard=words[4];key.modal=words[5];key.paintCount=words[6];key.lighting=words[7];key.noLocal=words[8];key.noEnvironment=words[9];key.foveated=words[10];key.split=words[11];key.offset=words[12];key.water=words[13];key.sky=words[14];key.skinned=words[15];key.instanced=words[16];key.terrain=words[17];key.fused=words[18];key.depth=words[19];key.write=words[20];key.blend=words[21];key.cull=words[22];key.clockwise=words[23];key.cullFace=words[24];key.equation=words[25];key.equationA=words[26];key.inlineActor=(words[27]&(1u<<30))!=0;key.stride=words[27]&0x3fffffff;key.compact=(words[27]>>31)!=0;key.depthFunc=words[28];key.src=words[29];key.dst=words[30];key.srcA=words[31];key.dstA=words[32];key.matte=words[33];key.sceneryTier=words[34];return key;}
     void Normalize(){
         if(!cull){clockwise=false;cullFace=GL_BACK;}
         if(!blend){src=srcA=GL_ONE;dst=dstA=GL_ZERO;equation=equationA=GL_FUNC_ADD;}
         if(!depth){write=false;depthFunc=GL_ALWAYS;}
     }
     bool operator==(const PipelineKey& k)const {
-        return matte==k.matte&&inlineActor==k.inlineActor&&compact==k.compact&&paintCount==k.paintCount&&lighting==k.lighting&&noLocal==k.noLocal&&noEnvironment==k.noEnvironment&&foveated==k.foveated&&split==k.split&&modal==k.modal&&noDiscard==k.noDiscard&&swapchain==k.swapchain&&offscreen==k.offscreen&&strip==k.strip&&ui==k.ui&&water==k.water&&offset==k.offset&&cullFace==k.cullFace&&equation==k.equation&&equationA==k.equationA&&sky==k.sky && skinned==k.skinned && instanced==k.instanced && terrain==k.terrain && fused==k.fused && depth==k.depth && write==k.write && blend==k.blend &&
+        return sceneryTier==k.sceneryTier&&matte==k.matte&&inlineActor==k.inlineActor&&compact==k.compact&&paintCount==k.paintCount&&lighting==k.lighting&&noLocal==k.noLocal&&noEnvironment==k.noEnvironment&&foveated==k.foveated&&split==k.split&&modal==k.modal&&noDiscard==k.noDiscard&&swapchain==k.swapchain&&offscreen==k.offscreen&&strip==k.strip&&ui==k.ui&&water==k.water&&offset==k.offset&&cullFace==k.cullFace&&equation==k.equation&&equationA==k.equationA&&sky==k.sky && skinned==k.skinned && instanced==k.instanced && terrain==k.terrain && fused==k.fused && depth==k.depth && write==k.write && blend==k.blend &&
             cull==k.cull && clockwise==k.clockwise && stride==k.stride && depthFunc==k.depthFunc &&
             src==k.src && dst==k.dst && srcA==k.srcA && dstA==k.dstA;
     }
 };
 struct PipelineHash {size_t operator()(const PipelineKey& k)const {
     size_t h=uint32_t(k.swapchain)*8191+uint32_t(k.offscreen)*4093+uint32_t(k.strip)*2017+k.ui*1009+uint32_t(k.water)*997+k.stride+uint32_t(k.instanced)*31+uint32_t(k.skinned)+uint32_t(k.sky)*101;for(auto v:{uint32_t(k.terrain),uint32_t(k.fused),uint32_t(k.depth),uint32_t(k.write),uint32_t(k.blend),
-        uint32_t(k.matte),uint32_t(k.inlineActor),uint32_t(k.compact),k.paintCount,k.lighting,uint32_t(k.noLocal),uint32_t(k.noEnvironment),uint32_t(k.foveated),uint32_t(k.split),uint32_t(k.modal),uint32_t(k.noDiscard),uint32_t(k.cull),uint32_t(k.clockwise),uint32_t(k.offset),k.cullFace,k.equation,k.equationA,k.depthFunc,k.src,k.dst,k.srcA,k.dstA}) { h=(h*16777619u)^v; }
+        k.sceneryTier,uint32_t(k.matte),uint32_t(k.inlineActor),uint32_t(k.compact),k.paintCount,k.lighting,uint32_t(k.noLocal),uint32_t(k.noEnvironment),uint32_t(k.foveated),uint32_t(k.split),uint32_t(k.modal),uint32_t(k.noDiscard),uint32_t(k.cull),uint32_t(k.clockwise),uint32_t(k.offset),k.cullFace,k.equation,k.equationA,k.depthFunc,k.src,k.dst,k.srcA,k.dstA}) { h=(h*16777619u)^v; }
     return h;
 }};
 VkBlendFactor Blend(uint32_t x) {
@@ -255,6 +258,7 @@ public:
     std::array<double,PassCount> passMs{};
     uint64_t submissionSerial=0;
     uint64_t uniformCalls=0,uniformUnchanged=0;
+    uint64_t distantDraws=0,distantCorners=0,transitionDraws=0;
     uint64_t materialPackets=0,materialHits=0,meshBindSkips=0,matteDraws=0;
     bool directMaterials=true,matteShaders=true;
     uint64_t queueCpuUs=0,drawCpuUs=0,reuseWaitUs=0,finishWaitUs=0,xrWaitUs=0,recordStarted=0,recordSpanUs=0;
@@ -921,6 +925,8 @@ public:
         __system_property_get("debug.falloutquest.direct_materials",visualProp);directMaterials=std::strcmp(visualProp,"0")!=0;
         __system_property_get("debug.falloutquest.matte_shaders",visualProp);matteShaders=std::strcmp(visualProp,"0")!=0;
         __system_property_get("debug.falloutquest.vulkan_generic_shaders",visualProp);genericShaders=std::atoi(visualProp)==1;
+        __system_property_get("debug.falloutquest.distant_shading",visualProp);
+        fqrender::distantShading=!genericShaders && std::strcmp(visualProp,"0")!=0;
 #endif
         VKLOG("FQVK VISUAL diagnosticMask=%u forceNoCull=%u rawSceneNoFilm=%u reverseFrontFace=%u originalAssets=1",visualDiagnostics,(visualDiagnostics&1u)?1u:0u,(visualDiagnostics&2u)?1u:0u,(visualDiagnostics&4u)?1u:0u);
         VKLOG("FQVK WORLD PROBE device=%s api=%u.%u multiview=1 fragmentDensityExtension=%d foveationEnabled=%d size=%ux%u stereo=2 presentation=unbound parity=INCOMPLETE",
@@ -985,13 +991,13 @@ public:
         std::array<VkPipelineShaderStageCreateInfo,2> stages{};
         for(int i=0;i<2;++i){stages[i].sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;stages[i].stage=i?VK_SHADER_STAGE_FRAGMENT_BIT:VK_SHADER_STAGE_VERTEX_BIT;stages[i].module=modules[kind][i];stages[i].pName="main";}
         if(key.noDiscard)stages[1].module=solidModules[key.fused?2:kind];
-        const VkBool32 vertexConstants[]{key.skinned,key.instanced,key.matte};
-        const VkSpecializationMapEntry vertexEntries[]{{4,0,4},{5,4,4},{6,8,4}};
-        const VkSpecializationInfo vertexSpecialization{3,vertexEntries,sizeof(vertexConstants),vertexConstants};
+        const uint32_t vertexConstants[]{uint32_t(key.skinned),uint32_t(key.instanced),uint32_t(key.matte),key.sceneryTier};
+        const VkSpecializationMapEntry vertexEntries[]{{4,0,4},{5,4,4},{6,8,4},{7,12,4}};
+        const VkSpecializationInfo vertexSpecialization{4,vertexEntries,sizeof(vertexConstants),vertexConstants};
         if(kind==0&&!genericShaders)stages[0].pSpecializationInfo=&vertexSpecialization;
-        const uint32_t materialConstants[]{key.lighting,uint32_t(key.noLocal),uint32_t(key.noEnvironment),key.paintCount,uint32_t(key.matte)};
-        const VkSpecializationMapEntry materialEntries[]{{0,0,4},{1,4,4},{2,8,4},{3,12,4},{6,16,4}};
-        const VkSpecializationInfo materialSpecialization{kind==0?5u:4u,materialEntries,sizeof(materialConstants),materialConstants};
+        const uint32_t materialConstants[]{key.lighting,uint32_t(key.noLocal),uint32_t(key.noEnvironment),key.paintCount,uint32_t(key.matte),key.sceneryTier};
+        const VkSpecializationMapEntry materialEntries[]{{0,0,4},{1,4,4},{2,8,4},{3,12,4},{6,16,4},{7,20,4}};
+        const VkSpecializationInfo materialSpecialization{kind==0?6u:4u,materialEntries,sizeof(materialConstants),materialConstants};
         if(kind<2||kind==TerrainFusionKind)stages[1].pSpecializationInfo=&materialSpecialization;
         if(key.split&&(kind<4||key.fused))stages[1].module=splitModules[key.fused?(key.noDiscard?7:6):kind==3?5:key.noDiscard?kind+3:kind];
         if(key.inlineActor){stages[0].module=actorVertex;stages[1].module=actorFragments[key.noDiscard];}
@@ -1215,6 +1221,14 @@ public:
             if(p.environmentOffset!=UINT32_MAX){float value;std::memcpy(&value,material.uniforms.data()+p.environmentOffset,4);key.noEnvironment=value<=.5f;}
             if(p.localOffset!=UINT32_MAX){int count;std::memcpy(&count,material.uniforms.data()+p.localOffset,4);key.noLocal=count<=0;}
         }
+        if(opaqueNif && fqrender::distantShading && !genericShaders && !skinned && !s.offset &&
+           key.lighting==2 && key.noEnvironment && draw.sceneryBlend>0.f) {
+            key.sceneryTier=draw.sceneryBlend>=1.f?2u:1u;
+            // The placement test excluded every active light sphere. Collapse
+            // irrelevant permutations of the distant shader.
+            key.noLocal=true;
+            if(key.sceneryTier==2)key.matte=false;
+        }
         if(fused&&p.paintOffset!=UINT32_MAX){int count;std::memcpy(&count,material.uniforms.data()+p.paintOffset,4);key.paintCount=uint32_t(std::clamp(count,0,3));}
         key.depth=s.depth;key.write=s.write;key.blend=s.blend;key.cull=s.cull;key.clockwise=s.clockwise;
         key.depthFunc=s.depthFunc;key.src=s.src;key.dst=s.dst;key.srcA=s.srcAlpha;key.dstA=s.dstAlpha;
@@ -1246,10 +1260,15 @@ public:
         }
         const size_t materialBytes=shaders::programs[kind].uniformSize;
         const size_t uniformBytes=materialBytes+(key.inlineActor?poseBytes:0);
-        const bool reuseUniform=run.previous && !key.inlineActor && !run.pipeline.inlineActor && run.previous->materialSlot==item.materialSlot;
+        const bool reuseUniform=run.previous && !key.inlineActor && !run.pipeline.inlineActor && run.previous->materialSlot==item.materialSlot &&
+            (key.sceneryTier!=1 || (run.pipeline.sceneryTier==1 && run.previous->command.sceneryBlend==draw.sceneryBlend));
         const size_t uploadBytes=reuseUniform?0:materialBytes+(key.inlineActor?192+(posed?0:64*prior->palette.size()):0);
         if(cursor+uploadBytes+instanceBytes>arena.size||draws>=8176){++skipped;++skipReasons[5];return;}
-        if(!reuseUniform)std::memcpy(static_cast<uint8_t*>(arena.mapped)+cursor,material.uniforms.data(),materialBytes);
+        if(!reuseUniform){
+            auto* dst=static_cast<uint8_t*>(arena.mapped)+cursor;
+            std::memcpy(dst,material.uniforms.data(),materialBytes);
+            if(key.sceneryTier==1)std::memcpy(dst+distantBlendOffset,&draw.sceneryBlend,sizeof(float));
+        }
         if(key.inlineActor){
             auto* pose=static_cast<uint8_t*>(arena.mapped)+cursor+materialBytes;
             std::memcpy(pose,history->PreviousFrame().viewProjection.data(),128);
@@ -1361,6 +1380,8 @@ public:
         else if(type){vkCmdDrawIndexed(command,count,instances,indexFirst,0,0);}
         else vkCmdDraw(command,count,instances,first,0);
         const uint64_t corners=uint64_t(detail.count?detail.count:count)*instances;
+        if(key.sceneryTier==2){++distantDraws;distantCorners+=corners;}
+        if(key.sceneryTier==1)++transitionDraws;
         if(draw.hasProbeBounds && opaqueNif && splitFrame && !worldDepthReady && !key.offset && !skinned && !key.ui &&
             !key.sky && !key.water && (s.depthFunc==GL_LESS || s.depthFunc==GL_LEQUAL)){
             fqprobe::Candidate candidate{};
@@ -1708,6 +1729,7 @@ public:
         }
         std::memcpy(stereo.mapped,data,sizeof(data));
         integratedActors.clear();
+        distantDraws=distantCorners=transitionDraws=0;
         savedCorners={};pendingCount=0;postDone=false;directOutput=false;snapshotReady=false;cursor=0;foveatedDraws=specializedDraws=0;solidDraws=guardedDraws=worldDraws=landDraws=fusedLandDraws=0;draws=vertices=skipped=0;skipReasons.fill(0);firstSkippedProgram=0;
         VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};bi.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         Check(vkBeginCommandBuffer(command,&bi),"begin frame");
@@ -1790,12 +1812,18 @@ public:
         if(passTiming||(!offscreen&&(frames-1)%120==0))VKLOG("FQVK GEOMETRY submission=%llu actualCorners=%llu savedScenery=%llu savedTerrain=%llu savedActors=%llu",
             (unsigned long long)sample.serial,(unsigned long long)vertices,(unsigned long long)savedCorners[0],
             (unsigned long long)savedCorners[1],(unsigned long long)savedCorners[2]);
+        if(!offscreen && (passTiming || (frames-1)%120==0))
+            VKLOG("FQVK DISTANT submission=%llu enabled=%d worldDraws=%llu transitionDraws=%llu farDraws=%llu farCorners=%llu",
+                (unsigned long long)sample.serial,fqrender::distantShading,(unsigned long long)worldDraws,
+                (unsigned long long)transitionDraws,(unsigned long long)distantDraws,(unsigned long long)distantCorners);
         sample.drawCount=draws;sample.vertexCount=vertices;sample.skipCount=skipped;sample.reasons=skipReasons;sample.firstSkip=firstSkippedProgram;
         sample.diagnostic=visualDiagnostics;sample.dropped=timingDropped;sample.offscreen=offscreen;sample.profile=passTiming;sample.supported=timestampSupported;
         sample.direct=directOutput&&!(visualDiagnostics&2u);sample.buffered=Buffered();sample.logFrame=!offscreen&&((frames-1)%120)==0;
         if(passTiming)sample.spans=gpuSpans;
         if(auto* frame=fqperf::capture.Find(captureId,captureFrame)){
             frame->vkActualCorners+=vertices;
+            frame->distantShadingEnabled=fqrender::distantShading;
+            frame->farDraws+=distantDraws;frame->farCorners+=distantCorners;frame->transitionDraws+=transitionDraws;
             for(size_t i=0;i<savedCorners.size();++i)frame->geometrySaved[i]+=savedCorners[i];
             ++frame->vkExpected;
             if(sample.profile)++frame->vkCpuTimed;

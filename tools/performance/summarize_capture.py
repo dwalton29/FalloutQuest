@@ -47,6 +47,12 @@ def diagnostic_summary(rows):
         print('No active gameplay frames. Keep the game focused and headset awake during capture.')
         return
     print('\nActive gameplay diagnosis (inclusive scopes; never add parent and child timings):')
+    if 'farDraws' in selected[0]:
+        enabled = sum(r['distantShadingEnabled']=='1' for r in selected)
+        print(f'Distant shading enabled on {enabled}/{len(selected)} gameplay frames. '
+              f'Mean per frame {statistics.mean(int(r["farDraws"]) for r in selected):.1f} distant draws, '
+              f'{statistics.mean(int(r["farCorners"]) for r in selected):.0f} distant corners, '
+              f'{statistics.mean(int(r["transitionDraws"]) for r in selected):.1f} transition draws.')
     cpu_pairs = [(float(r['workUs']), float(r['threadCpuUs'])) for r in selected
                  if float(r.get('threadCpuUs', -1)) >= 0 and float(r['workUs']) > 0]
     if cpu_pairs:

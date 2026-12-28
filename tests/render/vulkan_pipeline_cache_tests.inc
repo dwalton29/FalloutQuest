@@ -7,6 +7,9 @@ void PipelineCacheReuse(){
     auto& cold=*fqvk::renderer;assert(cold.pipelineCache);
     std::vector<fqvk::PipelineKey> keys;
     fqvk::PipelineKey world;world.stride=18;world.lighting=2;world.noLocal=true;world.noDiscard=true;keys.push_back(world);
+    for(unsigned tier:{1u,2u}){
+        auto distant=world;distant.noEnvironment=true;distant.sceneryTier=tier;keys.push_back(distant);
+    }
     auto terrain=world;terrain.terrain=true;terrain.stride=12;terrain.lighting=0;keys.push_back(terrain);
     for(uint32_t paints=1;paints<=3;++paints){auto fused=terrain;fused.fused=true;fused.stride=15;fused.paintCount=paints;keys.push_back(fused);}
     for(const auto& key:keys){assert(cold.PrewarmCompatible(key));assert(fqvk::PipelineKey::FromWords(key.Words())==key);cold.Pipeline(key);}

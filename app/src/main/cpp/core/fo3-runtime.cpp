@@ -1,4 +1,5 @@
 #include <future>
+#include "rendering/distant-shading.h"
 #include "rendering/mesh/fo3-actor-effect-addons.h"
 #include "player/fo3-player-presentation.h"
 #include "player/fo3-player-death.h"
@@ -1525,6 +1526,7 @@ GLuint CreateQ6HProgram() {
         out highp vec3 vSp17LightEncodedQ1540;
         // Vulkan specialises this constant only for exact zero specular weight.
         const bool fqMatte = false;
+        const int fqSceneryTier = 0;
         out highp vec3 vSp17HalfQ1630;
         out vec3 vTangent;
         out vec3 vBitangent;
@@ -1574,39 +1576,43 @@ GLuint CreateQ6HProgram() {
                 q2017Transform * vec4(actorPosition, 1.0);
             mat3 q2016Basis = mat3(q2017Transform);
             vec3 q2016Normal = normalize(q2016Basis * actorNormal);
-            vec3 q2016Tangent = normalize(q2016Basis * actorTangent);
-            vec3 q2016Bitangent = normalize(q2016Basis * actorBitangent);
             vNormal = q2016Normal;
-            vTangent = q2016Tangent;
-            vBitangent = q2016Bitangent;
             vUv = aUv;
-            // SLS1011.vso: LightData is dotted with the authored T/B/N rows in
-            // the vertex stage, then encoded for interpolation to the pixel stage.
-            vec3 q1540LightData = normalize(uSunDirectionVertexQ1540);
-            vec3 q1540LightTangent = vec3(
-                dot(q2016Tangent, q1540LightData),
-                dot(q2016Bitangent, q1540LightData),
-                dot(q2016Normal, q1540LightData));
-            // PC SLS vertex shader: dp3 T/B/N then rsq-normalize before oT1.
-            float q1610LightLen2 = dot(q1540LightTangent, q1540LightTangent);
-            vSp17LightEncodedQ1540 = q1540LightTangent *
-                inversesqrt(max(q1610LightLen2, 1.0e-12));
-
-            // PC SLS: normalize(EyePosition - vertex), add LightData, normalize,
-            // project the half vector into T/B/N, then normalize before oT3.
-            if (fqMatte) {
-                vSp17HalfQ1630 = vec3(0.0);
+            if (fqSceneryTier == 2) {
+                vTangent = vBitangent = vSp17LightEncodedQ1540 = vSp17HalfQ1630 = vec3(0.0);
             } else {
-                vec3 q1630ViewWorld =
-                    normalize(uEyePositionVertexQ1630 - q2016WorldPosition.xyz);
-                vec3 q1630HalfWorld = normalize(q1630ViewWorld + q1540LightData);
-                vec3 q1630HalfTangent = vec3(
-                    dot(q2016Tangent, q1630HalfWorld),
-                    dot(q2016Bitangent, q1630HalfWorld),
-                    dot(q2016Normal, q1630HalfWorld));
-                float q1630HalfLen2 = dot(q1630HalfTangent, q1630HalfTangent);
-                vSp17HalfQ1630 = q1630HalfTangent *
-                    inversesqrt(max(q1630HalfLen2, 1.0e-12));
+                vec3 q2016Tangent = normalize(q2016Basis * actorTangent);
+                vec3 q2016Bitangent = normalize(q2016Basis * actorBitangent);
+                vTangent = q2016Tangent;
+                vBitangent = q2016Bitangent;
+                // SLS1011.vso: LightData is dotted with the authored T/B/N rows in
+                // the vertex stage, then encoded for interpolation to the pixel stage.
+                vec3 q1540LightData = normalize(uSunDirectionVertexQ1540);
+                vec3 q1540LightTangent = vec3(
+                    dot(q2016Tangent, q1540LightData),
+                    dot(q2016Bitangent, q1540LightData),
+                    dot(q2016Normal, q1540LightData));
+                // PC SLS vertex shader: dp3 T/B/N then rsq-normalize before oT1.
+                float q1610LightLen2 = dot(q1540LightTangent, q1540LightTangent);
+                vSp17LightEncodedQ1540 = q1540LightTangent *
+                    inversesqrt(max(q1610LightLen2, 1.0e-12));
+
+                // PC SLS: normalize(EyePosition - vertex), add LightData, normalize,
+                // project the half vector into T/B/N, then normalize before oT3.
+                if (fqMatte) {
+                    vSp17HalfQ1630 = vec3(0.0);
+                } else {
+                    vec3 q1630ViewWorld =
+                        normalize(uEyePositionVertexQ1630 - q2016WorldPosition.xyz);
+                    vec3 q1630HalfWorld = normalize(q1630ViewWorld + q1540LightData);
+                    vec3 q1630HalfTangent = vec3(
+                        dot(q2016Tangent, q1630HalfWorld),
+                        dot(q2016Bitangent, q1630HalfWorld),
+                        dot(q2016Normal, q1630HalfWorld));
+                    float q1630HalfLen2 = dot(q1630HalfTangent, q1630HalfTangent);
+                    vSp17HalfQ1630 = q1630HalfTangent *
+                        inversesqrt(max(q1630HalfLen2, 1.0e-12));
+                }
             }
             vPosition = q2016WorldPosition.xyz;
             vColor = aColor;
@@ -1633,6 +1639,7 @@ GLuint CreateQ6HProgram() {
         in highp vec3 vSp17LightEncodedQ1540;
         // Vulkan specialises this constant only for exact zero specular weight.
         const bool fqMatte = false;
+        const int fqSceneryTier = 0;
         in highp vec3 vSp17HalfQ1630;
         in vec4 vColor;
         in vec4 vShadowCoord;
@@ -1708,6 +1715,7 @@ GLuint CreateQ6HProgram() {
         uniform highp vec4 uWeaponHeadClearance;
         uniform vec4 uScriptDiffuseRowU;
         uniform vec4 uScriptDiffuseRowV;
+        uniform float uDistantBlend;
         void main() {
             if (uWaterReflectionClipEnabledQ2090 > 0.5 &&
                 vPosition.y < uWaterReflectionPlaneYQ2090) {
@@ -1774,144 +1782,157 @@ GLuint CreateQ6HProgram() {
                 fragColor = vec4(uFastMaterial > 1.5 ? mix(baseColor, uFogColor, vFogFactorQ1532) : baseColor, alpha);
                 return;
             }
-            vec4 normalGloss = texture(uNormalGloss, vUv);
-            vec3 tangentNormal = normalGloss.rgb * 2.0 - 1.0;
-            tangentNormal.xy *= uNormalStrength;
-            tangentNormal = normalize(tangentNormal);
-            // Q11.3: no tangent-space Y inversion; UVs are no longer double-flipped.
-
-            vec3 N = normalize(vNormal);
-            vec3 T = normalize(vTangent - N * dot(N, vTangent));
-            vec3 B = normalize(vBitangent - N * dot(N, vBitangent));
-            vec3 mappedNormal = normalize(mat3(T, B, N) * tangentNormal);
-
-            // Q20.5 SP17 environment pass. The supplied Megaton NIFs bind
-            // slot 4 as EnvironmentCubeMap and slot 5 as CustomEnvMask.
-            // PC SLS2057 computes 2*dot(N,V)*N - V, samples the cube, then
-            // multiplies by the custom mask, Toggles.z (NIF env scale),
-            // optional vertex colour, and vertex fog visibility.
-            if (uEnvironmentPassQ2050 > 0.5) {
-                // SP17 SLS2050.vso scales the authored tangent and bitangent
-                // by exactly 0.1 before ObjToCubeSpace, while leaving the normal
-                // at full strength. Reconstruct the same reflection normal here:
-                // normal-map X/Y perturbation is therefore one tenth of Z.
-                vec3 q2050ReflectionNormal = normalize(
-                    T * (tangentNormal.x * 0.1) +
-                    B * (tangentNormal.y * 0.1) +
-                    N * tangentNormal.z);
-                vec3 q2050SurfaceToEye = normalize(uEyePosition - vPosition);
-                vec3 q2050ReflectionScene =
-                    reflect(-q2050SurfaceToEye, q2050ReflectionNormal);
-
-                // Gamebryo -> OpenXR is (x,z,-y); invert that bridge for the
-                // authored Fallout cubemap coordinate domain.
-                vec3 q2050ReflectionGame = vec3(
-                    q2050ReflectionScene.x,
-                    -q2050ReflectionScene.z,
-                    q2050ReflectionScene.y);
-
-                vec3 q2050Cube =
-                    texture(uEnvironmentCubeQ2050, q2050ReflectionGame).rgb;
-                float q2050Mask = uEnvironmentCustomMaskQ2050 > 0.5
-                    ? texture(uEnvironmentMaskQ2050, vUv).r
-                    : normalGloss.a;
-                q2050Mask *= uEnvironmentScaleQ2050;
-
-                vec3 q2050Env = q2050Cube * q2050Mask;
-                q2050Env *= mix(vec3(1.0), vColor.rgb, uUseVertexColor);
-                q2050Env *= q2021FadeAlpha;
-                float q2050FogVisibility = 1.0 - vFogFactorQ1532;
-                q2050Env *= q2050FogVisibility;
-
-                // PC c1.w is an additional per-object environment fade. Its
-                // source has not yet been recovered, so Q20.5 leaves that
-                // scalar neutral rather than inventing a distance formula.
-                fragColor = vec4(max(q2050Env, vec3(0.0)), 1.0);
-                return;
+            // Only static, exterior, lit draws beyond all local lights qualify.
+            // Keep the shared alpha/clip, emission and fog paths on both sides.
+            vec3 lit;
+            vec3 farDiffuse = vec3(0.0);
+            if (fqSceneryTier != 0) {
+                float diffuse = clamp(dot(vNormal, normalize(uSunDirection)), 0.0, 1.0);
+                farDiffuse = baseColor * max(uAmbientColor + uSunlightColor * diffuse, vec3(0.0));
             }
+            if (fqSceneryTier == 2) {
+                lit = farDiffuse;
+            } else {
+                vec4 normalGloss = texture(uNormalGloss, vUv);
+                vec3 tangentNormal = normalGloss.rgb * 2.0 - 1.0;
+                tangentNormal.xy *= uNormalStrength;
+                tangentNormal = normalize(tangentNormal);
+                // Q11.3: no tangent-space Y inversion; UVs are no longer double-flipped.
 
-            vec3 lightDirection = normalize(uSunDirection);
-            float q1540QuestLambert = max(dot(mappedNormal, lightDirection), 0.0);
+                vec3 N = normalize(vNormal);
+                vec3 T = normalize(vTangent - N * dot(N, vTangent));
+                vec3 B = normalize(vBitangent - N * dot(N, vBitangent));
+                vec3 mappedNormal = normalize(mat3(T, B, N) * tangentNormal);
 
-            vec3 q1540Sp17Normal = normalize(normalGloss.rgb * 2.0 - 1.0);
-            vec3 q1540Sp17Light = vSp17LightEncodedQ1540;
-            // PC SLS pixel shader: dp3 + saturate. The interpolated light is
-            // intentionally not renormalized in the pixel stage.
-            float q1540Sp17Lambert =
-                clamp(dot(q1540Sp17Normal, q1540Sp17Light), 0.0, 1.0);
+                // Q20.5 SP17 environment pass. The supplied Megaton NIFs bind
+                // slot 4 as EnvironmentCubeMap and slot 5 as CustomEnvMask.
+                // PC SLS2057 computes 2*dot(N,V)*N - V, samples the cube, then
+                // multiplies by the custom mask, Toggles.z (NIF env scale),
+                // optional vertex colour, and vertex fog visibility.
+                if (uEnvironmentPassQ2050 > 0.5) {
+                    // SP17 SLS2050.vso scales the authored tangent and bitangent
+                    // by exactly 0.1 before ObjToCubeSpace, while leaving the normal
+                    // at full strength. Reconstruct the same reflection normal here:
+                    // normal-map X/Y perturbation is therefore one tenth of Z.
+                    vec3 q2050ReflectionNormal = normalize(
+                        T * (tangentNormal.x * 0.1) +
+                        B * (tangentNormal.y * 0.1) +
+                        N * tangentNormal.z);
+                    vec3 q2050SurfaceToEye = normalize(uEyePosition - vPosition);
+                    vec3 q2050ReflectionScene =
+                        reflect(-q2050SurfaceToEye, q2050ReflectionNormal);
 
-            // Q15.6: Q15.4 tangent A/B retired; LEFT X is render-stage only.
-            // Q15.11: PC SP17 diffuse is NormalMap dot tangent-space LightData.
-            float lambert = uInteriorMode != 0 ? q1540QuestLambert : q1540Sp17Lambert;
-            // Q15.13: instruction-for-instruction SP17 specular structure from
-            // the captured Megaton shader. No synthetic 0.32 attenuation and no
-            // material RGB multiplier exist in this PC permutation.
-            float q1630Exponent = clamp(uGlossiness, 0.0, 128.0);
-            vec3 q1630SpecularRgb = vec3(0.0);
-            if (!fqMatte) {
-                vec3 q1630Sp17Half = normalize(vSp17HalfQ1630);
-                float q1630RawNdotL = dot(q1540Sp17Normal, q1540Sp17Light);
-                float q1630NdotH = clamp(dot(q1540Sp17Normal, q1630Sp17Half), 0.0, 1.0);
-                float q1630SpecBase = normalGloss.a * pow(q1630NdotH, q1630Exponent);
-                float q1630SpecLow = q1630SpecBase * clamp(q1630RawNdotL + 0.5, 0.0, 1.0);
-                float q1630Spec = q1630RawNdotL <= 0.2 ? q1630SpecLow : q1630SpecBase;
-                q1630SpecularRgb = clamp(uSunlightColor * q1630Spec, 0.0, 1.0)
-                                      * uSpecularEnabled
-                                      * (1.0 - uTerrainLodModeQ2024);
-            }
-            float q1050SunVisibility = Q1050ShadowVisibility(vShadowCoord, mappedNormal, lightDirection);
-            vec3 q1630Sp17Lighting = max(
-                uAmbientColor + uSunlightColor * lambert, vec3(0.0));
+                    // Gamebryo -> OpenXR is (x,z,-y); invert that bridge for the
+                    // authored Fallout cubemap coordinate domain.
+                    vec3 q2050ReflectionGame = vec3(
+                        q2050ReflectionScene.x,
+                        -q2050ReflectionScene.z,
+                        q2050ReflectionScene.y);
 
-            // Original SLS2003/2006: landscape-LOD normals are in game
-            // world axes, not this mesh's tangent frame. Decode without a
-            // second normalization; clamp the combined ambient + signed sun
-            // contribution, rather than clamping Lambert before ambient.
-            if (uTerrainLodModeQ2024 > 0.5) {
-                vec3 lodNormal = normalGloss.rgb * 2.0 - 1.0;
-                vec3 lodLight = vec3(lightDirection.x, -lightDirection.z, lightDirection.y);
-                q1630Sp17Lighting = max(uAmbientColor + uSunlightColor * dot(lodNormal,lodLight), vec3(0.0));
-            }
+                    vec3 q2050Cube =
+                        texture(uEnvironmentCubeQ2050, q2050ReflectionGame).rgb;
+                    float q2050Mask = uEnvironmentCustomMaskQ2050 > 0.5
+                        ? texture(uEnvironmentMaskQ2050, vUv).r
+                        : normalGloss.a;
+                    q2050Mask *= uEnvironmentScaleQ2050;
 
-            if (!fqMatte && uInteriorMode != 0) {
-                vec3 H = normalize(lightDirection + normalize(uEyePosition-vPosition));
-                float ndl = dot(mappedNormal,lightDirection);
-                float sp = normalGloss.a * pow(max(dot(mappedNormal,H),0.0),q1630Exponent);
-                if (ndl <= 0.2) sp *= clamp(ndl+0.5,0.0,1.0);
-                q1630SpecularRgb = clamp(uSunlightColor*sp,0.0,1.0)*uSpecularEnabled;
-            }
-            vec3 q1470WorldDiffuse = baseColor * q1630Sp17Lighting;
-            if(uPipScreenGain<0.0) {
-                bvec3 low=lessThanEqual(baseColor,vec3(0.04045));
-                baseColor=mix(pow((baseColor+vec3(0.055))/1.055,vec3(2.4)),baseColor/12.92,low);
-            } else baseColor *= uPipScreenGain;
-            vec3 lit = uNoLighting > 0.5
-                ? baseColor
-                : q1470WorldDiffuse + q1630SpecularRgb;
-            for (int i = 0; i < 8; ++i) {
-                if (uNoLighting > 0.5 ||
-                    uTerrainLodModeQ2024 > 0.5 ||
-                    i >= uLocalLightCount) break;
-                vec3 toLight = uLocalLightPosRadius[i].xyz - vPosition;
-                float distanceToLight = length(toLight);
-                float radius = max(uLocalLightPosRadius[i].w, 0.001);
-                if (distanceToLight >= radius) continue;
-                vec3 L = toLight / max(distanceToLight, 0.001);
-                float localLambert = max(dot(mappedNormal, L), 0.0);
-                float edge = clamp(1.0 - distanceToLight / radius, 0.0, 1.0);
-                // FO3 SP17 SLS2034/2096: subtract saturated squared normalized distance.
-                float attenuation = uInteriorMode != 0
-                    ? clamp(1.0 - dot(toLight,toLight)/(radius*radius),0.0,1.0)
-                    : pow(edge, max(uLocalLightColorFalloff[i].w, 0.25));
-                vec3 localColor = uLocalLightColorFalloff[i].rgb;
-                lit += baseColor * localColor * localLambert * attenuation;
+                    vec3 q2050Env = q2050Cube * q2050Mask;
+                    q2050Env *= mix(vec3(1.0), vColor.rgb, uUseVertexColor);
+                    q2050Env *= q2021FadeAlpha;
+                    float q2050FogVisibility = 1.0 - vFogFactorQ1532;
+                    q2050Env *= q2050FogVisibility;
+
+                    // PC c1.w is an additional per-object environment fade. Its
+                    // source has not yet been recovered, so Q20.5 leaves that
+                    // scalar neutral rather than inventing a distance formula.
+                    fragColor = vec4(max(q2050Env, vec3(0.0)), 1.0);
+                    return;
+                }
+
+                vec3 lightDirection = normalize(uSunDirection);
+                float q1540QuestLambert = max(dot(mappedNormal, lightDirection), 0.0);
+
+                vec3 q1540Sp17Normal = normalize(normalGloss.rgb * 2.0 - 1.0);
+                vec3 q1540Sp17Light = vSp17LightEncodedQ1540;
+                // PC SLS pixel shader: dp3 + saturate. The interpolated light is
+                // intentionally not renormalized in the pixel stage.
+                float q1540Sp17Lambert =
+                    clamp(dot(q1540Sp17Normal, q1540Sp17Light), 0.0, 1.0);
+
+                // Q15.6: Q15.4 tangent A/B retired; LEFT X is render-stage only.
+                // Q15.11: PC SP17 diffuse is NormalMap dot tangent-space LightData.
+                float lambert = uInteriorMode != 0 ? q1540QuestLambert : q1540Sp17Lambert;
+                // Q15.13: instruction-for-instruction SP17 specular structure from
+                // the captured Megaton shader. No synthetic 0.32 attenuation and no
+                // material RGB multiplier exist in this PC permutation.
+                float q1630Exponent = clamp(uGlossiness, 0.0, 128.0);
+                vec3 q1630SpecularRgb = vec3(0.0);
+                if (!fqMatte) {
+                    vec3 q1630Sp17Half = normalize(vSp17HalfQ1630);
+                    float q1630RawNdotL = dot(q1540Sp17Normal, q1540Sp17Light);
+                    float q1630NdotH = clamp(dot(q1540Sp17Normal, q1630Sp17Half), 0.0, 1.0);
+                    float q1630SpecBase = normalGloss.a * pow(q1630NdotH, q1630Exponent);
+                    float q1630SpecLow = q1630SpecBase * clamp(q1630RawNdotL + 0.5, 0.0, 1.0);
+                    float q1630Spec = q1630RawNdotL <= 0.2 ? q1630SpecLow : q1630SpecBase;
+                    q1630SpecularRgb = clamp(uSunlightColor * q1630Spec, 0.0, 1.0)
+                                          * uSpecularEnabled
+                                          * (1.0 - uTerrainLodModeQ2024);
+                }
+                float q1050SunVisibility = Q1050ShadowVisibility(vShadowCoord, mappedNormal, lightDirection);
+                vec3 q1630Sp17Lighting = max(
+                    uAmbientColor + uSunlightColor * lambert, vec3(0.0));
+
+                // Original SLS2003/2006: landscape-LOD normals are in game
+                // world axes, not this mesh's tangent frame. Decode without a
+                // second normalization; clamp the combined ambient + signed sun
+                // contribution, rather than clamping Lambert before ambient.
+                if (uTerrainLodModeQ2024 > 0.5) {
+                    vec3 lodNormal = normalGloss.rgb * 2.0 - 1.0;
+                    vec3 lodLight = vec3(lightDirection.x, -lightDirection.z, lightDirection.y);
+                    q1630Sp17Lighting = max(uAmbientColor + uSunlightColor * dot(lodNormal,lodLight), vec3(0.0));
+                }
+
                 if (!fqMatte && uInteriorMode != 0) {
-                    vec3 H = normalize(L + normalize(uEyePosition-vPosition));
-                    float ndl = dot(mappedNormal,L);
+                    vec3 H = normalize(lightDirection + normalize(uEyePosition-vPosition));
+                    float ndl = dot(mappedNormal,lightDirection);
                     float sp = normalGloss.a * pow(max(dot(mappedNormal,H),0.0),q1630Exponent);
                     if (ndl <= 0.2) sp *= clamp(ndl+0.5,0.0,1.0);
-                    lit += localColor * sp * attenuation * uSpecularEnabled;
+                    q1630SpecularRgb = clamp(uSunlightColor*sp,0.0,1.0)*uSpecularEnabled;
                 }
+                vec3 q1470WorldDiffuse = baseColor * q1630Sp17Lighting;
+                if(uPipScreenGain<0.0) {
+                    bvec3 low=lessThanEqual(baseColor,vec3(0.04045));
+                    baseColor=mix(pow((baseColor+vec3(0.055))/1.055,vec3(2.4)),baseColor/12.92,low);
+                } else baseColor *= uPipScreenGain;
+                lit = uNoLighting > 0.5
+                    ? baseColor
+                    : q1470WorldDiffuse + q1630SpecularRgb;
+                for (int i = 0; i < 8; ++i) {
+                    if (uNoLighting > 0.5 ||
+                        uTerrainLodModeQ2024 > 0.5 ||
+                        i >= uLocalLightCount) break;
+                    vec3 toLight = uLocalLightPosRadius[i].xyz - vPosition;
+                    float distanceToLight = length(toLight);
+                    float radius = max(uLocalLightPosRadius[i].w, 0.001);
+                    if (distanceToLight >= radius) continue;
+                    vec3 L = toLight / max(distanceToLight, 0.001);
+                    float localLambert = max(dot(mappedNormal, L), 0.0);
+                    float edge = clamp(1.0 - distanceToLight / radius, 0.0, 1.0);
+                    // FO3 SP17 SLS2034/2096: subtract saturated squared normalized distance.
+                    float attenuation = uInteriorMode != 0
+                        ? clamp(1.0 - dot(toLight,toLight)/(radius*radius),0.0,1.0)
+                        : pow(edge, max(uLocalLightColorFalloff[i].w, 0.25));
+                    vec3 localColor = uLocalLightColorFalloff[i].rgb;
+                    lit += baseColor * localColor * localLambert * attenuation;
+                    if (!fqMatte && uInteriorMode != 0) {
+                        vec3 H = normalize(L + normalize(uEyePosition-vPosition));
+                        float ndl = dot(mappedNormal,L);
+                        float sp = normalGloss.a * pow(max(dot(mappedNormal,H),0.0),q1630Exponent);
+                        if (ndl <= 0.2) sp *= clamp(ndl+0.5,0.0,1.0);
+                        lit += localColor * sp * attenuation * uSpecularEnabled;
+                    }
+                }
+                if (fqSceneryTier == 1) lit = mix(lit, farDiffuse, uDistantBlend);
             }
             if (uExternalEmittanceEnabledQ1380 > 0.5) {
                 vec3 externalMaskQ1380 = uGlowEnabled > 0.5
@@ -7941,6 +7962,12 @@ bool Q241Hidden(const GpuObject& object);
 GLuint gFo3AppearanceTexture=0;
 uint32_t gFo3AppearanceScreenRef=0;
 #ifdef FQ_ENABLE_VULKAN
+float SceneryShadingBlend(const GpuObject& o) {
+    if(!fqrender::distantShading || !gExteriorStreamingActiveQ1890 || gFo3Environment.interior ||
+       gWaterReflectionPassQ2090 || !fqdetail::DistantStatic(o))return 0.f;
+    return fqdetail::DistantBlend({o.minX,o.maxX,o.minY,o.maxY,o.minZ,o.maxZ},
+        gQ210Head,gFo3SelectedLightPosRadius,gFo3SelectedLightCount);
+}
 int SceneryGeometryTier(const GpuObject& object) {
     // These bounds belong to the placement, including when it shares its owner's VAO.
     const float d=fqdetail::Distance(gQ210Head,object.minX,object.maxX,object.minY,object.maxY,object.minZ,object.maxZ);
@@ -7989,6 +8016,8 @@ void DrawSceneObject(const GpuObject& object, bool environmentPassQ2050 = false,
             if(unsigned(frame.sceneryProbePhase)==object.sceneryProbeGroup)return;
         }
     }
+    fqrender::DistantScope shading((environmentPassQ2050 || headClearance) ? 0.f :
+        (gInstancedDrawActiveQ2016 ? fqrender::distantBlend : SceneryShadingBlend(object)));
     const int detailTier=(object.q230NpcActor||gInstancedDrawActiveQ2016)?fqrender::detailTier:SceneryGeometryTier(object);
     fqrender::DetailScope detailDraw(object.q210PlayerBody||object.physicalWeapon||object.scriptAnimated||
         object.q2400SwingDoor||object.q220LooseObject||object.alphaBlend||
@@ -8297,6 +8326,7 @@ struct Q2017InstanceBatch {
     int detailTier=2;
     questrender::Bounds probeBounds{};
     bool hasProbeBounds=false;
+    float sceneryBlend=0.f;
 };
 
 // Frame-local pointers are valid only until the next scene preparation boundary.
@@ -8408,6 +8438,7 @@ void DrawInstanceBatch(const Q2017FrameBatches& cache,const Q2017InstanceBatch& 
     gInstancedDrawActiveQ2016 = true;
 #ifdef FQ_ENABLE_VULKAN
     fqrender::DetailScope detailGroup(batch.detailTier);
+    fqrender::DistantScope shading(batch.sceneryBlend);
     fqvk::instanceMatrices=cache.matrices.data()+batch.matrixBaseFloat;
     fqvk::instanceMatrixCount=batch.count;
 #endif
@@ -8516,6 +8547,7 @@ void Q2017RenderOpaqueDetailedInstanced() {
             bool probe=fqperf::capture.recording && fqperf::capture.serial%64==4 && !gWaterReflectionPassQ2090;
             questrender::Bounds bounds{};
             int detailTier=2;
+            float sceneryBlend=fqrender::distantShading?1.f:0.f;
             bool reflectiveBatch=!gWaterReflectionPassQ2090 && representative->environmentEnabledQ2050 &&
                 representative->zBufferWriteQ1200 && !representative->alphaTest;
             const GpuObject* onlyValid = nullptr;
@@ -8534,6 +8566,8 @@ void Q2017RenderOpaqueDetailedInstanced() {
                                       target->q2017RelativeMatrix+16);
 #ifdef FQ_ENABLE_VULKAN
                 detailTier=std::min(detailTier,SceneryGeometryTier(*target));
+                // One shared shader per draw. Any nearby or ineligible member protects the batch.
+                if(sceneryBlend>0.f)sceneryBlend=std::min(sceneryBlend,SceneryShadingBlend(*target));
 #endif
                 reflectiveBatch=reflectiveBatch && target->environmentEnabledQ2050 && target->scriptVisible &&
                     !target->geneScreen && !target->pipScreen && target->realEnvironmentMask==representative->realEnvironmentMask &&
@@ -8560,7 +8594,7 @@ void Q2017RenderOpaqueDetailedInstanced() {
                     for(size_t i=first;i<end;++i)
                         cache.reflectiveBatchByObject[cache.candidates[i]-gObjects.data()]=int(cache.batches.size());
                 }
-                cache.batches.push_back({representative, matrixStart, static_cast<GLsizei>(validCount),detailTier,bounds,probe});
+                cache.batches.push_back({representative, matrixStart, static_cast<GLsizei>(validCount),detailTier,bounds,probe,sceneryBlend});
                 cache.instancedObjects += validCount;
                 cache.largestBatch = std::max(cache.largestBatch, validCount);
             }

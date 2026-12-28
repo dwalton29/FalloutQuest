@@ -44,6 +44,13 @@ struct DetailScope {
     explicit DetailScope(int tier):previous(detailTier){detailTier=tier;}
     ~DetailScope(){detailTier=previous;}
 };
+inline bool distantShading=true;
+inline float distantBlend=0.f;
+struct DistantScope {
+    float prior=distantBlend;
+    explicit DistantScope(float blend){distantBlend=blend;}
+    ~DistantScope(){distantBlend=prior;}
+};
 inline uint64_t actorMotionIdentity=0;
 // Set only while recording a sampled main-scene scenery draw.
 inline const questrender::Bounds* probeBounds=nullptr;
@@ -53,6 +60,7 @@ struct ProbeBoundsScope {
     ~ProbeBoundsScope(){probeBounds=previous;}
 };
 struct DrawCommand {
+    float sceneryBlend=fqrender::distantBlend;
     bool hasProbeBounds=probeBounds!=nullptr;
     questrender::Bounds bounds=probeBounds?*probeBounds:questrender::Bounds{};
     uint64_t actorMotion=fqrender::actorMotionIdentity;
