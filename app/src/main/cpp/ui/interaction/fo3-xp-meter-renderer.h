@@ -165,7 +165,7 @@ inline void Render(const float* mvp){
     glUniform1i(hud.texLoc,0);glBindVertexArray(s.vao);
     glActiveTexture(GL_TEXTURE0);
     const float alpha=fo3notify::Notifications().Alpha();
-    glUniform4f(hud.tintLoc,fo3uicolor::Main[0],fo3uicolor::Main[1],fo3uicolor::Main[2],alpha);
+    glUniform4f(hud.tintLoc,fo3uicolor::Hud()[0],fo3uicolor::Hud()[1],fo3uicolor::Hud()[2],fqsettings::Alpha()*(alpha));
     glBindTexture(GL_TEXTURE_2D,s.bracket);
     glDrawArrays(GL_TRIANGLES,s.bracketFirst,s.bracketCount);
     glBindTexture(GL_TEXTURE_2D,s.pointer);

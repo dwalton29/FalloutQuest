@@ -115,6 +115,13 @@ static void ManualSlots(const fo3player::Catalog& c){
   assert(menu.View().heading=="Quit to the main menu?" && menu.View().choices[1]=="No");
   menu.Confirm();assert(menu.page==Menu::Page::Root&&menu.request==Menu::Request::None);
   menu.Confirm();menu.Move(-1);menu.Confirm();assert(menu.request==Menu::Request::Quit);
+  for(int i:{6,7}){
+    menu.Close();menu.Open(player);menu.selected=i;menu.Confirm();
+    assert(menu.page==Menu::Page::PassTime&&menu.duration==1);
+    menu.Adjust(-1);assert(menu.duration==24&&menu.request==Menu::Request::None);
+    menu.Move(1);menu.Confirm();
+    assert(menu.request==(i==6?Menu::Request::Wait:Menu::Request::Rest));
+  }
   menu.Close();fqpreview::Queue({});
   DIR* dir=opendir(root);assert(dir);
   while(auto* entry=readdir(dir))if(entry->d_name[0]!='.')
@@ -168,9 +175,13 @@ int main(int argc,char** argv){
   Action setting=Action::None;
   m.settingsAction=[&](Action a){setting=a;};
   assert(m.View().paused && m.View().page==Screen::Settings);
-  m.Confirm();m.Adjust(-1);assert(setting==Action::Volume&&m.View().volume[0]==.95f);
-  m.Back();m.Move(-1);m.Confirm();assert(setting==Action::Recenter);
-  m.Move(-1);m.Confirm();assert(m.View().page==Screen::VrSettings&&m.View().Count()==5);
+  m.Confirm();assert(m.View().page==Screen::Gameplay);
+  m.Move(1);m.Confirm();assert(setting==Action::Preferences&&!fqsettings::options[fqsettings::Rest]);
+  m.Confirm();m.Back();m.Move(1);m.Confirm();assert(m.View().page==Screen::Display);
+  m.Adjust(-1);assert(fqsettings::options[fqsettings::Brightness]==15);m.Adjust(1);m.Back();
+  m.Move(1);m.Confirm();m.Adjust(-1);assert(setting==Action::Volume&&m.View().volume[0]==.95f);
+  m.Back();m.Move(-1);m.Move(-1);m.Move(-1);m.Confirm();assert(setting==Action::Recenter);
+  m.Move(-1);m.Confirm();assert(m.View().page==Screen::VrSettings&&m.View().Count()==8);
   m.Adjust(1);assert(height.adjustment==.01f&&savedHeight.adjustment==.01f&&heightSaves==1);
   m.files.selected=1;m.Confirm();assert(height.standing==1.57f&&savedHeight.standing==1.57f);
   m.files.selected=2;m.Confirm();assert(!height.physicalCrouch);

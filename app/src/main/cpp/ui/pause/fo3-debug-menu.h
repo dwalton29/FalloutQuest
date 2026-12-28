@@ -15,9 +15,9 @@ inline std::string Time(float hour){char b[16];const int m=int(hour*60+.001f)%14
 // persistence; no highlighted row ever changes canonical player state.
 class Menu {
 public:
-  enum class Page { Root,Files,ConfirmFile,ConfirmQuit,Result,Settings,Debug,Time,XP,Categories,Items,Hex,Item,Points,Perks,Perk,Special,Quests,Quest };
+  enum class Page { Root,PassTime,Files,ConfirmFile,ConfirmQuit,Result,Settings,Debug,Time,XP,Categories,Items,Hex,Item,Points,Perks,Perk,Special,Quests,Quest };
   fo3dialogue::Panel panel;
-  enum class Request { None,Save,Load,Quit };
+  enum class Request { None,Save,Load,Quit,Wait,Rest };
   Request request=Request::None;
   // Keep file selection and its screenshot metadata intact during a prompt.
   fo3title::Model files, presentation;
@@ -29,6 +29,8 @@ public:
     if(a!=fo3title::Model::Action::None && settingsAction)settingsAction(a);
   }
   std::function<std::vector<fo3title::Save>()> listFiles;
+  bool resting=false;
+  int duration=1;
   bool canSave=true;
   Page page=Page::Root;
   void Browse(bool save){
@@ -81,7 +83,14 @@ public:
           const auto it=player.Definitions().strings.find(key);
           add(it==player.Definitions().strings.end()?std::string(key+1):it->second);
         }
-        add("Debug");
+        add("Debug");add("Wait");add("Rest");
+        break;
+      case Page::PassTime:
+        panel.title=resting?"Rest":"Wait";
+        panel.subtitle="Current time "+Time(state.gameHour);
+        add(std::to_string(duration)+(duration==1?" hour":" hours")+"  ("+Time(std::fmod(state.gameHour+duration,24.f))+")");
+        add(resting?"Rest":"Wait");
+        add("Cancel");
         break;
       case Page::Files:
         panel.title=files.saving?"Save":"Load";
@@ -178,7 +187,8 @@ public:
     selected=size_t((int(selected)+direction+int(panel.choices.size()))%int(panel.choices.size()));Refresh();}
   void Adjust(int direction){
     if(page==Page::Settings){ApplySetting(files.Adjust(direction));return;}
-    if(page==Page::Time&&selected<2){int& v=selected?minute:hour;const int max=selected?60:24;v=(v+direction+max)%max;}
+    if(page==Page::PassTime&&selected==0)duration=(duration-1+direction+24)%24+1;
+    else if(page==Page::Time&&selected<2){int& v=selected?minute:hour;const int max=selected?60:24;v=(v+direction+max)%max;}
     else if(page==Page::Hex&&selected<8){const int shift=int(7-selected)*4;const auto digit=((hex>>shift)+direction)&15u;hex=(hex&~(15u<<shift))|(digit<<shift);}
     else if(page==Page::Points&&selected==0)points=std::clamp(points+direction,0,1000);
     else if(page==Page::Special&&selected<7)special[selected]=uint8_t(std::clamp(int(special[selected])+direction,1,10));
@@ -207,6 +217,12 @@ public:
         else if(index==3)Go(Page::Settings);
         else if(index==4)ConfirmPrompt(Page::ConfirmQuit);
         else if(index==5)Go(Page::Debug);
+        else if(index==6||index==7){duration=1;resting=index==7;Go(Page::PassTime);}
+        break;
+      case Page::PassTime:
+        if(index==0)Adjust(1);
+        else if(index==1)request=resting?Request::Rest:Request::Wait;
+        else Back();
         break;
       case Page::Files:
         if(files.selected>=files.saves.size())break;
@@ -263,6 +279,7 @@ public:
     }return changed;
   }
   void Back(){switch(page){
+    case Page::PassTime:Go(Page::Root);selected=resting?7:6;Refresh();break;
     case Page::Files:case Page::Result:case Page::ConfirmQuit:{
       const auto index=page==Page::ConfirmQuit?4:files.saving?1:2;
       Go(Page::Root);selected=index;Refresh();break;}

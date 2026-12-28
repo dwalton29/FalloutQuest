@@ -122,12 +122,12 @@ inline void RenderBar(const float* mvp,const std::array<float,3>& center,
   glBufferSubData(GL_ARRAY_BUFFER,0,count*sizeof(vertices[0]),vertices.data());
   fo3hudassets::UploadVertices(s.vao,vertices.data(),count);
   glBindTexture(GL_TEXTURE_2D,bracket.texture);
-  glUniform4f(hud.tintLoc,fo3uicolor::Main[0],fo3uicolor::Main[1],fo3uicolor::Main[2],
-              alpha*(style==Style::Player ? 1.f : kMeterAlpha));
+  glUniform4f(hud.tintLoc,fo3uicolor::Hud()[0],fo3uicolor::Hud()[1],fo3uicolor::Hud()[2],
+              fqsettings::Alpha()*(alpha*(style==Style::Player ? 1.f : kMeterAlpha)));
   glDrawArrays(GL_TRIANGLES,0,6);
   if(count>6){
     glBindTexture(GL_TEXTURE_2D,s.tick.texture);
-    glUniform4f(hud.tintLoc,fo3uicolor::Main[0],fo3uicolor::Main[1],fo3uicolor::Main[2],alpha*kMeterAlpha);
+    glUniform4f(hud.tintLoc,fo3uicolor::Hud()[0],fo3uicolor::Hud()[1],fo3uicolor::Hud()[2],fqsettings::Alpha()*(alpha*kMeterAlpha));
     glDrawArrays(GL_TRIANGLES,6,static_cast<GLsizei>(count-6));
   }
 }

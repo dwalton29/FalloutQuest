@@ -473,6 +473,7 @@ inline bool Pipboy(fo3pip::Menu &menu, const fo3player::Player &p,
   auto &doc = PipDocument(int(menu.tab));
   if (!doc.Ensure(paths[int(menu.tab)]))
     return false;
+  doc.surface.pipboy=true;
   const bool animatedRadio = menu.tab == fo3pip::Tab::Data && menu.page == 4;
   uint64_t radioKey = fo3pip::PresentationRevision(p) ^
                       uint64_t(menu.selected << 8) ^
@@ -721,11 +722,11 @@ inline bool Pipboy(fo3pip::Menu &menu, const fo3player::Player &p,
   return true;
 }
 inline void Conversation(const float *mvp, const fo3dialogue::Panel &panel,
-                         const fo3player::Player &p) {
+                         const fo3player::Player &p,bool subtitles=true) {
   auto &doc = DialogueDocument();
   if (!doc.Ensure("menus\\dialog\\dialog_menu.xml", 1280, 1024))
     return;
-  const auto key = PanelKey(panel);
+  const auto key = PanelKey(panel) ^ (uint64_t(subtitles)<<63);
   if (doc.revision != key || doc.selection != panel.selected) {
     doc.Begin(p);
     auto &l = doc.layout;
@@ -735,7 +736,7 @@ inline void Conversation(const float *mvp, const fo3dialogue::Panel &panel,
     l.Set("DM_SpeakerText", "x", l.width * .5);
     l.Set("DM_SpeakerText", "justify", 1.);
     l.Set("DM_SpeakerNameLabel", "string", panel.title);
-    l.Set("DM_SpeakerText", "string", panel.subtitle);
+    l.Set("DM_SpeakerText", "string", subtitles?panel.subtitle:std::string{});
     std::vector<Row> rows;
     for (const auto &choice : panel.choices)
       rows.push_back({choice, "", false, false});

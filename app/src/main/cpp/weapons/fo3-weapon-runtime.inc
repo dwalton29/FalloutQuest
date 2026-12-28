@@ -243,6 +243,8 @@ void Zones(){
   const int thigh=fo3anim::FindBone(gVrSkeleton,"Bip01 R Thigh"),pelvis=fo3anim::FindBone(gVrSkeleton,"Bip01 Pelvis");
   if(thigh<0||pelvis<0)return;
   hip=fo3weapon::Hip(VrPoint(Q211TransformPoint(gQ210PlayerRoot,VrSkeletonPoint(thigh))),body);
+  if(fqsettings::options[fqsettings::Seated])
+    hip.center=hip.center+fo3vr::Rotate(body,{0,.20f,-.06f});
   const auto shoulder=gShoulderZone.ready?V{gShoulderZone.shoulder[0],gShoulderZone.shoulder[1],gShoulderZone.shoulder[2]}:
     VrPoint(Q211TransformPoint(gQ210PlayerRoot,RuntimePoint(gVrArms[1].shoulder)));
   back=fo3weapon::Back(shoulder,body);
@@ -313,7 +315,7 @@ void Detonate(fo3player::Player& player,uint32_t explosion,uint32_t attacker,uin
     if(target==direct)damage+=contactDamage;
     if(damage<=0)return;
     if(target==attacker && target==fo3player::PlayerRef)
-      player.DamageHealth(damage*(1-player.DamageResistance(target)/100.f));
+      player.DamageHealth(damage*fqsettings::DamageScale(false,true)*(1-player.DamageResistance(target)/100.f));
     else ActorImpact(player,attacker,target,weapon,damage,target==direct?region:0,source);
   };
   for(auto& actor:gQ230NpcActors){

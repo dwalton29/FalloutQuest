@@ -44,12 +44,48 @@ void LeavePauseForScene() {
     supportAnchor_.ready=false;
     death_={};
 }
+bool NearAvailableBed(const fo3player::Player& player)const{
+    const auto& scene=gPlayerSeat.scene;
+    if(!scene || !scene->reservations)return false;
+    for(const auto& slot:scene->slots){
+        if(!slot.sleep || !slot.reference)continue;
+        const auto& p=slot.placement;
+        if(std::hypot(p.x-pausePose_.x,p.y-pausePose_.y,p.z-pausePose_.z)>140.f ||
+           scene->reservations->owners.count(fo3furniture::ReservationKey(slot.reference,slot.seat)) ||
+           !IsFo3ReferenceEnabled(player,slot.reference))continue;
+        const auto owner=player.ResolveOwnership(slot.reference);
+        if(owner.known && owner.permitted)return true;
+    }
+    return false;
+}
 void ApplyPauseRequest() {
     auto& pause=gFo3PauseMenu;
     using Request=fo3debug::Menu::Request;
     const auto action=pause.request;
     pause.request=Request::None;
     if(!Fo3PauseMutationAllowed() || Fo3PlayerDead())return;
+    if(action==Request::Wait || action==Request::Rest){
+        const bool rest=action==Request::Rest;
+        if(!CanSaveHere() || !pausePose_.valid || Fo3PlayerInCombat()){
+            pause.Result("You cannot wait or rest right now.");return;
+        }
+        auto& player=gPlayerSession->player;
+        if(rest && !NearAvailableBed(player)){
+            pause.Result("Stand beside an available bed to rest.");return;
+        }
+        if(pause.duration<1 || pause.duration>24 || !player.AdvanceGameHours(pause.duration)){
+            pause.Result("Could not advance time.");return;
+        }
+        if(rest)player.RestoreHealth(player.MaxHealth());
+        const bool save=fqsettings::options[rest?fqsettings::Rest:fqsettings::Wait];
+        const bool saved=save && WriteFo3Checkpoint(pausePose_);
+        pause.Close();
+        gFo3PauseOpen=false;
+        gFo3PauseNeutral=false;
+        fo3notify::Notifications().Enqueue(save?(saved?"Autosave successful.":"Autosave failed."):
+                                            (rest?"Rest complete.":"Wait complete."));
+        return;
+    }
     if(action==Request::Quit){
         if(!QuiesceFo3ResidentForSceneChange()){pause.Result("World still busy. Try again.");return;}
         LeavePauseForScene();

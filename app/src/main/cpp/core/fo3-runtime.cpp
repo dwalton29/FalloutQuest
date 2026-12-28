@@ -4758,19 +4758,26 @@ static fqpreview::Details Fo3SaveDetails(const fo3title::Pose& arrival) {
 
 // Called once at successful scene publication. Capture the destination directly
 // because the headset still has the outgoing pose until the next player reset.
+bool WriteFo3Checkpoint(const fo3title::Pose& arrival);
 void SaveFo3Arrival(const Fo3CellTransitionRequestQ74& request) {
+    if(!fqsettings::SaveArrival(request.fastTravel))return;
     if(!gSceneLoad.active || !IsFo3LoadingVisible() || !gSceneReady ||
        gSceneLoad.deathReload || gSceneLoad.manualReload || (gSceneLoad.boot && !gFo3StartupNew) ||
        request.preserveView || !request.valid || !request.cellFormId ||
        !gPlayerSession || gPlayerSession->saveBlocked || Fo3PlayerDead() || Fo3ResidentFrameBlocked()) return;
     if(!std::isfinite(request.x) || !std::isfinite(request.y) ||
        !std::isfinite(request.z) || !std::isfinite(request.rz)) return;
-    fqframehitch::Operation saveTiming("player-save",[](const char* name,uint64_t us){Q6H_LOGI("Q284 SLOW OP name=%s us=%llu",name,(unsigned long long)us);});
-    FlushFo3PlayerState();
     const fo3title::Pose arrival{request.cellFormId,request.worldspaceFormId,
         request.x,request.y,request.z,request.rz,true};
+    WriteFo3Checkpoint(arrival);
+}
+bool WriteFo3Checkpoint(const fo3title::Pose& arrival){
+    if(!arrival.valid || !arrival.cell || !gPlayerSession || gPlayerSession->saveBlocked ||
+       Fo3PlayerDead() || Fo3ResidentFrameBlocked())return false;
+    fqframehitch::Operation saveTiming("player-save",[](const char* name,uint64_t us){Q6H_LOGI("Q284 SLOW OP name=%s us=%llu",name,(unsigned long long)us);});
+    FlushFo3PlayerState();
     std::string error;
-    if(gFo3CheckpointPath.empty() || fo3slots::Checkpoint(gFo3CheckpointPath)!=gFo3CheckpointPath)return;
+    if(gFo3CheckpointPath.empty() || fo3slots::Checkpoint(gFo3CheckpointPath)!=gFo3CheckpointPath)return false;
     const auto previous=gPlayerSession->savePath;
     if(previous!=gFo3CheckpointPath){
         gPlayerSession->savePath=gFo3CheckpointPath;
@@ -4791,7 +4798,9 @@ void SaveFo3Arrival(const Fo3CellTransitionRequestQ74& request) {
         if(fo3title::SaveIdentity(path,d.id) && fqpreview::Commit(path,".preview",d))
             fqpreview::Queue({path,d,gSceneLoad.generation});
         else Q6H_LOGE("PLAYER CHECKPOINT preview metadata unavailable");
+        return true;
     }
+    return false;
 }
 void FlushFo3DeferredPlayerState() {
     if(gFo3WeaponSyncPending&&!Fo3ResidentFrameBlocked())FlushFo3PlayerState();
@@ -15044,6 +15053,7 @@ GLint q1280BrightnessLocation = -1;
 GLint q1280TintColorLocation = -1;
 GLint q1280TintValueLocation = -1;
 GLint scriptFadeLocation=-1,scriptTintLocation=-1,scriptGradeLocation=-1,scriptBlurLocation=-1;
+GLint gammaLocation=-1,turnVignetteLocation=-1;
 GLint q1280InteriorModeLocation = -1;
 GLint q1280BloomRadiusLocation = -1;
 GLint q1280BloomScaleLocation = -1;
@@ -15662,6 +15672,8 @@ bool Q1280EnsurePostProgram() {
         uniform vec4 uScriptTint;
         uniform vec3 uScriptGrade;
         uniform float uScriptBlur;
+        uniform float uDisplayGamma;
+        uniform float uTurnVignette;
         uniform int uInteriorMode;
         uniform float uBloomRadius;
         uniform float uBloomScale;
@@ -15771,7 +15783,7 @@ bool Q1280EnsurePostProgram() {
             // Apply this AFTER the X8R8G8B8 quantisation, matching the PC's
             // scanout order rather than treating gamma as another film grade.
             vec3 q204fPcPresentedCode =
-                pow(q204fPcBackbufferCode, vec3(0.76));
+                pow(q204fPcBackbufferCode, vec3(uDisplayGamma>0.0?uDisplayGamma:0.76));
 
             // PC: X8R8G8B8 + D3DRS_SRGBWRITEENABLE=0 stores the shader
             // numeric value directly. The hardware gamma ramp then maps that
@@ -15780,6 +15792,8 @@ bool Q1280EnsurePostProgram() {
             // gamma-ramp PC display code* to linear before submission. The
             // compositor presentation transfer then lands on the same code.
             colour = Q1340SrgbToLinear(q204fPcPresentedCode);
+            if(uTurnVignette>0.0)
+                colour *= 1.0-uTurnVignette*smoothstep(.25,.50,length(vUv-vec2(.5)));
             fragColor = vec4(max(colour, vec3(0.0)), 1.0);
         }
     )";
@@ -15822,6 +15836,8 @@ bool Q1280EnsurePostProgram() {
     scriptFadeLocation=glGetUniformLocation(q1280PostProgram,"uScriptFade");
     scriptTintLocation=glGetUniformLocation(q1280PostProgram,"uScriptTint");
     scriptGradeLocation=glGetUniformLocation(q1280PostProgram,"uScriptGrade");
+    gammaLocation=glGetUniformLocation(q1280PostProgram,"uDisplayGamma");
+    turnVignetteLocation=glGetUniformLocation(q1280PostProgram,"uTurnVignette");
     scriptBlurLocation=glGetUniformLocation(q1280PostProgram,"uScriptBlur");
     q1280InteriorModeLocation = glGetUniformLocation(q1280PostProgram, "uInteriorMode");
     q1280BloomRadiusLocation = glGetUniformLocation(q1280PostProgram, "uBloomRadius");
@@ -16087,6 +16103,8 @@ void Q1280CompositeEyePostQ1280(GLuint swapchainFbo, GLsizei width, GLsizei heig
     glUniform4fv(scriptTintLocation,1,scriptImage.tint.data());
     glUniform3f(scriptGradeLocation,scriptImage.saturation,scriptImage.brightness,scriptImage.contrast);
     glUniform1f(scriptBlurLocation,scriptImage.blur);
+    glUniform1f(gammaLocation,fqsettings::Gamma());
+    glUniform1f(turnVignetteLocation,fqsettings::vignette);
     glUniform1i(q1280InteriorModeLocation, gFo3Environment.interior ? 1 : 0);
     glUniform1f(q1520TargetLumLocation, gFo3Environment.interior
         ? (image.valid ? image.hdrTargetLum : 1.0f) : 1.2f);
@@ -16120,6 +16138,8 @@ void Q1280CompositeEyePostQ1280(GLuint swapchainFbo, GLsizei width, GLsizei heig
     std::copy(scriptImage.tint.begin(),scriptImage.tint.end(),nativePost.scriptTint);
     nativePost.scriptGrade[0]=scriptImage.saturation;nativePost.scriptGrade[1]=scriptImage.brightness;nativePost.scriptGrade[2]=scriptImage.contrast;
     nativePost.scriptBlur=scriptImage.blur;
+    nativePost.displayGamma=fqsettings::Gamma();
+    nativePost.turnVignette=fqsettings::vignette;
     nativePost.interior=gFo3Environment.interior?1:0;nativePost.flags=flags;
     nativePost.saturation=image.valid?image.cinematicSaturation:1.0f;
     nativePost.contrastAvg=image.valid?image.cinematicContrastAvgLum:.5f;

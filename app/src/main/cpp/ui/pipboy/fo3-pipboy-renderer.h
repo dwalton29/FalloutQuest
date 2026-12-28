@@ -169,7 +169,7 @@ inline void Draw(GLuint texture, float alpha = 1, bool untinted = false, bool da
     return;
   }
   glBindTexture(GL_TEXTURE_2D, texture);
-  glUniform4f(r.tint, dark?0:untinted ? 1 : fo3uicolor::Main[0], dark?0:1, dark?0:untinted ? 1 : fo3uicolor::Main[2],
+  glUniform4f(r.tint, dark?0:untinted ? 1 : fo3uicolor::Pip()[0], dark?0:untinted ? 1 : fo3uicolor::Pip()[1], dark?0:untinted ? 1 : fo3uicolor::Pip()[2],
               alpha);
   glBufferSubData(GL_ARRAY_BUFFER, 0,
                   r.vertices.size() * sizeof(fo3hudassets::Vertex),

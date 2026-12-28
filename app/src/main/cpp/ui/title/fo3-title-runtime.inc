@@ -1,7 +1,10 @@
 namespace {
 void ApplyMenuSetting(fo3title::Model& model,fo3title::Model::Action action) {
   using A=fo3title::Model::Action;
-  if (action == A::Volume) {
+  if(action == A::Preferences) {
+    if(!fqsettings::options.Save(fo3title::SaveRoot))
+      model.feedback="Could not save settings.";
+  } else if (action == A::Volume) {
     gFo3Title.volume=model.volume;
     fo3audio::Volumes(gFo3Title.volume);
     if (!fo3title::WriteVolumes(gFo3Title, fo3title::SaveRoot))
@@ -50,6 +53,7 @@ void InitializeFo3Title() {
   gFo3TitleInitialized = true;
   gFo3Title.saves = fo3title::Saves(fo3title::SaveRoot);
   BeginLegacyTitles();
+  fqsettings::options.Load(fo3title::SaveRoot);
   fo3title::ReadVolumes(gFo3Title, fo3title::SaveRoot);
   fo3audio::Volumes(gFo3Title.volume);
   auto path =

@@ -25,6 +25,7 @@ struct Fo3CellTransitionRequestQ74 {
     double travelHours=0; // Applied only at successful scene publication.
     bool valid = false;
     bool preserveView = false; // Rebuild current resources without a player arrival/reset.
+    bool fastTravel = false;
 };
 
 // CPU-only entry points: no terrain teardown or collision-policy mutation.

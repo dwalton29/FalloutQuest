@@ -31,7 +31,7 @@ inline void Prepare(const fo3player::Player& p,fo3sneak::Indicator indicator){
  PrepareLabel(p.IsSneaking(),original==p.Definitions().strings.end()?fo3sneak::Label(unsigned(indicator)):original->second);
 }
 inline void Render(const float* mvp){auto& s=Get();if(!s.ready||!s.active||!mvp)return;auto& font=fo3hudrenderer::State();fo3hudrenderer::CachedStateGuard guard;
- glDisable(GL_DEPTH_TEST);glDepthMask(GL_FALSE);glDisable(GL_CULL_FACE);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glUseProgram(font.program);glUniformMatrix4fv(font.mvpLoc,1,GL_FALSE,mvp);glUniform4f(font.tintLoc,fo3uicolor::Main[0],fo3uicolor::Main[1],fo3uicolor::Main[2],1);glUniform1i(font.texLoc,0);glActiveTexture(GL_TEXTURE0);glBindVertexArray(s.vao);
+ glDisable(GL_DEPTH_TEST);glDepthMask(GL_FALSE);glDisable(GL_CULL_FACE);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glUseProgram(font.program);glUniformMatrix4fv(font.mvpLoc,1,GL_FALSE,mvp);glUniform4f(font.tintLoc,fo3uicolor::Hud()[0],fo3uicolor::Hud()[1],fo3uicolor::Hud()[2],fqsettings::Alpha()*(1));glUniform1i(font.texLoc,0);glActiveTexture(GL_TEXTURE0);glBindVertexArray(s.vao);
  glBindTexture(GL_TEXTURE_2D,s.bracket.texture);glDrawArrays(GL_TRIANGLES,0,6);glBindTexture(GL_TEXTURE_2D,font.fontTexture);glDrawArrays(GL_TRIANGLES,6,s.count-6);
 }
 inline void Shutdown(){auto& s=Get();if(s.vao)glDeleteVertexArrays(1,&s.vao);if(s.vbo)glDeleteBuffers(1,&s.vbo);if(s.bracket.ownsTexture&&s.bracket.texture)glDeleteTextures(1,&s.bracket.texture);s={};}

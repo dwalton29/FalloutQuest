@@ -75,7 +75,7 @@ void UpdateWaistStimpak(fo3player::Player& player,bool modal){
   const int pelvis=fo3anim::FindBone(gVrSkeleton,"Bip01 Pelvis");
   const auto toScene=[](V p){return VrPoint(Q211TransformPoint(gQ210PlayerRoot,RuntimePoint(p)));};
   const V waist=toScene(VrPoint(VrSkeletonPoint(pelvis)));
-  const V belt=waist+fo3vr::Rotate(pouch.body,{0,-.015f,-.16f});
+  const V belt=waist+fo3vr::Rotate(pouch.body,fqsettings::options[fqsettings::Seated]?V{0,.165f,-.22f}:V{0,-.015f,-.16f});
   if(stim.hand>=0&&(!gWeaponPalmValid[stim.hand]||gQ217FingerGrip[stim.hand]<=.25f))stim.Reset();
   if(stim.hand<0){
     for(int side=0;side<2;++side){

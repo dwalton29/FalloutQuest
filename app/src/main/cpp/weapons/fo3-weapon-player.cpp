@@ -1,3 +1,4 @@
+#include "../fo3-settings.h"
 #include "player/fo3-actor-values.h"
 #include "npc/fo3-npc-combat.h"
 #include "player/fo3-player-state.h"
@@ -610,6 +611,7 @@ bool Player::ApplyAttack(uint32_t attacker,uint32_t base,uint32_t target,float d
   if(attacker==target||weapon==catalog_->items.end()||!weapon->second.weapon.valid||health<=0||!std::isfinite(damage)||damage<=0)return false;
   if(attacker!=0x14&&ActorHealth(attacker)<0)return false;
   if((target!=PlayerRef&&ActorGhost(target))||(Essential(target)&&!state_.actors.count(target)))return false;
+  damage*=fqsettings::DamageScale(attacker==PlayerRef,target==PlayerRef);
   damage*=(1-DamageResistance(target)/100)*(part?part->damageMult:1.f);
   const float applied=std::min(damage,health);
   if(applied<=0)return false;

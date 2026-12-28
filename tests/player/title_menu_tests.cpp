@@ -59,6 +59,44 @@ static void Persistence() {
   char pattern[] = "/tmp/fq-title-XXXXXX";
   const char *root = mkdtemp(pattern);
   assert(root);
+  {
+    using namespace fqsettings;
+    assert(options[Rest] && options[Wait] && options[Travel]);
+    assert(!options[General] && options[Dialogue] && std::abs(Gamma()-.76f)<.0001f);
+    assert(SaveArrival(true) && SaveArrival(false));
+    options.Adjust(Travel,-1);
+    assert(!SaveArrival(true) && SaveArrival(false));
+    for(int i=0;i<Count;++i)if(i!=Travel)options.Adjust(Key(i),-1);
+    assert(options.Save(root));
+    Preferences restored;
+    assert(restored.Load(root) && restored.values==options.values);
+    const std::string cfg=std::string(root)+"/menu-settings.cfg";
+    std::ofstream(cfg)<<"FQMENU 1 2 1 0 1 16 10 8 0 1 0 1 1 0";
+    assert(!restored.Load(root) && restored.values==options.values);
+    unlink(cfg.c_str());
+    options=Preferences{};
+    assert(DamageScale(true,false)==1 && DamageScale(false,true)==1);
+    options.Adjust(Difficulty,1);
+    assert(DamageScale(true,false)==.75f && DamageScale(false,true)==1.5f);
+    assert(DamageScale(false,false)==1);
+    bool latch=false;
+    options.Adjust(Turning,-1);
+    for(int i=1;i<=3;++i){
+      assert(std::abs(TurnDelta(1,.01f,false,latch)+.2617994f*i)<1e-5f);
+      assert(TurnDelta(1,.01f,false,latch)==0);
+      TurnDelta(0,.01f,false,latch);
+      options.Adjust(Turning,1);
+    }
+    assert(TurnDelta(1,.01f,true,latch)==0 && TurnDelta(1,.01f,false,latch)==0);
+    TurnDelta(0,.01f,false,latch);
+    float angle=0;
+    for(int i=0;i<100;++i)angle+=TurnDelta(-1,.01f,false,latch);
+    assert(std::abs(angle-1.5707963f)<.0001f && vignette>.99f);
+    options.Adjust(Vignette,1);
+    for(int i=0;i<30;++i)TurnDelta(-1,.01f,false,latch);
+    assert(!vignette);
+    options=Preferences{};
+  }
   auto save = std::string(root) + "/player-state.fqps";
   {
     std::ofstream f(save, std::ios::binary);
@@ -175,8 +213,11 @@ static void Original(const char *path) {
   };
   Model m;
   m.saves = {{"a.fqps", "Current game", 1}};
+  fo3vrheight::Settings height;
+  m.vr.vrSettings=&height;
   for (auto page :
        {Model::Page::Main, Model::Page::Load, Model::Page::Settings,
+        Model::Page::Gameplay, Model::Page::Display, Model::Page::VrSettings,
         Model::Page::Audio, Model::Page::Controls, Model::Page::ConfirmNew,
         Model::Page::ConfirmQuit, Model::Page::Notice, Model::Page::Credits}) {
     m.Go(page);
@@ -184,6 +225,13 @@ static void Original(const char *path) {
     m.credits = {"Original credits"};
     Bind(l, m);
     auto draw = l.Paint();
+    if(page==Model::Page::Gameplay || page==Model::Page::Display || page==Model::Page::VrSettings){
+      auto key=page==Model::Page::Gameplay?fqsettings::Travel:
+               page==Model::Page::Display?fqsettings::General:fqsettings::Seated;
+      assert(std::any_of(draw.begin(),draw.end(),[&](const auto& d){
+        return d.text==fqsettings::options.Label(key) && d.alpha>0 && d.box.y>=0 && d.box.y<740;
+      }));
+    }
     bool text = false, title = false;
     for (const auto &d : draw) {
       if (d.type == "text" && !d.text.empty())

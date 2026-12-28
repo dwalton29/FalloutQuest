@@ -242,7 +242,7 @@ inline void Render(const float* mvp, const char* promptChars,bool crime=false) {
     glUseProgram(s.program);
     glUniformMatrix4fv(s.mvpLoc, 1, GL_FALSE, mvp);
     // FALLOUT.INI Interface HUDMain/HUDAlt; engine selects HUDAlt for crime.
-    glUniform4f(s.tintLoc, crime?fo3uicolor::Crime[0]:fo3uicolor::Main[0], crime?fo3uicolor::Crime[1]:fo3uicolor::Main[1], crime?fo3uicolor::Crime[2]:fo3uicolor::Main[2], 1.0f);
+    glUniform4f(s.tintLoc, crime?fo3uicolor::Crime[0]:fo3uicolor::Hud()[0], crime?fo3uicolor::Crime[1]:fo3uicolor::Hud()[1], crime?fo3uicolor::Crime[2]:fo3uicolor::Hud()[2], fqsettings::Alpha()*(1.0f));
     glUniform1i(s.texLoc, 0);
     glBindVertexArray(s.vao);
     glActiveTexture(GL_TEXTURE0);

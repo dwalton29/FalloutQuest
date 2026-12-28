@@ -206,8 +206,10 @@ struct Batch {
   GLsizei first = 0, count = 0;
   float rgb[3]{}, alpha = 1;
   bool depthWrite = true;
+  bool systemTint = false;
 };
 struct Surface {
+  bool pipboy = false;
   GLuint vao = 0, vbo = 0;
   std::vector<Batch> batches;
   std::vector<fo3hudassets::Vertex> vertices;
@@ -388,13 +390,15 @@ struct Surface {
       batch.count = GLsizei(vertices.size() - first);
       batch.alpha = std::clamp(d.alpha, 0.f, 1.f);
       const auto* colour=d.colour==2?fo3uicolor::Title:
-          d.colour==fo3menu::TerminalColour?fo3uicolor::Terminal:d.colour?fo3uicolor::Main:nullptr;
+          d.colour==fo3menu::TerminalColour?fo3uicolor::Terminal:nullptr;
+      // Pick the live device colour at draw time, even for cached documents.
+      batch.systemTint=d.colour && !colour;
       for (int c = 0; c < 3; ++c)
         batch.rgb[c] = (colour?colour[c]:1.f) *
                        std::clamp(d.brightness, 0.f, 1.f);
       if (!batches.empty()) {
         auto &last = batches.back();
-        if (last.texture == batch.texture && last.alpha == batch.alpha &&
+        if (last.systemTint == batch.systemTint && last.texture == batch.texture && last.alpha == batch.alpha &&
             last.first + last.count == batch.first &&
             std::equal(last.rgb, last.rgb + 3, batch.rgb)) {
           last.count += batch.count;
@@ -449,8 +453,11 @@ struct Surface {
       if (depth)
         glDepthMask(batch.depthWrite ? GL_TRUE : GL_FALSE);
       glBindTexture(GL_TEXTURE_2D, batch.texture);
-      glUniform4f(a.tint, batch.rgb[0], batch.rgb[1], batch.rgb[2],
-                  batch.alpha);
+      const float* tint=pipboy?fo3uicolor::Pip():fo3uicolor::Hud();
+      if(batch.systemTint)
+        glUniform4f(a.tint,batch.rgb[0]*tint[0],batch.rgb[1]*tint[1],batch.rgb[2]*tint[2],batch.alpha);
+      else
+        glUniform4f(a.tint,batch.rgb[0],batch.rgb[1],batch.rgb[2],batch.alpha);
       glDrawArrays(GL_TRIANGLES, batch.first, batch.count);
     }
   }

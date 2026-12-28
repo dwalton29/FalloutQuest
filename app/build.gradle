@@ -22,8 +22,8 @@ android {
         applicationId 'com.falloutquest.app'
         minSdk 29
         targetSdk 35
-        versionCode 445
-        versionName '0.272.0-title-projector'
+        versionCode 446
+        versionName '0.273.0-settings'
 
         ndk {
             abiFilters 'arm64-v8a'

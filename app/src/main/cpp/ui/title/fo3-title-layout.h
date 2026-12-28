@@ -34,10 +34,11 @@ inline void Bind(fo3menu::Layout &l, const Model &m, bool hasImage=false) {
   const float height=l.N(l.Root(),"_item_height");
   std::vector<std::string> root={Label("sContinue"),Label(m.paused?"sSave":"sNew"),
     Label("sLoad"),Label("sSettings"),m.paused?Label("sQuit"):"Credits",m.paused?"Debug":Label("sQuit")};
+  if(m.paused){root.push_back("Wait");root.push_back("Rest");}
   if(m.paused && m.page==Page::Main && m.choices.size()==root.size())root=m.choices;
   std::vector<std::string> labels;
   std::string question,message;
-  const bool settings=m.page==Page::Settings || m.page==Page::Audio ||
+  const bool settings=m.page==Page::Settings || m.page==Page::Gameplay || m.page==Page::Display || m.page==Page::Audio ||
       m.page==Page::VrSettings || m.page==Page::Controls;
   switch (m.page) {
   case Page::Main:
@@ -90,8 +91,16 @@ inline void Bind(fo3menu::Layout &l, const Model &m, bool hasImage=false) {
     }
     break;
   case Page::Settings:
-    labels={Label("sAudio"),Label("sControls"),"VR Height and Crouching","Recenter"};
+    labels={"Gameplay","Display",Label("sAudio"),Label("sControls"),"VR","Recenter"};
     break;
+  case Page::Gameplay:
+  case Page::Display: {
+    const int first=m.page==Page::Gameplay?fqsettings::Difficulty:fqsettings::Brightness;
+    for(size_t i=0;i<m.Count();++i)
+      labels.push_back(fqsettings::options.Label(fqsettings::Key(first+i)));
+    message=m.feedback;
+    break;
+  }
   case Page::VrSettings: {
     const auto* v=m.vr.vrSettings;
     if(!v){labels={Label("sBack")};message="Tracking settings unavailable";break;}
@@ -104,7 +113,12 @@ inline void Bind(fo3menu::Layout &l, const Model &m, bool hasImage=false) {
     std::snprintf(text,sizeof text,"Crouch detection drop: %.0f cm",v->crouchDrop*100);
     labels.push_back(text);
     labels.push_back("Reset to standing height");
-    message=m.feedback.empty()?"Stand upright before calibrating.":m.feedback;
+    for(int i=fqsettings::Turning;i<fqsettings::Count;++i)
+      labels.push_back(fqsettings::options.Label(fqsettings::Key(i)));
+    message=m.feedback;
+    if(message.empty() && fqsettings::options[fqsettings::Seated])
+      message="Physical crouching is disabled while seated.";
+    else if(message.empty() && m.selected==1)message="Stand upright before calibrating.";
     break;
   }
   case Page::Panel:
@@ -178,7 +192,7 @@ inline void Bind(fo3menu::Layout &l, const Model &m, bool hasImage=false) {
   };
   if(settings || m.page==Page::Load){
     rows("main_container",root,settings?3:m.saving?1:2,230.,false,true);
-    if(settings)rows("settings_container",labels,m.selected,650.,true,false);
+    if(settings)rows("settings_container",labels,m.selected,m.page==Page::VrSettings?790.:650.,true,false);
   }else{
     rows("main_container",labels,m.selected,m.page==Page::Panel?1000.:230.,true,m.page==Page::Main);
   }

@@ -121,7 +121,7 @@ inline void Render(const float* mvp,unsigned mode){
     glUseProgram(font.program);
     glUniformMatrix4fv(font.mvpLoc,1,GL_FALSE,mvp);
     glUniform1i(font.texLoc,0);
-    glUniform4f(font.tintLoc,fo3uicolor::Main[0],fo3uicolor::Main[1],fo3uicolor::Main[2],1.f);
+    glUniform4f(font.tintLoc,fo3uicolor::Hud()[0],fo3uicolor::Hud()[1],fo3uicolor::Hud()[2],fqsettings::Alpha()*(1.f));
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D,font.fontTexture);
     glBindVertexArray(s.vao);

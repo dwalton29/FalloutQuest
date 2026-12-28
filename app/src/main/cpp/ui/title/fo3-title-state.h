@@ -1,4 +1,5 @@
 #pragma once
+#include "../../fo3-settings.h"
 #include "fo3-manual-slots.h"
 #include "player/fo3-vr-height.h"
 #include <functional>
@@ -97,6 +98,8 @@ struct Model {
     Main,
     Load,
     Settings,
+    Gameplay,
+    Display,
     Audio,
     VrSettings,
     Panel,
@@ -107,7 +110,7 @@ struct Model {
     Notice,
     Credits
   };
-  enum class Action { None, Continue, NewGame, Quit, Recenter, Volume };
+  enum class Action { None, Continue, NewGame, Quit, Recenter, Preferences, Volume };
   Page page = Page::Main;
   size_t selected = 0, creditsPage = 0;
   uint64_t revision = 0;
@@ -122,15 +125,18 @@ struct Model {
   size_t Count() const {
     switch (page) {
     case Page::Main:
-      return 6;
+      return paused?8:6;
     case Page::Load:
       return saves.size();
+    case Page::Display:
     case Page::Settings:
+      return 6;
+    case Page::Gameplay:
       return 4;
     case Page::Panel:
       return choices.size();
     case Page::VrSettings:
-      return vr.vrSettings ? 5 : 1;
+      return vr.vrSettings ? 8 : 1;
     case Page::Audio:
       return 5;
     case Page::Controls:
@@ -162,9 +168,10 @@ struct Model {
   void Back() {
     if (paused && page == Page::Notice) { Go(Page::Settings); return; }
     const auto from = page;
-    if (from == Page::Audio || from == Page::Controls || from == Page::VrSettings) {
+    if (from == Page::Gameplay || from == Page::Display || from == Page::Audio || from == Page::Controls || from == Page::VrSettings) {
       Go(Page::Settings);
-      selected = from == Page::Audio ? 0 : from == Page::Controls ? 1 : 2;
+      selected = from == Page::Gameplay ? 0 : from == Page::Display ? 1 :
+                 from == Page::Audio ? 2 : from == Page::Controls ? 3 : 4;
     } else {
       Go(Page::Main);
       if (from == Page::Settings) selected = 3;
@@ -172,6 +179,15 @@ struct Model {
     }
   }
   Action Adjust(int d) {
+    if (page==Page::Gameplay || page==Page::Display || (page==Page::VrSettings && selected>=5)) {
+      if(selected>=Count())return Action::None;
+      const auto start=page==Page::Gameplay?fqsettings::Difficulty:
+                       page==Page::Display?fqsettings::Brightness:fqsettings::Turning;
+      fqsettings::options.Adjust(fqsettings::Key(start+selected-(page==Page::VrSettings?5:0)),d);
+      feedback.clear();
+      ++revision;
+      return Action::Preferences;
+    }
     if (page == Page::VrSettings && vr.vrSettings) {
       auto& v = *vr.vrSettings;
       if (selected == 0)
@@ -232,19 +248,21 @@ struct Model {
         return Action::Continue;
       }
       break;
-    case Page::Settings:
-      if (selected == 0)
-        Go(Page::Audio);
-      else if (selected == 1)
-        Go(Page::Controls);
-      else if (selected == 2)
-        Go(Page::VrSettings);
-      else
-        return Action::Recenter;
+    case Page::Settings: {
+      constexpr Page pages[]{Page::Gameplay,Page::Display,Page::Audio,Page::Controls,Page::VrSettings};
+      if(selected>=5)return Action::Recenter;
+      Go(pages[selected]);
       break;
+    }
+    case Page::Gameplay:
+    case Page::Display:
+      return Adjust(1);
     case Page::VrSettings:
       if (!vr.vrSettings) Back();
-      else if (selected == 1 || selected == 4) {
+      else if (fqsettings::options[fqsettings::Seated] && (selected == 1 || selected == 4)) {
+        feedback="Switch to Standing before calibration.";
+        ++revision;
+      } else if (selected == 1 || selected == 4) {
         const bool reset = selected == 4;
         auto& apply = reset ? vr.resetHeight : vr.calibrateHeight;
         const bool ok = apply && apply();
@@ -253,7 +271,7 @@ struct Model {
         if (ok && vr.saveVrSettings && !vr.saveVrSettings())
           feedback = "Could not save VR settings";
         ++revision;
-      } else Adjust(1);
+      } else return Adjust(1);
       break;
     case Page::Audio:
       if (selected == 4) {

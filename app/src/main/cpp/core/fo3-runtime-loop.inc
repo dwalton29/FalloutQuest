@@ -96,7 +96,6 @@ namespace {
 
 constexpr const char* TAG = "FalloutQuest";
 constexpr float PI = 3.14159265358979323846f;
-constexpr float SNAP_TURN_RADIANS = 30.0f * PI / 180.0f;
 
 // Q7.15: Fallout 3's own default movement settings, expressed in the same
 // 70 game-units-per-metre scale used by the FalloutQuest world renderer.
@@ -1604,7 +1603,7 @@ private:
         }
     }
 
-    float TrackingLift()const{return heightTracking_.Shift(FLOOR_Y,vrSettings_)+sneak_.offset;}
+    float TrackingLift()const{return heightTracking_.Shift(FLOOR_Y,vrSettings_)+seatedLift_+sneak_.offset;}
     void ObserveVrHeight(float headY,XrTime time,bool tracked){
         bool recentered=false;
         if(heightRecenterTime_&&time>=heightRecenterTime_){
@@ -1619,12 +1618,27 @@ private:
         heightTracking_.Observe(headY,tracked&&sessionState_==XR_SESSION_STATE_FOCUSED,floorValid,floor.pose.position.y,vrSettings_);
         const float dt=heightSampleTime_&&time>heightSampleTime_?float(time-heightSampleTime_)*1e-9f:0;
         heightSampleTime_=time;
-        if(heightTracking_.AutoCalibrate(vrSettings_,dt))sneak_.Calibrate(vrSettings_.standing,sneakDown_);
-        if(vrSettings_.standing>0)sneak_.standing=vrSettings_.standing;
+        // A seated origin is session-local. Never overwrite standing calibration.
+        const bool seated=fqsettings::options[fqsettings::Seated];
+        if(seated && heightTracking_.headTracked && (!seatedMapped_ || recentered)){
+            seatedLift_=fo3vrheight::StandardStandingHeight-heightTracking_.MappedHeight(headY,vrSettings_);
+            seatedMapped_=true;
+            sneak_.Calibrate(fo3vrheight::StandardStandingHeight,sneakDown_);
+            supportAnchor_.ready=false;
+        }else if(!seated){
+            if(seatedMapped_){
+                seatedLift_=0;
+                seatedMapped_=false;
+                supportAnchor_.ready=false;
+                sneak_.Calibrate(vrSettings_.standing>0?vrSettings_.standing:fo3vrheight::StandardStandingHeight,sneakDown_);
+            }
+            if(heightTracking_.AutoCalibrate(vrSettings_,dt))sneak_.Calibrate(vrSettings_.standing,sneakDown_);
+            if(vrSettings_.standing>0)sneak_.standing=vrSettings_.standing;
+        }
         if(!heightLiftReady_||recentered){appliedHeightLift_=TrackingLift();heightLiftReady_=true;}
     }
     XrVector3f ScaledLocal(XrVector3f point) const {
-        point.y+=heightTracking_.Shift(FLOOR_Y,vrSettings_);
+        point.y+=heightTracking_.Shift(FLOOR_Y,vrSettings_)+seatedLift_;
         const auto mapped=fo3scale::Local({point.x,point.y,point.z},Fo3PlayerTrackingScale(),FLOOR_Y);
         return {mapped[0],mapped[1],mapped[2]};
     }
@@ -1653,7 +1667,7 @@ private:
             playerYaw_=pose.yaw-YawFromQuaternion(headView.pose.orientation);
             const auto local=RotateYaw(ScaledLocal(headView.pose.position),playerYaw_);
             const bool sitting=seatCommit==fo3seat::State::Commit::Sit;
-            const float physicalDrop=sitting?0:std::max(0.f,sneak_.standing-heightTracking_.MappedHeight(headView.pose.position.y,vrSettings_))*characterScale;
+            const float physicalDrop=sitting?0:std::max(0.f,sneak_.standing-(heightTracking_.MappedHeight(headView.pose.position.y,vrSettings_)+seatedLift_))*characterScale;
             playerPosition_={pose.eye[0]-local.x,pose.eye[1]-physicalDrop-local.y,pose.eye[2]-local.z};
             if(sitting)seatTrackedY_=headView.pose.position.y;
             ResetFo3PlayerGravity();
@@ -1667,27 +1681,20 @@ private:
         }
 
 
-        if (gPlayerSeat.Active() || Fo3LockpickFocus() || Fo3TerminalFocus() || Fo3DialogueFocus() || Fo3ScriptMessageFocus() || Fo3LevelUpFocus() || Fo3AppearanceFocus() || Fo3PipboyFocus() || gPipActivation.phase==fo3pip::Phase::Candidate || GetFo3LootPanel().reference) {
-            // Releasing the list while the stick is held cannot cause an accidental turn.
-            snapTurnLatched_ = std::fabs(turnX_) >= .30f;
-        } else if (!snapTurnLatched_ && std::fabs(turnX_) > 0.65f) {
-            const float deltaYaw = turnX_ > 0.0f ? -SNAP_TURN_RADIANS : SNAP_TURN_RADIANS;
+        const bool blockTurn=gFo3PauseOpen || gFo3GameplayInputSuppressed || IsFo3LoadingVisible() ||
+            sessionState_!=XR_SESSION_STATE_FOCUSED || Fo3BarterFocus() || gPlayerSeat.Active() || Fo3LockpickFocus() || Fo3TerminalFocus() || Fo3DialogueFocus() || Fo3ScriptMessageFocus() || Fo3LevelUpFocus() || Fo3AppearanceFocus() || Fo3PipboyFocus() || gPipActivation.phase==fo3pip::Phase::Candidate || GetFo3LootPanel().reference;
+        const float deltaYaw=fqsettings::TurnDelta(turnX_,float(dt),blockTurn,snapTurnLatched_);
+        if(deltaYaw!=0) {
             const XrVector3f before = RotateYaw(ScaledLocal(headView.pose.position), playerYaw_);
             const XrVector3f after = RotateYaw(ScaledLocal(headView.pose.position), playerYaw_ + deltaYaw);
             playerPosition_.x += before.x - after.x;
             playerPosition_.z += before.z - after.z;
             playerYaw_ += deltaYaw;
-            snapTurnLatched_ = true;
-            FQ_LOGI("Snap turn: %s yaw %.1f degrees pivot-preserved=1",
-                    deltaYaw < 0.0f ? "right" : "left",
-                    playerYaw_ * 180.0f / PI);
-        } else if (snapTurnLatched_ && std::fabs(turnX_) < 0.30f) {
-            snapTurnLatched_ = false;
         }
 
         const bool sneakInput= !gPlayerSeat.Active()&&!gFo3GameplayInputSuppressed&&!IsFo3LoadingVisible()&&sessionState_==XR_SESSION_STATE_FOCUSED&&!Fo3DialogueFocus()&&!Fo3BarterFocus()&&!Fo3PipboyFocus()&&!Fo3TerminalFocus()&&!Fo3LockpickFocus()&&!Fo3ScriptMessageFocus()&&!Fo3LevelUpFocus()&&!gFo3PauseOpen;
-        const float physicalHeight=heightTracking_.MappedHeight(headView.pose.position.y,vrSettings_);
-        sneak_.Step(physicalHeight,headTracked,sneakInput,sneakDown_,float(dt),vrSettings_.physicalCrouch,vrSettings_.crouchDrop,vrSettings_.adjustment);
+        const float physicalHeight=(heightTracking_.MappedHeight(headView.pose.position.y,vrSettings_)+seatedLift_);
+        sneak_.Step(physicalHeight,headTracked,sneakInput,sneakDown_,float(dt),vrSettings_.physicalCrouch&&!seatedMapped_,vrSettings_.crouchDrop,vrSettings_.adjustment);
         if(!headTracked||gPlayerSeat.Active()||seatCommit!=fo3seat::State::Commit::None||resetSupport)
             supportAnchor_.ready=false;
         if(!supportAnchor_.ready)supportAnchor_.Follow(headView.pose.position.x,headView.pose.position.z,0);
@@ -2008,6 +2015,7 @@ private:
         const bool focusBlocked=sessionState_!=XR_SESSION_STATE_FOCUSED||!frameState.shouldRender;
         if(focusBlocked&&!gFo3FocusPaused)PauseFo3ResidentGameplayTime();
         gFo3FocusPaused=focusBlocked;
+        if(focusBlocked || gFo3PauseOpen || IsFo3LoadingVisible() || gFo3Title.open)fqsettings::vignette=0;
         if(focusBlocked){death_.Suspend();CancelFo3Vats();ResetFo3Unarmed();gFo3PauseMenu.Close();gFo3PauseOpen=false;PauseFo3Movie();}
         // Sample even on non-rendered/invalid-view frames. Resumption establishes
         // a fresh baseline before any gameplay consumer; XR tracking stays raw.
@@ -2245,8 +2253,8 @@ private:
                     // Consume stick edges and physical lowering while menus
                     // pause locomotion, so closing a menu cannot toggle sneak.
                     if(!gPlayerSeat.Active()){
-                        sneak_.Step(heightTracking_.MappedHeight(loadingHead.position.y,vrSettings_),heightTracking_.headTracked,false,sneakDown_,
-                            float(frameState.predictedDisplayPeriod)*1e-9f,vrSettings_.physicalCrouch,vrSettings_.crouchDrop,vrSettings_.adjustment);
+                        sneak_.Step((heightTracking_.MappedHeight(loadingHead.position.y,vrSettings_)+seatedLift_),heightTracking_.headTracked,false,sneakDown_,
+                            float(frameState.predictedDisplayPeriod)*1e-9f,vrSettings_.physicalCrouch&&!seatedMapped_,vrSettings_.crouchDrop,vrSettings_.adjustment);
                         gPlayerSneakDrop=sneak_.drop;
                         if(gPlayerSession)gPlayerSession->player.SetSneaking(sneak_.sneaking);
                     }
@@ -3116,13 +3124,17 @@ private:
                 fo3dialogueui::Render(mvp.m,gRepair.panel);
             }
             if(showHud&&gPlayerSession&&!Fo3BarterFocus()&&!gScriptMessagePanel.visible&&!IsFo3LoadingVisible()){
-                const auto& panel=gDialoguePanel.visible?gDialoguePanel:fo3worldscript::scriptSubtitle;
-                if(panel.visible){
+                // Script-forced lines remain visible independently of ambient chatter.
+                const auto& panel=gDialoguePanel.visible?gDialoguePanel:
+                    fo3worldscript::scriptSubtitle.visible?fo3worldscript::scriptSubtitle:gAmbientSubtitle;
+                const bool subtitles=gDialoguePanel.visible?fqsettings::options[fqsettings::Dialogue]:
+                    (fo3worldscript::scriptSubtitle.visible || fqsettings::options[fqsettings::General]);
+                if(panel.visible && (subtitles || !panel.choices.empty())){
                     Mat4 offset{};
                     offset.m[0]=offset.m[5]=offset.m[10]=offset.m[15]=1.f;
                     offset.m[14]=-1.5f;
                     const auto dialogueMvp=Multiply(headMvp,offset);
-                    fo3menuui::Conversation(dialogueMvp.m,panel,gPlayerSession->player);
+                    fo3menuui::Conversation(dialogueMvp.m,panel,gPlayerSession->player,subtitles);
                 }
             }
 
@@ -3354,6 +3366,8 @@ private:
     XrSpace floorSpace_{XR_NULL_HANDLE};
     fo3vrheight::Settings vrSettings_;
     fo3vrheight::Tracking heightTracking_;
+    bool seatedMapped_=false;
+    float seatedLift_=0;
     fo3vrheight::SupportAnchor supportAnchor_;
     std::string vrSettingsPath_;
     XrTime heightRecenterTime_=0,heightSampleTime_=0;

@@ -1,3 +1,4 @@
+#include "../fo3-settings.h"
 #include "ui/interaction/fo3-item-notifications.h"
 #include "dialogue/fo3-dialogue-selection.h"
 #include "dialogue/fo3-dialogue-panel.h"
@@ -350,7 +351,7 @@ static void StartSpeech(SpeechLane& lane,unsigned index,const fo3script::Action&
 }
 static void UpdateSpeechSubtitle(const fo3pipdata::Definitions& definitions){
     std::string text;
-    for(const auto& lane:speechLanes)if(lane.subtitle&&lane.dialogue.Active()){
+    for(const auto& lane:speechLanes)if((lane.subtitle || fqsettings::options[fqsettings::General]) && lane.dialogue.Active()){
         const auto line=lane.dialogue.Subtitle(definitions);
         if(!line.empty()){
             if(!text.empty())text+="\n";

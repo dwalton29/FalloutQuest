@@ -34,7 +34,7 @@ inline void Render(const float*mvp){
   fo3hudrenderer::CachedStateGuard guard;
   glDisable(GL_DEPTH_TEST);glDepthMask(GL_FALSE);glDisable(GL_CULL_FACE);glEnable(GL_BLEND);
   glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glUseProgram(font.program);
-  glUniformMatrix4fv(font.mvpLoc,1,GL_FALSE,mvp);glUniform4f(font.tintLoc,fo3uicolor::Main[0],fo3uicolor::Main[1],fo3uicolor::Main[2],1);glUniform1i(font.texLoc,0);
+  glUniformMatrix4fv(font.mvpLoc,1,GL_FALSE,mvp);glUniform4f(font.tintLoc,fo3uicolor::Hud()[0],fo3uicolor::Hud()[1],fo3uicolor::Hud()[2],fqsettings::Alpha()*(1));glUniform1i(font.texLoc,0);
   glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,font.fontTexture);glBindVertexArray(s.vao);glDrawArrays(GL_TRIANGLES,0,s.count);
 }
 inline void Shutdown(){auto&s=Get();if(s.vbo)glDeleteBuffers(1,&s.vbo);if(s.vao)glDeleteVertexArrays(1,&s.vao);s={};}

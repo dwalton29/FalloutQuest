@@ -10,6 +10,12 @@ struct Q230NpcChatSession {
 };
 Q230NpcChatSession gQ230NpcChat;
 fo3dialogue::Session gQ230AuthoredNpcChat;
+fo3dialogue::Panel gAmbientSubtitle;
+void SetAmbientSubtitle(const std::string& text){
+  gAmbientSubtitle.visible=!text.empty();
+  gAmbientSubtitle.subtitle=text;
+  ++gAmbientSubtitle.revision;
+}
 }
 static fo3dialogue::Context Q230ChatContext(const Q230ActorVisual& speaker,
                                            const Q230ActorVisual& listener){
@@ -76,6 +82,7 @@ static bool Q230ChatEligible(const Q230ActorVisual& initiator,uint32_t reference
 }
 static void Q230ChatStop(const char* reason) {
   if(!gQ230NpcChat.Active())return;
+  SetAmbientSubtitle({});
   gQ230AuthoredNpcChat.End(reason);
   const auto speaker=gQ230NpcChat.speaker,listener=gQ230NpcChat.listener;
   if(auto* actor=DialogueActor(speaker)){
@@ -135,6 +142,7 @@ static bool Q230ChatBegin(uint32_t speaker,uint32_t listener,double now) {
   Q6H_LOGI("NPC CHAT BEGIN speaker=%08X listener=%08X package=%08X info=%08X token=%u text=%s",
     speaker,listener,a->aiPackage,gQ230AuthoredNpcChat.info,token,gQ230AuthoredNpcChat.Subtitle(gPlayerSession->player.Definitions().pipboy).c_str());
   fo3audio::DialogueGain(.7f);
+  SetAmbientSubtitle(gQ230AuthoredNpcChat.Subtitle(gPlayerSession->player.Definitions().pipboy));
   fo3audio::Dialogue(gQ230AuthoredNpcChat.Audio(gPlayerSession->player.Definitions().pipboy),token);
   return true;
 }
@@ -161,6 +169,7 @@ static void Q230ChatTick(double now) {
       const uint32_t serial=(gQ230NpcChat.serial+1u)&0xffffu;
       gQ230NpcChat={ref,0x14,line.info,actor.aiPackage,0x20000000u|serial,serial,now};
       nextRemark=now+8;fo3audio::DialogueGain(1.f/std::max(1.f,distance*.5f));
+      SetAmbientSubtitle(line.subtitle);
       fo3audio::Dialogue(line.audio,gQ230NpcChat.token);return;
     }
     return;
@@ -205,6 +214,7 @@ static void Q230ChatTick(double now) {
   }
   if(advanced){
     gQ230NpcChat.token=0x20000000u|((++gQ230NpcChat.serial)&0xffffu);
+    SetAmbientSubtitle(gQ230AuthoredNpcChat.Subtitle(gPlayerSession->player.Definitions().pipboy));
     fo3audio::Dialogue(gQ230AuthoredNpcChat.Audio(gPlayerSession->player.Definitions().pipboy),gQ230NpcChat.token);return;
   }
   FlushFo3PlayerState();Q230ChatStop("authored audio and INFO results completed");

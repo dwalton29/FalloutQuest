@@ -1,3 +1,4 @@
+#include "fo3-settings.h"
 #include "player/fo3-player-state.h"
 #include "weapons/fo3-grenade-flight.h"
 #include "dialogue/fo3-dialogue-session.h"
@@ -330,7 +331,9 @@ void VatsTests(){
   const auto before=p.Revision();
   assert(!p.FireVatsRound(id,60)&&p.Revision()==before&&p.Weapon(id)->loadedRounds==12);
   assert(p.FireVatsRound(id,17)&&p.ActionPoints()==33&&p.Weapon(id)->loadedRounds==11);
-  assert(p.ApplyAttack(PlayerRef,0x434f,200,5,&part));
+  fqsettings::options.Adjust(fqsettings::Difficulty,2);
+  assert(p.ApplyAttack(PlayerRef,0x434f,200,10,&part));
+  fqsettings::options=fqsettings::Preferences{};
   assert(p.ActorHealth(200)==90&&p.ActorLimbCondition(200,1)==.5f);
   queue.Fired();assert(queue.Current()&&queue.roundsFired==1);
   assert(p.FireVatsRound(id,0)&&p.ActionPoints()==33&&p.Weapon(id)->loadedRounds==10);
