@@ -31,16 +31,19 @@ static void Q230StopScriptCombat(Q230ActorVisual& actor,double now) {
 // Resident actor simulation. Immutable assets are prepared in the scene worker.
 // Nonresident actors retain canonical game-coordinate state and do not advance.
 #ifndef FO3_NPC_COMBAT_HOST_TEST
-static fo3anim::Matrix Q230WeaponMatrix(Q230ActorVisual& actor) {
-  Q230UpdateActor(actor);
+static fo3anim::Matrix Q230PosedWeaponMatrix(const Q230ActorVisual& actor) {
   const int bone=fo3anim::FindBone(actor.skeleton,"Weapon");
-  if(bone<0||actor.rigs.empty())return fo3anim::Identity();
+  if(bone<0||size_t(bone)>=actor.pose.global.size()||actor.rigs.empty())return fo3anim::Identity();
   auto inverseBasis=fo3anim::Identity();
   inverseBasis[0]=FO3_UNITS_PER_METRE;inverseBasis[5]=inverseBasis[10]=0;
   inverseBasis[6]=FO3_UNITS_PER_METRE;inverseBasis[9]=-FO3_UNITS_PER_METRE;
   auto offset=fo3anim::Identity();offset[13]=-FLOOR_Y;offset[14]=-SCENE_FORWARD;
   return fo3anim::Multiply(fo3anim::Multiply(actor.dialogueRoot,
     fo3anim::Multiply(actor.rigs[0].scenePlacement,actor.pose.global[bone])),fo3anim::Multiply(inverseBasis,offset));
+}
+static fo3anim::Matrix Q230WeaponMatrix(Q230ActorVisual& actor) {
+  Q230UpdateActor(actor);
+  return Q230PosedWeaponMatrix(actor);
 }
 static void Q230RenderWeapon(Q230ActorVisual& actor,bool alpha) {
   if(!gPlayerSession)return;
@@ -51,7 +54,7 @@ static void Q230RenderWeapon(Q230ActorVisual& actor,bool alpha) {
   const auto* owned=player.ActorWeapon(actor.source.refFormId);
   if(!owned||(!alert&&actor.runtime.equippedWeapon!=owned->id))return;
   const auto prepared=actor.combatWeapons.find(owned->formId);if(prepared==actor.combatWeapons.end())return;
-  const auto transform=Q230WeaponMatrix(actor);
+  const auto transform=Q230PosedWeaponMatrix(actor);
   for(size_t index:prepared->second.gpu){auto& o=actor.objects[index];if(o.alphaBlend!=alpha)continue;
     std::copy(transform.begin(),transform.end(),o.q220DynamicTransform);
     PrepareFo3InteriorObjectLights(o,nullptr);glEnable(GL_DEPTH_TEST);glDepthMask(o.zBufferWriteQ1200?GL_TRUE:GL_FALSE);

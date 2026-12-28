@@ -369,7 +369,7 @@ assert acquire.index('CaptureFo3ResidentInteractionActivity().Idle()') < acquire
 assert acquire.index('gFo3ResidentLane.Acquire()') < acquire.index('PauseFo3ResidentGameplayTime()') < acquire.index('return ticket')
 assert flush.index('Fo3ResidentFrameBlocked()') < flush.index('WeaponPersistWorld()')
 assert flush.index('gPlayerSession->saveBlocked') < flush.index('WeaponPersistWorld()')
-assert 'gFo3ResidentSavePending=true;return;' in flush and 'FlushFo3DeferredPlayerState()' in flush
+assert 'gFo3WeaponSyncPending=true;return;' in flush and 'FlushFo3DeferredPlayerState()' in flush
 actor_frame=s[s.index('void QActorPrepareStereoFrame() {'):]
 assert actor_frame.index('Fo3GameplayBlocked()') < actor_frame.index('Q230SimulateActor(')
 loose=s[s.index('void Q221UpdateLooseObjectsFromSolvedPalms('):s.index('std::string Q211Lower(')]

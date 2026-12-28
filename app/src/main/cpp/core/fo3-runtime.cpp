@@ -203,7 +203,6 @@ bool Fo3ResidentFrameBlocked();
 fo3title::Model gFo3Title;
 std::string gFo3StartupPath=std::string(fo3title::SaveRoot)+"/player-state.fqps";
 bool gFo3StartupNew=false;
-fo3title::Pose gFo3SavePose;
 uint32_t gFo3StartupQuest=0;
 std::string gFo3StartupError;
 bool gFo3PauseOpen=false,gFo3FocusPaused=false,gFo3GameplayInputSuppressed=false;
@@ -935,7 +934,7 @@ struct Q230RigPart {
     fo3face::ExpandedDeltas facialDeltas;
     std::vector<float> facialBind,facialWork;
     std::vector<uint32_t> facialIndices;
-    fo3face::Weights facialPublished{};
+    fo3face::Weights facialPublished{},facialRadius{};
     QActorSkin skin;
     std::vector<int> bones;
     std::vector<fo3anim::Matrix> sceneToBone;
@@ -943,6 +942,7 @@ struct Q230RigPart {
     std::vector<uint8_t> hitRegions;
     std::vector<std::pair<std::array<float,3>,std::array<float,3>>> interactionBounds;
     fo3anim::Matrix placement{}, inversePlacement{}, scenePlacement{}, inverseScenePlacement{};
+    bool hasUnweighted=false;
     int rigidBone = -1;
     size_t gpuIndex = 0;
     float centerX=0, centerY=0, floorZ=0;
@@ -1016,6 +1016,8 @@ struct Q230ActorVisual {
     bool renderBoundsReady=false, renderVisible=true;
     std::unordered_map<std::string,Fo3RgbaTexture> generatedTextures;
     std::chrono::steady_clock::time_point animationStart{};
+    bool poseReady=false,skinPending=false,liveBoxReady=false;
+    fqskin::PoseBox liveBox;
     uint64_t lastFrame = UINT64_MAX;
     uint64_t profiledAnimationFrame=UINT64_MAX;
 };
@@ -4707,21 +4709,38 @@ float gWeaponHaptic[2]{};
 Vec3 gWeaponPalm[2]{};
 bool gWeaponPalmValid[2]{};
 
-bool gFo3ResidentSavePending=false;
+bool gFo3WeaponSyncPending=false;
+// Gameplay callbacks only synchronize world weapons into the live session.
+// They never serialize a save, even when resumed after a resident exchange.
 void FlushFo3PlayerState() {
     if (!gPlayerSession || gPlayerSession->saveBlocked || gFo3ResidentExchangeRecoveryFailed) return;
-    if(Fo3PlayerDead()){gFo3ResidentSavePending=false;return;}
-    if(Fo3ResidentFrameBlocked()){gFo3ResidentSavePending=true;return;}
-    fqframehitch::Operation saveTiming("player-save",[](const char* name,uint64_t us){Q6H_LOGI("Q284 SLOW OP name=%s us=%llu",name,(unsigned long long)us);});
+    if(Fo3PlayerDead()){gFo3WeaponSyncPending=false;return;}
+    if(Fo3ResidentFrameBlocked()){gFo3WeaponSyncPending=true;return;}
     WeaponPersistWorld();
+    gFo3WeaponSyncPending=false;
+}
+
+// Called once at successful scene publication. Capture the destination directly
+// because the headset still has the outgoing pose until the next player reset.
+void SaveFo3Arrival(const Fo3CellTransitionRequestQ74& request) {
+    if(!gSceneLoad.active || !IsFo3LoadingVisible() || !gSceneReady ||
+       gSceneLoad.deathReload || (gSceneLoad.boot && !gFo3StartupNew) ||
+       request.preserveView || !request.valid || !request.cellFormId ||
+       !gPlayerSession || gPlayerSession->saveBlocked || Fo3PlayerDead() || Fo3ResidentFrameBlocked()) return;
+    if(!std::isfinite(request.x) || !std::isfinite(request.y) ||
+       !std::isfinite(request.z) || !std::isfinite(request.rz)) return;
+    fqframehitch::Operation saveTiming("player-save",[](const char* name,uint64_t us){Q6H_LOGI("Q284 SLOW OP name=%s us=%llu",name,(unsigned long long)us);});
+    FlushFo3PlayerState();
+    const fo3title::Pose arrival{request.cellFormId,request.worldspaceFormId,
+        request.x,request.y,request.z,request.rz,true};
     std::string error;
-    gFo3ResidentSavePending=false;
-    if (!gPlayerSession->Flush(error)) Q6H_LOGE("PLAYER SAVE: %s", error.c_str());
-    else if(gSceneReady&&!gSceneLoad.active&&gFo3SavePose.valid && !fo3title::WritePose(gPlayerSession->savePath,gFo3SavePose))
+    if(!gPlayerSession->Flush(error)) Q6H_LOGE("PLAYER SAVE: %s",error.c_str());
+    else if(!fo3title::WritePose(gPlayerSession->savePath,arrival))
         Q6H_LOGE("PLAYER SAVE: arrival metadata write failed; state preserved");
+    else Q6H_LOGI("PLAYER CHECKPOINT cell=%08X world=%08X",arrival.cell,arrival.world);
 }
 void FlushFo3DeferredPlayerState() {
-    if(gFo3ResidentSavePending&&!Fo3ResidentFrameBlocked())FlushFo3PlayerState();
+    if(gFo3WeaponSyncPending&&!Fo3ResidentFrameBlocked())FlushFo3PlayerState();
 }
 
 bool DrainFo3TransitionBackgroundWork();
@@ -4851,10 +4870,10 @@ void AbortFo3SceneLoad(const char* reason) {
             WeaponShutdown();
             gSceneReady=false;
             gExteriorStreamingActiveQ1890=false;
-            gFo3ResidentSavePending=false;
+            gFo3WeaponSyncPending=false;
             gFo3Title.saves=fo3title::Saves(fo3title::SaveRoot);
         }
-        CancelFo3NotePlayback();gPlayerSession.reset();gFo3SavePose={};gFo3Title.open=true;gFo3Title.neutral=false;
+        CancelFo3NotePlayback();gPlayerSession.reset();gFo3Title.open=true;gFo3Title.neutral=false;
         gFo3Title.Notice(gFo3StartupError.empty()?"Could not load the selected game. The save has been preserved. Check logcat for the asset or save error.":gFo3StartupError);}
 }
 
@@ -5465,14 +5484,13 @@ bool ProcessQ74TransitionRequest() {
         if(gSceneLoad.deathReload){
             fo3worldscript::ResetSpeech();
             WeaponShutdown();
-            gFo3SavePose={};
         }
         CancelFo3NotePlayback();
         gPlayerSession = std::move(prepared.playerSession);
         gPlayerSession->player.SetInventoryScriptPublisher([](auto plan){
             std::string error;return gPlayerSession&&PublishFo3DialogueReferences(gPlayerSession->player,*plan,error);
         });
-        gFo3ResidentSavePending=false;
+        gFo3WeaponSyncPending=false;
         const auto& p = gPlayerSession->player;
         Q6H_LOGI("PLAYER STATE READY: level=%u HP=%.1f/%.1f AP=%.1f/%.1f weight=%.2f/%.1f stacks=%zu items=%zu saveBlocked=%d",
             p.Snapshot().level, p.Health(), p.MaxHealth(), p.ActionPoints(), p.MaxActionPoints(),
@@ -5486,9 +5504,6 @@ bool ProcessQ74TransitionRequest() {
         const bool advanced=gPlayerSession->player.AdvanceGameHours(request.travelHours);
         Q6H_LOGI("FAST TRAVEL ARRIVED marker=%08X elapsedHours=%.3f clockAdvanced=%d",request.destinationDoorRef,request.travelHours,advanced);
     }
-    // The checkpoint and its arrival sidecar stay paired across recovery.
-    if(!gSceneLoad.deathReload)FlushFo3PlayerState();
-    markFinalization("flush-player-state");
     gPlayerSeat.Reset();gPlayerSeat.scene=std::move(prepared.playerFurniture);gPlayerSeatFade=0;
     Q74DeleteGpuObjects(gObjects);
     Q230DeleteNpcActors();
@@ -5647,6 +5662,8 @@ bool ProcessQ74TransitionRequest() {
     fo3tod::gLastLoggedHour = -1;
     fo3tod::gLastLoggedPhase.clear();
     markFinalization("time-weather-reset");
+    SaveFo3Arrival(request);
+    markFinalization("flush-player-state");
     Q6H_LOGI("Q7.4 SCENE SWAP READY: cell=%08X worldspace=%08X oldObjects=%zu newObjects=%zu triangles=%zu realDiffuse=%zu realNormal=%zu skippedMarkersEffects=%zu unsupported=%zu collisionReady=%d XTELorigin=1 orientationPreserved=1",
              request.cellFormId, request.worldspaceFormId,
              oldObjects, gObjects.size(), triangles, realDiffuse, realNormal,
@@ -14049,18 +14066,119 @@ void Q230PumpNpcArrivals(){
 
 #include "world/fo3-resident-reconcile-runtime.inc"
 
+static bool Q230PoseBoundsEnabled() {
+#ifdef __ANDROID__
+    static const bool enabled=[]{
+        char value[PROP_VALUE_MAX]{};
+        __system_property_get("debug.falloutquest.npc_bounds",value);
+        return std::strcmp(value,"0")!=0;
+    }();
+    return enabled;
+#else
+    return true;
+#endif
+}
+
+static bool Q230RenderPoseBounds(Q230ActorVisual& actor,questrender::Bounds& bounds) {
+    if(!actor.poseReady||!Q230CacheLiveBox(actor))return false;
+    if(gPlayerSession){
+        // An attached effect can extend outside the skin.
+        const auto& effects=gPlayerSession->player.Snapshot().magicShaders;
+        const auto it=effects.lower_bound({actor.source.refFormId,0});
+        if(it!=effects.end()&&it->first.first==actor.source.refFormId)return false;
+    }
+    auto box=actor.liveBox;
+    const auto identity=fo3anim::Identity();
+    fo3anim::Matrix weapon{};
+    bool haveWeapon=false;
+    size_t nextRig=0;
+    for(size_t i=0;i<actor.objects.size();++i){
+        const auto& object=actor.objects[i];
+        if(nextRig<actor.rigs.size()&&actor.rigs[nextRig].gpuIndex==i){
+            const auto& rig=actor.rigs[nextRig++];
+            if(!rig.facialBind.empty()){
+                // Bound both the current expression and the last successful
+                // publication in case a malformed face cannot be updated.
+                float margin=0;
+                for(size_t c=0;c<rig.facialRadius.size();++c)
+                    margin+=rig.facialRadius[c]*std::max(std::abs(actor.facialWeights[c]),std::abs(rig.facialPublished[c]));
+                if(!std::isfinite(margin)||(margin>0&&!Q230ExtendRigBox(rig,box,margin)))return false;
+            }
+            if(!rig.hasUnweighted)continue;
+            // Unweighted vertices can use the identity in the vertex shader
+            // and slot zero in the CPU fallback. Include both positions.
+        }
+        if(object.physicalWeapon&&!haveWeapon){
+            weapon=Q230PosedWeaponMatrix(actor);
+            haveWeapon=true;
+        }
+        if(!box.Extend((object.physicalWeapon?weapon:identity).data(),
+            {object.minX,object.minY,object.minZ},{object.maxX,object.maxY,object.maxZ}))return false;
+    }
+    if(nextRig!=actor.rigs.size())return false;
+    bounds={box.lo[0],box.hi[0],box.lo[1],box.hi[1],box.lo[2],box.hi[2]};
+    return true;
+}
+
+static void Q230PrepareNpcGraphics(bool frozen) {
+    if(frozen&&(!gSceneReady||IsFo3LoadingVisible()))return;
+    const bool enabled=Q230PoseBoundsEnabled();
+    const bool focus=Fo3DialogueFocus()||Fo3VatsFocus();
+    for(auto& actor:gQ230NpcActors) {
+        const auto& b=actor.renderBounds;
+        questrender::Bounds bounds{b.minX,b.maxX,b.minY,b.maxY,b.minZ,b.maxZ};
+        if(actor.renderBoundsReady&&!actor.rigs.empty()) {
+            const auto& origin=actor.rigs[0].scenePlacement;
+            const float dx=actor.runtime.position[0]-origin[12],
+                        dy=actor.runtime.position[1]-origin[13],
+                        dz=actor.runtime.position[2]-origin[14];
+            bounds.minX+=dx;bounds.maxX+=dx;bounds.minY+=dy;bounds.maxY+=dy;bounds.minZ+=dz;bounds.maxZ+=dz;
+        }
+        if(actor.ragdollStarted)Q230RagdollBounds(actor,bounds);
+        actor.renderVisible=!actor.runtime.offScene&&(!gStereoMvpReady || !actor.renderBoundsReady || Q223StereoBoundsVisible(bounds));
+        const bool candidate=actor.renderVisible;
+        if(candidate&&!frozen)Q230UpdateActor(actor);
+        // The clip envelope is a cheap first pass and the fallback for missing
+        // poses. Refine only when both eyes and every visual part are covered.
+        const bool refined=candidate&&enabled&&gStereoMvpReady&&!focus&&
+            !actor.ragdollStarted&&Q230RenderPoseBounds(actor,bounds);
+        if(refined)actor.renderVisible=Q223StereoBoundsVisible(bounds);
+        if(fqperf::capture.recording) {
+            auto& f=fqperf::capture.current;
+            f.npcPoseBoundsEnabled=enabled;
+            f.npcBoundsCandidates+=candidate;
+            f.npcBoundsRefined+=refined;
+            f.npcBoundsCulled+=refined&&!actor.renderVisible;
+            if(!actor.renderVisible&&actor.skinPending&&actor.lastFrame==gStereoFrame)f.npcDeferredParts+=actor.rigs.size();
+            fqperf::capture.current.residents+=!actor.runtime.offScene;
+            fqperf::capture.current.rigParts+=actor.runtime.offScene?0:actor.rigs.size();
+            fqperf::capture.current.visible+=actor.renderVisible;
+            fqperf::capture.current.combat+=actor.runtime.activity==fo3npc::Activity::Combat;
+        }
+#ifdef FQ_ENABLE_VULKAN
+        const float actorDistance=actor.renderBoundsReady && !focus
+            ? fqdetail::Distance(gQ210Head,bounds.minX,bounds.maxX,bounds.minY,bounds.maxY,bounds.minZ,bounds.maxZ) : -1.f;
+        actor.geometryTier=DistantActorsEnabled()
+            ? fqdetail::DistantActorTier(actorDistance,actor.geometryTier)
+            : fqdetail::Tier(actorDistance,actor.geometryTier);
+        if(fqperf::capture.recording)fqperf::capture.current.distantActorEnabled=DistantActorsEnabled();
+#endif
+        Q230PublishActor(actor);
+    }
+}
+
 void QActorPrepareStereoFrame() {
     FQ_PERF_SCOPE(ActorPrep);
     // Keep the last NPC poses. No AI, package events, persistence or unloaded
     // actor scheduling may mutate the canonical candidate's source state.
-    if(Fo3GameplayBlocked()){PrepareFo3InteriorSceneLights();return;}
+    if(Fo3GameplayBlocked()){Q230PrepareNpcGraphics(true);PrepareFo3InteriorSceneLights();return;}
     const auto started=fqopaque::Clock::now();
     const auto setupStarted=fqopaque::Clock::now();
     SynchronizeFo3PipboyEquipment();
     const bool ready=Q210EnsurePlayerBody();
     const double setupUs=fqopaque::Micros(setupStarted);
     if(ready)Q211UpdatePlayerRig(true);
-    if(Fo3ScriptMessageFocus()){PrepareFo3InteriorSceneLights();return;}
+    if(Fo3ScriptMessageFocus()){Q230PrepareNpcGraphics(true);PrepareFo3InteriorSceneLights();return;}
     const double npcNow=std::chrono::duration<double>(Fo3GameplayNow().time_since_epoch()).count();
     static double motionAt=-1;static std::array<float,3> oldHead{};static uint32_t motionCell=0;
     const float motionDt=float(npcNow-motionAt),travel=std::hypot(gQ210Head[0]-oldHead[0],gQ210Head[2]-oldHead[2]);
@@ -14128,33 +14246,8 @@ void QActorPrepareStereoFrame() {
                 gQ230HealthBars.ObserveActor(actor.source.refFormId,health,maxHealth,npcNow);
             }
         }
-        const auto& b=actor.renderBounds;
-        questrender::Bounds bounds{b.minX,b.maxX,b.minY,b.maxY,b.minZ,b.maxZ};
-        if(actor.renderBoundsReady&&!actor.rigs.empty()) {
-            const auto& origin=actor.rigs[0].scenePlacement;
-            const float dx=actor.runtime.position[0]-origin[12],
-                        dy=actor.runtime.position[1]-origin[13],
-                        dz=actor.runtime.position[2]-origin[14];
-            bounds.minX+=dx;bounds.maxX+=dx;bounds.minY+=dy;bounds.maxY+=dy;bounds.minZ+=dz;bounds.maxZ+=dz;
-        }
-        if(actor.ragdollStarted)Q230RagdollBounds(actor,bounds);
-        actor.renderVisible=!actor.runtime.offScene&&(!actor.renderBoundsReady || Q223StereoBoundsVisible(bounds));
-        if(fqperf::capture.recording) {
-            fqperf::capture.current.residents+=!actor.runtime.offScene;
-            fqperf::capture.current.rigParts+=actor.runtime.offScene?0:actor.rigs.size();
-            fqperf::capture.current.visible+=actor.renderVisible;
-            fqperf::capture.current.combat+=actor.runtime.activity==fo3npc::Activity::Combat;
-        }
-#ifdef FQ_ENABLE_VULKAN
-        const float actorDistance=actor.renderBoundsReady && !Fo3DialogueFocus() && !Fo3VatsFocus()
-            ? fqdetail::Distance(gQ210Head,bounds.minX,bounds.maxX,bounds.minY,bounds.maxY,bounds.minZ,bounds.maxZ) : -1.f;
-        actor.geometryTier=DistantActorsEnabled()
-            ? fqdetail::DistantActorTier(actorDistance,actor.geometryTier)
-            : fqdetail::Tier(actorDistance,actor.geometryTier);
-        if(fqperf::capture.recording)fqperf::capture.current.distantActorEnabled=DistantActorsEnabled();
-#endif
-        if(actor.renderVisible) Q230UpdateActor(actor);
     }
+    Q230PrepareNpcGraphics(false);
     gPlayerSneakIndicator=fo3sneak::Indicator::Hidden;
     for(const auto& actor:gQ230NpcActors)if(!actor.runtime.offScene&&actor.runtime.Alive())gPlayerSneakIndicator=fo3sneak::Strongest(gPlayerSneakIndicator,actor.playerDetection.Hud());
     if(gPlayerSession)

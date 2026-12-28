@@ -597,6 +597,7 @@ bool Q230UploadActorPart(Q230ActorVisual &actor, CpuObject &part, float centerX,
         model=ApplyEsmRotation(Q211Mul(model,part.placement.scale),part.placement);
         const auto game=fo3anim::Point(headAttach,{model.x,model.y,model.z},true);
         expanded.push_back({game[0]/FO3_UNITS_PER_METRE,game[2]/FO3_UNITS_PER_METRE,-game[1]/FO3_UNITS_PER_METRE});
+        for(float d:expanded.back())rig.facialRadius[channel]=std::max(rig.facialRadius[channel],std::abs(d));
       }
     }
     if(std::any_of(rig.facialDeltas.begin(),rig.facialDeltas.end(),[](const auto& d){return !d.empty();})) {
@@ -652,12 +653,21 @@ bool Q230UploadActorPart(Q230ActorVisual &actor, CpuObject &part, float centerX,
         rig.hitRegions.push_back(uint8_t(std::max_element(regions.begin(),regions.end())-regions.begin()));
       }
       rig.interactionBounds.resize(rig.skin.palette.size(),{{INFINITY,INFINITY,INFINITY},{-INFINITY,-INFINITY,-INFINITY}});
-      for(size_t v=0;v<rig.hitVertices.size();++v)for(size_t j=0;j<4;++j) {
+      for(size_t v=0;v<rig.hitVertices.size();++v) {
         const auto* attribute=rig.skin.mapping.attributes.data()+v*8;
-        if(attribute[j]<=0)continue;
-        const size_t slot=size_t(attribute[4+j]);
-        if(slot>=rig.interactionBounds.size())continue;
-        for(size_t c=0;c<3;++c){auto& bounds=rig.interactionBounds[slot];bounds.first[c]=std::min(bounds.first[c],rig.hitVertices[v][c]);bounds.second[c]=std::max(bounds.second[c],rig.hitVertices[v][c]);}
+        const auto include=[&](size_t slot){
+          auto& bounds=rig.interactionBounds[slot];
+          for(size_t c=0;c<3;++c){
+            bounds.first[c]=std::min(bounds.first[c],rig.hitVertices[v][c]);
+            bounds.second[c]=std::max(bounds.second[c],rig.hitVertices[v][c]);
+          }
+        };
+        float sum=0;
+        for(size_t j=0;j<4;++j)if(attribute[j]>0){
+          sum+=attribute[j];
+          include(size_t(attribute[4+j]));
+        }
+        if(sum<=1e-8f){rig.hasUnweighted=true;include(0);}
       }
       if(actor.rigs.empty()) {
         actor.runtime.authoredYaw=actor.runtime.yaw=actor.runtime.returnYaw=std::atan2(-rig.scenePlacement[4],-rig.scenePlacement[6]);
@@ -740,6 +750,7 @@ void Q230UpdateActor(Q230ActorVisual &actor) {
   if(actor.ragdollStarted&&actor.corpsePose&&actor.corpsePose->sleeping&&actor.lastFrame!=UINT64_MAX){actor.lastFrame=gStereoFrame;return;}
 #endif
   actor.lastFrame=gStereoFrame;
+  actor.poseReady=actor.liveBoxReady=false;
 #ifndef FO3_ACTOR_RUNTIME_HOST_TEST
   if(fqperf::capture.recording&&actor.profiledAnimationFrame!=gStereoFrame) {
       actor.profiledAnimationFrame=gStereoFrame;++fqperf::capture.current.animated;
@@ -874,9 +885,6 @@ void Q230UpdateActor(Q230ActorVisual &actor) {
   fqactor::npc.clip+=timings.clipUs;fqactor::npc.pose+=timings.skeletonUs;
   for(auto& rig:actor.rigs) {
     const auto started=fqopaque::Clock::now();
-#ifndef FO3_ACTOR_RUNTIME_HOST_TEST
-    Q230UpdateFacialPart(actor,rig);
-#endif
     { FQ_PERF_SCOPE(Palette);
     fqskin::Pack(rig.skin.palette[0],actor.dialogueRoot,actor.dialogueRoot);
     // Q229: the root/scene transform is invariant for all bones in this rig.
@@ -898,8 +906,41 @@ void Q230UpdateActor(Q230ActorVisual &actor) {
     }
     }
     fqactor::npc.bones+=fqopaque::Micros(started);
+  }
+  actor.poseReady=actor.skinPending=true;
+}
+
+// Combat rays, dialogue and interaction can all sample a pose before stereo
+// preparation. Only the final visible pose needs to cross the GPU boundary.
+void Q230PublishActor(Q230ActorVisual& actor) {
+  if(!actor.renderVisible||!actor.skinPending)return;
+  for(auto& rig:actor.rigs) {
+#ifndef FO3_ACTOR_RUNTIME_HOST_TEST
+    Q230UpdateFacialPart(actor,rig);
+#endif
     { FQ_PERF_SCOPE(Upload);QActorUploadSkin(actor.objects[rig.gpuIndex],rig.skin,fqactor::npc,false); }
   }
+  actor.skinPending=false;
+}
+
+static bool Q230ExtendRigBox(const Q230RigPart& rig,fqskin::PoseBox& box,float margin=0) {
+  if(rig.interactionBounds.size()!=rig.skin.palette.size())return false;
+  bool any=false;
+  for(size_t slot=0;slot<rig.interactionBounds.size();++slot) {
+    const auto& b=rig.interactionBounds[slot];
+    if(b.first[0]==INFINITY&&b.second[0]==-INFINITY)continue;
+    if(!box.Extend(rig.skin.palette[slot].data(),b.first,b.second,margin))return false;
+    any=true;
+  }
+  return any;
+}
+
+static bool Q230CacheLiveBox(Q230ActorVisual& actor) {
+  if(actor.liveBoxReady)return true;
+  actor.liveBox={};
+  for(const auto& rig:actor.rigs)if(!Q230ExtendRigBox(rig,actor.liveBox))return false;
+  actor.liveBoxReady=!actor.rigs.empty();
+  return actor.liveBoxReady;
 }
 
 #ifndef FO3_ACTOR_RUNTIME_HOST_TEST
@@ -914,16 +955,10 @@ bool Q230LiveBounds(Q230ActorVisual& actor,std::array<float,3>& lo,std::array<fl
     return true;
   }
 #endif
-  Q230UpdateActor(actor);lo={INFINITY,INFINITY,INFINITY};hi={-INFINITY,-INFINITY,-INFINITY};
-  for(const auto& rig:actor.rigs)for(size_t slot=0;slot<rig.interactionBounds.size();++slot) {
-    const auto& b=rig.interactionBounds[slot];if(!std::isfinite(b.first[0]))continue;
-    for(int corner=0;corner<8;++corner) {
-      const std::array<float,3> p{corner&1?b.second[0]:b.first[0],corner&2?b.second[1]:b.first[1],corner&4?b.second[2]:b.first[2]};
-      const auto point=fqskin::Transform(rig.skin.palette[slot].data(),p.data(),false);
-      for(size_t c=0;c<3;++c){lo[c]=std::min(lo[c],point[c]);hi[c]=std::max(hi[c],point[c]);}
-    }
-  }
-  return std::isfinite(lo[0]);
+  Q230UpdateActor(actor);
+  if(!Q230CacheLiveBox(actor))return false;
+  lo=actor.liveBox.lo;hi=actor.liveBox.hi;
+  return true;
 }
 
 #ifndef FO3_ACTOR_RUNTIME_HOST_TEST

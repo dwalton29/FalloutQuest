@@ -47,6 +47,15 @@ def diagnostic_summary(rows):
         print('No active gameplay frames. Keep the game focused and headset awake during capture.')
         return
     print('\nActive gameplay diagnosis (inclusive scopes; never add parent and child timings):')
+    if 'npcBoundsCulled' in selected[0]:
+        enabled = sum(r['npcPoseBoundsEnabled']=='1' for r in selected)
+        def per_frame(key):
+            return statistics.mean(int(r[key]) for r in selected)
+        print(f'NPC pose bounds enabled on {enabled}/{len(selected)} gameplay frames. '
+              f'Means per frame include {per_frame("npcBoundsCandidates"):.1f} candidates, '
+              f'{per_frame("npcBoundsRefined"):.1f} tested against the current pose, '
+              f'{per_frame("npcBoundsCulled"):.1f} outside both eyes and '
+              f'{per_frame("npcDeferredParts"):.1f} rig parts with deferred uploads.')
     if 'farDraws' in selected[0]:
         enabled = sum(r['distantShadingEnabled']=='1' for r in selected)
         print(f'Distant shading enabled on {enabled}/{len(selected)} gameplay frames. '

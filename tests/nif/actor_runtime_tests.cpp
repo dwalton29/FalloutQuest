@@ -57,6 +57,7 @@ struct Q230RigPart {
   std::vector<uint8_t> hitRegions;
   std::vector<std::pair<std::array<float,3>,std::array<float,3>>> interactionBounds;
   fo3anim::Matrix placement{}, inversePlacement{}, scenePlacement{}, inverseScenePlacement{};
+  bool hasUnweighted=false;
   int rigidBone = -1;
   size_t gpuIndex = 0;
   float centerX = 0, centerY = 0, floorZ = 0;
@@ -99,6 +100,8 @@ struct Q230ActorVisual {
   bool renderBoundsReady=false,renderVisible=true;
   std::unordered_map<std::string, Fo3RgbaTexture> generatedTextures;
   std::chrono::steady_clock::time_point animationStart{};
+  bool poseReady=false,skinPending=false,liveBoxReady=false;
+  fqskin::PoseBox liveBox;
   uint64_t lastFrame = UINT64_MAX;
 };
 std::vector<Q230ActorVisual> gQ230NpcActors;
@@ -201,6 +204,10 @@ std::chrono::steady_clock::time_point Fo3ResidentRawSteadyNow() noexcept {
 #include "world/fo3-resident-time-runtime.inc"
 #include "../../app/src/main/cpp/npc/fo3-npc-runtime.inc"
 #undef FO3_ACTOR_RUNTIME_HOST_TEST
+static void UpdateVisibleActor(Q230ActorVisual& actor){
+  Q230UpdateActor(actor);
+  Q230PublishActor(actor);
+}
 static void RefractionMeshesAreNotActorGeometry(){
   Q230ActorVisual actor;
   CpuObject part;part.mesh.shaderFlags1=0x82018000;part.mesh.shaderFlags2=1;
@@ -241,7 +248,7 @@ static void CombatCompositionTests(){
   a.runtime.animation=Animation::Walk;a.runtime.locomotionTime=1;
   a.animationStart=Fo3GameplayNow();
   const auto now=[](){return std::chrono::duration<double>(Fo3GameplayNow().time_since_epoch()).count();};
-  const auto update=[&](){++gStereoFrame;Q230UpdateActor(a);};
+  const auto update=[&](){++gStereoFrame;UpdateVisibleActor(a);};
   update();const auto gaitBlend=a.blendStart;
   assert(std::abs(a.pose.local[1].translation[0]-1)<1e-5f);
   for(int i=0;i<6;++i){
@@ -388,8 +395,15 @@ int main(int argc,char** argv) {
   part.tangentsGame = {{1, 0, 0}};
   part.bitangentsGame = {{0, 1, 0}};
   assert(Q230UploadActorPart(actor, part, 20, 30, 40));
+  actor.renderVisible=false;
   Q230UpdateActor(actor);
-  assert(uploads == 1);
+  std::array<float,3> hiddenLo{},hiddenHi{};
+  assert(Q230LiveBounds(actor,hiddenLo,hiddenHi)&&actor.liveBoxReady);
+  Q230PublishActor(actor);
+  assert(uploads==0&&actor.skinPending);
+  actor.renderVisible=true;
+  UpdateVisibleActor(actor);
+  assert(uploads == 1&&!actor.skinPending);
   for (size_t i = 0; i < 3; ++i) {
     assert(std::fabs(recorded[i * 18] - 0.02f) < 1e-5f);
     assert(std::fabs(recorded[i * 18 + 1] - 0.1f) < 1e-5f);
@@ -405,21 +419,21 @@ int main(int argc,char** argv) {
     worn.positionsGame[0].x+=20;
     auto wearer=actor;wearer.rigs.clear();wearer.objects.clear();wearer.lastFrame=UINT64_MAX;
     assert(Q230UploadActorPart(wearer,worn,20,30,40));
-    Q230UpdateActor(wearer);
+    UpdateVisibleActor(wearer);
     assert(std::fabs(recorded[0]-.02f)<1e-5f&&std::fabs(recorded[1]-.1f)<1e-5f);
     --uploads;
   }
-  Q230UpdateActor(actor);
+  UpdateVisibleActor(actor);
   assert(uploads == 1);
   ++gStereoFrame;
-  Q230UpdateActor(actor);
+  UpdateVisibleActor(actor);
   assert(uploads == 2);
   auto sleeping=std::make_shared<fo3player::CorpsePose>();sleeping->sleeping=true;actor.ragdollStarted=true;actor.corpsePose=sleeping;
-  for(int frame=0;frame<180;++frame){++gStereoFrame;Q230UpdateActor(actor);assert(uploads==2);}
+  for(int frame=0;frame<180;++frame){++gStereoFrame;UpdateVisibleActor(actor);assert(uploads==2);}
   // A dirty appearance/transform still gets one palette publication.
-  actor.lastFrame=UINT64_MAX;++gStereoFrame;Q230UpdateActor(actor);assert(uploads==3);
-  for(int frame=0;frame<30;++frame){++gStereoFrame;Q230UpdateActor(actor);assert(uploads==3);}
-  sleeping=std::make_shared<fo3player::CorpsePose>();actor.corpsePose=sleeping;actor.lastFrame=UINT64_MAX;++gStereoFrame;Q230UpdateActor(actor);assert(uploads==4);
+  actor.lastFrame=UINT64_MAX;++gStereoFrame;UpdateVisibleActor(actor);assert(uploads==3);
+  for(int frame=0;frame<30;++frame){++gStereoFrame;UpdateVisibleActor(actor);assert(uploads==3);}
+  sleeping=std::make_shared<fo3player::CorpsePose>();actor.corpsePose=sleeping;actor.lastFrame=UINT64_MAX;++gStereoFrame;UpdateVisibleActor(actor);assert(uploads==4);
   actor.ragdollStarted=false;actor.corpsePose.reset();
 
   // A rigid mouth/eye follows the same head deformation and captured origin.
@@ -428,7 +442,7 @@ int main(int argc,char** argv) {
   actor.source.raceHeadModels = {"mouth.nif"};
   assert(Q230UploadActorPart(actor, part, 10, 30, 40));
   ++gStereoFrame;
-  Q230UpdateActor(actor);
+  UpdateVisibleActor(actor);
   assert(std::fabs(recorded[0] - 0.12f) < 1e-5f);
   // Worn rigid headgear is animated through the same production head path.
   Fo3NpcVisualItemQ230 hat;
@@ -439,7 +453,7 @@ int main(int argc,char** argv) {
   assert(Q230UploadActorPart(actor, part, 10, 30, 40));
   assert(actor.rigs.back().rigidBone == 0);
   ++gStereoFrame;
-  Q230UpdateActor(actor);
+  UpdateVisibleActor(actor);
   assert(std::fabs(recorded[0] - 0.12f) < 1e-5f);
   std::array<float,3> lo{},hi{},anchor{};
   assert(Q230LiveBounds(actor,lo,hi));
@@ -448,7 +462,7 @@ int main(int argc,char** argv) {
   assert(Q230LiveBone(actor,0,anchor));
   const auto oldAnchor=anchor;
   actor.runtime.BeginDialogue();actor.runtime.Face(actor.runtime.yaw+1.5f,.1f);
-  ++gStereoFrame;Q230UpdateActor(actor);
+  ++gStereoFrame;UpdateVisibleActor(actor);
   assert(Q230LiveBounds(actor,lo,hi)&&Q230LiveBone(actor,0,anchor));
   assert(std::isfinite(anchor[0])&&std::fabs(fo3npc::Angle(actor.runtime.yaw-actor.runtime.authoredYaw))<.12f);
   assert(!Q230LiveBone(actor,-1,anchor));
@@ -466,17 +480,17 @@ int main(int argc,char** argv) {
   channel.dimensions=3;
   channel.keys={{0,{1,0,5},{},{}},{10,{11,0,5},{},{}}};
   residentRawNow+=std::chrono::seconds{1};
-  ++gStereoFrame;Q230UpdateActor(animated);
+  ++gStereoFrame;UpdateVisibleActor(animated);
   const auto beforePause=animated.pose.local.front().translation;
   residentBlocked=true;PauseFo3ResidentGameplayTime();
   residentRawNow+=std::chrono::seconds{123};
-  ++gStereoFrame;Q230UpdateActor(animated);
+  ++gStereoFrame;UpdateVisibleActor(animated);
   assert(animated.pose.local.front().translation==beforePause);
   residentBlocked=false;
-  ++gStereoFrame;Q230UpdateActor(animated);
+  ++gStereoFrame;UpdateVisibleActor(animated);
   assert(animated.pose.local.front().translation==beforePause);
   residentRawNow+=std::chrono::milliseconds{500};
-  ++gStereoFrame;Q230UpdateActor(animated);
+  ++gStereoFrame;UpdateVisibleActor(animated);
   assert(std::fabs(animated.pose.local.front().translation[0]-beforePause[0]-.5f)<1e-5f);
   // A package's clamped pose remains owned after its clip ends, including
   // during speech; dialogue must not fall back to a standing idle.
@@ -484,11 +498,11 @@ int main(int argc,char** argv) {
   held.tracks.front().translation.keys.clear();held.tracks.front().base.translation={77,0,5};
   animated.responseClips[900]=held;animated.responseIdle=900;animated.runtime.packagePoseIdle=900;
   animated.responseStarted=std::chrono::duration<double>(Fo3GameplayNow().time_since_epoch()).count()-20;
-  animated.runtime.speaking=true;++gStereoFrame;Q230UpdateActor(animated);
+  animated.runtime.speaking=true;++gStereoFrame;UpdateVisibleActor(animated);
   assert(animated.pose.local.front().translation[0]==77);
-  animated.runtime.packagePoseIdle=0;animated.runtime.speaking=false;++gStereoFrame;Q230UpdateActor(animated);
+  animated.runtime.packagePoseIdle=0;animated.runtime.speaking=false;++gStereoFrame;UpdateVisibleActor(animated);
   assert(animated.pose.local.front().translation[0]==77); // Original clamped terminal pose remains valid.
-  animated.runtime.speed=1;++gStereoFrame;Q230UpdateActor(animated);
+  animated.runtime.speed=1;++gStereoFrame;UpdateVisibleActor(animated);
   assert(animated.responseIdle==0&&animated.pose.local.front().translation[0]!=77);
   animated.runtime.speed=0;
   {
@@ -504,10 +518,10 @@ int main(int argc,char** argv) {
     assert(Q230PlayScriptIdle(animated,defs,901,now-10));
     assert(Q230PlayScriptIdle(animated,defs,901,now)&&animated.responseStarted==now);
     assert(!Q230PlayScriptIdle(animated,defs,9999,now)&&animated.responseIdle==901);
-    ++gStereoFrame;Q230UpdateActor(animated);
+    ++gStereoFrame;UpdateVisibleActor(animated);
     assert(animated.responseIdle==901&&animated.pose.local.front().translation[0]==77);
     assert(Q230PlayScriptIdle(animated,defs,901,now-10));
-    ++gStereoFrame;Q230UpdateActor(animated);
+    ++gStereoFrame;UpdateVisibleActor(animated);
     assert(!animated.responseIdle&&animated.pose.local.front().translation[0]!=77);
   }
   CombatCompositionTests();
@@ -533,7 +547,7 @@ int main(int argc,char** argv) {
     furniture.started=std::chrono::duration<double>(Fo3GameplayNow().time_since_epoch()).count();
     std::vector<float> entry;
     for(auto phase:{fo3furniture::Phase::Enter,fo3furniture::Phase::Loop,fo3furniture::Phase::Exit}){
-      furniture.phase=phase;++gStereoFrame;Q230UpdateActor(seated);
+      furniture.phase=phase;++gStereoFrame;UpdateVisibleActor(seated);
       if(entry.empty())entry=recorded;else{assert(entry.size()==recorded.size());for(size_t i=0;i<entry.size();++i)assert(std::abs(entry[i]-recorded[i])<.0001f);}
       assert(furniture.retainedRoot.rotation==fo3anim::Transform{}.rotation);
     }
@@ -561,7 +575,7 @@ int main(int argc,char** argv) {
     assert(Q230UploadActorPart(creature,part,0,0,0));
   }
   assert(originalTriangles>0&&!creature.rigs.empty()&&!creature.objects.empty());
-  ++gStereoFrame;Q230UpdateActor(creature);
+  ++gStereoFrame;UpdateVisibleActor(creature);
   assert(!recorded.empty());for(float value:recorded)assert(std::isfinite(value));
   std::array<float,3> clo{},chi{};assert(Q230LiveBounds(creature,clo,chi));
   for(size_t i=0;i<3;++i)assert(chi[i]>=clo[i]&&chi[i]-clo[i]<10);

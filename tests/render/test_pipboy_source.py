@@ -26,7 +26,19 @@ class Pipboy(unittest.TestCase):
         self.assertNotIn('ResetFo3Pipboy()',request) # A latch survives confirmation/loading.
         core=(ROOT/'core/fo3-runtime.cpp').read_text()
         commit=core.split('if (prepared.playerSession) {',1)[1].split('markFinalization("flush-player-state")',1)[0]
-        self.assertLess(commit.index('AdvanceGameHours(request.travelHours)'),commit.index('FlushFo3PlayerState()'))
+        for step in ('AdvanceGameHours(request.travelHours)', 'AcknowledgePlayerMove()', 'CompleteFo3CellTransitionQ74('):
+            self.assertLess(commit.index(step),commit.index('SaveFo3Arrival(request)'))
+        self.assertEqual(core.count('SaveFo3Arrival(request)'), 1)
+        self.assertEqual(core.count('gPlayerSession->Flush('), 1)
+        checkpoint=core.split('void SaveFo3Arrival(',1)[1].split('void FlushFo3DeferredPlayerState()',1)[0]
+        for guard in ('!IsFo3LoadingVisible()', '!gSceneLoad.active', '!gSceneReady', 'request.preserveView',
+                      'gSceneLoad.deathReload', 'gSceneLoad.boot && !gFo3StartupNew', 'Fo3PlayerDead()', 'Fo3ResidentFrameBlocked()'):
+            self.assertLess(checkpoint.index(guard), checkpoint.index('gPlayerSession->Flush('))
+        self.assertIn('request.x,request.y,request.z,request.rz,true',checkpoint)
+        self.assertLess(checkpoint.index('gPlayerSession->Flush('),checkpoint.index('fo3title::WritePose('))
+        loop=(ROOT/'core/fo3-runtime-loop.inc').read_text()
+        for old in ('nextScriptSave', 'scriptSaveDirty', 'gFo3SavePose', 'SaveFo3Arrival(', '->Flush('):
+            self.assertNotIn(old,loop)
         abort=core.split('void AbortFo3SceneLoad(const char* reason) {',1)[1].split('bool BeginFo3SceneLoad(',1)[0]
         self.assertNotIn('AdvanceGameHours',abort)
         menu=(ROOT/'ui/pipboy/fo3-pipboy-data-pages.h').read_text()

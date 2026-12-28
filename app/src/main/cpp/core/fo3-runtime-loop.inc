@@ -2098,7 +2098,6 @@ private:
                     if(!scriptMenu)fo3worldscript::SpeechTick();
                     if(!scriptMenu&&!Fo3PipboyFocus())
                         scriptPlayer.RestoreActionPoints(float(seconds)*scriptPlayer.Definitions().weapons.vats.restoreRate);
-                    const auto beforeScripts=scriptPlayer.Revision();
                     if(!scriptMenu&&!Fo3PipboyFocus()){
                         scriptPlayer.AdvanceAid(seconds);
                         std::string effectError;
@@ -2158,14 +2157,6 @@ private:
                         if(Fo3AppearanceFocus())if(const auto* screen=fo3chargen::Screen())
                             fo3worldscript::AdvanceMenuDisplay(screen->refFormId,scriptMenu?seconds:0);
                         if(!Fo3ResidentFrameBlocked())fo3worldscript::Animate();
-                    }
-                    // Fast scene timers must not write the entire save every frame.
-                    // Explicit interaction/manual saves still flush immediately.
-                    static bool scriptSaveDirty=false;static double nextScriptSave=0;
-                    if(nextScriptSave>fo3worldscript::seconds+.5)nextScriptSave=fo3worldscript::seconds;
-                    scriptSaveDirty=scriptSaveDirty||beforeScripts!=scriptPlayer.Revision();
-                    if(scriptSaveDirty&&fo3worldscript::seconds>=nextScriptSave){
-                        FlushFo3PlayerState();scriptSaveDirty=false;nextScriptSave=fo3worldscript::seconds+.5;
                     }
                 }
                 }
@@ -2539,14 +2530,6 @@ private:
                     fo3titleui::Head(loadingHead.position.x,loadingHead.position.y,loadingHead.position.z,
                         loadingHead.orientation.x,loadingHead.orientation.y,loadingHead.orientation.z,loadingHead.orientation.w);
                     fo3titleui::Prepare(gFo3Title);
-                }
-                if(gSceneReady&&!IsFo3LoadingVisible()&&!gFo3Title.open&&!gSceneLoad.active&&!Fo3PlayerDead()){
-                    const auto head=ToVirtualPose(loadingHead);
-                    gFo3SavePose={gCurrentCellFormId,gExteriorWorldspaceQ1890,
-                        gSceneCenterXQ1730+head.position.x*FO3_UNITS_PER_METRE_Q715,
-                        gSceneCenterYQ1730-(head.position.z-SCENE_FORWARD)*FO3_UNITS_PER_METRE_Q715,
-                        gSceneFloorZQ1730+playerPosition_.y*FO3_UNITS_PER_METRE_Q715,
-                        -YawFromQuaternion(head.orientation),true};
                 }
                 if(IsFo3LoadingVisible() && fo3loadingvr::gGeneration!=GetFo3LoadingGeneration())
                     fo3loadingvr::AdvanceAssets();

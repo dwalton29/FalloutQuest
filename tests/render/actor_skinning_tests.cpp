@@ -1,9 +1,41 @@
 #include "rendering/actor-skinning.h"
+#include "rendering/quest-render-policy.h"
+#include "rendering/geometry-detail.h"
 #include "npc/fo3-animation-bounds.h"
 #include <cassert>
 #include <iostream>
 using namespace fqskin;
+static void TestPoseBox() {
+    PoseBox box;
+    const PoseBox::Point lo{-2,-1,-3},hi{1,4,2};
+    auto bone=Identity();
+    bone[0]=-.4f;bone[1]=1.6f;bone[4]=-.8f;bone[5]=-.2f;bone[9]=.3f;
+    bone[12]=20;bone[13]=1;bone[14]=-5;
+    assert(box.Extend(bone.data(),lo,hi,.125f));
+    for(unsigned i=0;i<8;++i) {
+        float v[3];
+        for(unsigned j=0;j<3;++j)v[j]=i&(1u<<j)?hi[j]+.125f:lo[j]-.125f;
+        const auto p=Transform(bone.data(),v,false);
+        for(unsigned j=0;j<3;++j)assert(p[j]>=box.lo[j]-1e-5f&&p[j]<=box.hi[j]+1e-5f);
+    }
+    const float eye[3]{};
+    const float d=fqdetail::Distance(eye,box.lo[0],box.hi[0],box.lo[1],box.hi[1],box.lo[2],box.hi[2]);
+    assert(fqdetail::DistantActorTier(d,-1)==1);
+    bone[0]=NAN;
+    assert(!box.Extend(bone.data(),lo,hi));
+    assert(!box.Extend(Identity().data(),hi,lo));
+
+    // Keep the actor if only one eye sees the edge of its posed box.
+    auto left=Identity(),right=Identity();
+    left[12]=.03f;right[12]=-.03f;
+    const questrender::Bounds edge{2,2.1f,0,.5f,0,.5f};
+    assert(!questrender::Visible(left.data(),edge,1));
+    assert(questrender::Visible(right.data(),edge,1));
+    const questrender::Bounds outside{3,3.1f,0,.5f,0,.5f};
+    assert(!questrender::Visible(left.data(),outside,1)&&!questrender::Visible(right.data(),outside,1));
+}
 int main() {
+    TestPoseBox();
     // Initial publication, unchanged dead/idle pose, a single changed bone,
     // direction-only change, resize and resource recreation all retain fidelity.
     fqskin::PaletteUploadCache publication;

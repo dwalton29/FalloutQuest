@@ -68,4 +68,27 @@ inline std::array<float,3> Transform(const float* m,const float* p,bool directio
             m[1]*p[0]+m[5]*p[1]+m[9]*p[2]+(direction?0:m[13]),
             m[2]*p[0]+m[6]*p[1]+m[10]*p[2]+(direction?0:m[14])};
 }
+// Affine image of a box, equivalent to reducing its eight transformed corners.
+// NPC weights are nonnegative and normalized, so the union of contributing
+// slot boxes encloses every blended vertex, including the slot-zero fallback.
+struct PoseBox {
+    using Point=std::array<float,3>;
+    Point lo{INFINITY,INFINITY,INFINITY},hi{-INFINITY,-INFINITY,-INFINITY};
+    bool Extend(const float* m,const Point& a,const Point& b,float margin=0) {
+        Point center{},extent{};
+        for(unsigned i=0;i<3;++i) {
+            if(!(a[i]<=b[i]))return false;
+            center[i]=(a[i]+b[i])*.5f;
+            extent[i]=(b[i]-a[i])*.5f+margin;
+        }
+        const auto p=Transform(m,center.data(),false);
+        for(unsigned i=0;i<3;++i) {
+            const float r=std::abs(m[i])*extent[0]+std::abs(m[4+i])*extent[1]+std::abs(m[8+i])*extent[2];
+            if(!std::isfinite(p[i]-r)||!std::isfinite(p[i]+r))return false;
+            lo[i]=std::min(lo[i],p[i]-r);
+            hi[i]=std::max(hi[i],p[i]+r);
+        }
+        return true;
+    }
+};
 } // namespace fqskin
