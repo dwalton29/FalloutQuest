@@ -15,6 +15,8 @@ struct Resources {
   bool attempted = false, ready = false;
   GLuint fbo = 0, texture = 0, program = 0, vao = 0, vbo = 0, white = 0,
          background = 0, scanlines = 0;
+  GLuint panelVao=0, panelVbo=0;
+  float signal=2.f;
   GLuint fontTexture[2]{};
   fo3hudassets::Font fonts[2];
   GLint mvp = -1, tint = -1, tex = -1;
@@ -73,6 +75,31 @@ inline bool MenuAssets() {
       return false;
   }
   return true;
+}
+// A single predicted-display clock drives both eyes, even on a clean menu.
+// Reserve [2,3] in the world screen gain and its negative in the UI tint.
+inline float ScreenSignal(double now) {
+  return std::isfinite(now)?2.f+float(std::fmod(std::max(now,0.),3.6)/3.6):2.f;
+}
+inline void CreatePanel(Resources& r) {
+  // 4:3 panel a metre from the head at the time of the click. The thin
+  // overscan is a bezel, keeping the complete menu visible to both eyes.
+  using Vertex=fo3hudassets::Vertex;
+  constexpr float x=.576f,y=.432f,pad=.012f;
+  constexpr Vertex quad[]={
+    {-x,y,-1,-pad,1+pad},{x,y,-1,1+pad,1+pad},{-x,-y,-1,-pad,-pad},
+    {-x,-y,-1,-pad,-pad},{x,y,-1,1+pad,1+pad},{x,-y,-1,1+pad,-pad}
+  };
+  glGenVertexArrays(1,&r.panelVao);
+  glGenBuffers(1,&r.panelVbo);
+  glBindVertexArray(r.panelVao);
+  glBindBuffer(GL_ARRAY_BUFFER,r.panelVbo);
+  glBufferData(GL_ARRAY_BUFFER,sizeof(quad),quad,GL_STATIC_DRAW);
+  fo3hudassets::UploadVertices(r.panelVao,quad,6);
+  glEnableVertexAttribArray(0);
+  glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(Vertex),nullptr);
+  glEnableVertexAttribArray(1);
+  glVertexAttribPointer(1,2,GL_FLOAT,GL_FALSE,sizeof(Vertex),reinterpret_cast<void*>(3*sizeof(float)));
 }
 inline bool Ensure() {
   auto &r = State();
@@ -143,6 +170,7 @@ inline bool Ensure() {
   glEnableVertexAttribArray(1);
   glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(fo3hudassets::Vertex),
                         reinterpret_cast<void *>(3 * sizeof(float)));
+  CreatePanel(r);
   r.vertices.reserve(12000);
   __android_log_print(
       ANDROID_LOG_INFO, "FalloutQuest",
@@ -272,8 +300,8 @@ inline void Render(fo3pip::Menu &menu, const fo3player::Player &p, bool focus) {
   if (!fo3menuui::Pipboy(menu, p, mvp, r.localTexture))
     __android_log_print(ANDROID_LOG_ERROR, "FalloutQuest",
                         "PIPBOY authored menu unavailable");
-  // Original recovered static CRT overlay. No invented animated noise or
-  // steady redraw timer; authored glass is a separate world NIF shape.
+  // Bake the authored line pattern once. Both presentation shaders animate
+  // its phosphor response without rebuilding the XML menu every frame.
   if (r.scanlines) {
     glBlendFuncSeparate(GL_DST_COLOR, GL_ZERO, GL_ZERO, GL_ONE);
     Quad(0, 0, 1024, 768, 0, 0, 1, 50); // FALLOUT.INI fScanlineScalePipboy=50
@@ -290,6 +318,22 @@ inline void Render(fo3pip::Menu &menu, const fo3player::Player &p, bool focus) {
     __android_log_print(ANDROID_LOG_ERROR, "FalloutQuest",
                         "PIPBOY UI: unexpected GL driver query");
 }
+inline void RenderExpanded(const float* mvp) {
+  const auto& r=State();
+  if(!r.ready||!r.panelVao||!r.texture)return;
+  fo3hudrenderer::CachedStateGuard guard;
+  glDisable(GL_DEPTH_TEST);glDepthMask(GL_FALSE);glDisable(GL_CULL_FACE);
+  glDisable(GL_BLEND);
+  glUseProgram(r.program);
+  glBindVertexArray(r.panelVao);
+  glUniformMatrix4fv(r.mvp,1,GL_FALSE,mvp);
+  glUniform1i(r.tex,0);
+  glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_2D,r.texture);
+  const auto* c=fo3uicolor::Pip();
+  glUniform4f(r.tint,c[0],c[1],c[2],-r.signal);
+  glDrawArrays(GL_TRIANGLES,0,6);
+}
 inline void Shutdown() {
   auto &r = State();
   for (auto &art : r.art)
@@ -299,6 +343,8 @@ inline void Shutdown() {
   for (auto texture : {r.texture, r.white, r.localTexture})
     if (texture)
       glDeleteTextures(1, &texture);
+  if(r.panelVao)glDeleteVertexArrays(1,&r.panelVao);
+  if(r.panelVbo)glDeleteBuffers(1,&r.panelVbo);
   if (r.fbo)
     glDeleteFramebuffers(1, &r.fbo);
   if (r.vbo)

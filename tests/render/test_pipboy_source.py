@@ -68,6 +68,18 @@ class Pipboy(unittest.TestCase):
         self.assertIn('const bool pipboy=Q210EndsWithInsensitive(',core)
         self.assertIn('"pipboy3000\\\\pipboyarm.nif"',core)
         self.assertNotIn('const bool pipboy=fo3appearance::SameModel(path,"PipBoy3000/PipBoyArm.NIF")',core)
+    def test_crt_and_click(self):
+        loop=(ROOT/'core/fo3-runtime-loop.inc').read_text()
+        self.assertIn('/user/hand/left/input/thumbstick/click',loop)
+        self.assertIn('{pipExpandAction_, leftStickClick}',loop)
+        self.assertIn('{sneakAction_, rightStickClick}',loop)
+        self.assertIn('fo3pipui::RenderExpanded(panel.m)',loop)
+        # The GLES and Vulkan build systems extract the two raw shader bodies.
+        # Keep the same transfer function on the wrist and projected panel.
+        def crt(path):
+            src=(ROOT/path).read_text()
+            return src.split('vec3 pipDisplay(',1)[1].split('}',1)[0]
+        self.assertEqual(crt('core/fo3-runtime.cpp'),crt('ui/interaction/fo3-interaction-hud-assets.h'))
     def test_no_steady_queries_or_pause(self):
         ui=(ROOT/'ui/pipboy/fo3-pipboy-renderer.h').read_text()
         render=ui.split('inline void Render(',1)[1].split('inline void Shutdown(',1)[0]

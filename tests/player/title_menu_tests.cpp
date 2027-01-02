@@ -76,7 +76,10 @@ static void Persistence() {
     assert(!restored.Load(root) && restored.values==options.values);
     std::ofstream(cfg)<<"FQMENU 1 2 1 0 1 16 10 2 0 1 0 1 1 1";
     assert(restored.Load(root)&&restored[GuidedAmmo]&&restored[Seated]&&!restored[Wait]&&restored[Hud]==2);
-    restored.Adjust(GuidedAmmo,1);
+    std::ofstream(cfg)<<"FQMENU 2 2 1 0 1 16 10 2 0 1 0 1 1 1 0";
+    assert(restored.Load(root)&&!restored[GuidedAmmo]&&!restored[ButtonReload]&&restored[Seated]);
+    restored.Adjust(ButtonReload,1);
+    assert(restored.Label(ButtonReload)=="Reload Mode: Press B");
     assert(restored.Save(root));
     Preferences again;
     assert(again.Load(root)&&!again[GuidedAmmo]&&again.values==restored.values);
@@ -234,7 +237,7 @@ static void Original(const char *path) {
     auto draw = l.Paint();
     if(page==Model::Page::Gameplay || page==Model::Page::Display || page==Model::Page::VrSettings){
       auto key=page==Model::Page::Gameplay?fqsettings::Travel:
-               page==Model::Page::Display?fqsettings::General:fqsettings::GuidedAmmo;
+               page==Model::Page::Display?fqsettings::General:fqsettings::ButtonReload;
       assert(std::any_of(draw.begin(),draw.end(),[&](const auto& d){
         return d.text==fqsettings::options.Label(key) && d.alpha>0 && d.box.y>=0 && d.box.y<740;
       }));

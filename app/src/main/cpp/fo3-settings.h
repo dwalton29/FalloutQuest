@@ -8,13 +8,13 @@
 namespace fqsettings {
 // Device preferences. Kept separate from player state and tracking calibration.
 enum Key { Difficulty, Rest, Wait, Travel, Brightness, Opacity, Hud, Pip,
-           Dialogue, General, Turning, Vignette, Seated, GuidedAmmo, Count };
+           Dialogue, General, Turning, Vignette, Seated, GuidedAmmo, ButtonReload, Count };
 struct Item { const char* name; int initial,maximum; };
 inline constexpr Item rows[Count]{
     {"Difficulty",2,4},{"Save on Rest",1,1},{"Save on Wait",1,1},{"Save on Travel",1,1},
     {"Brightness",16,20},{"HUD Opacity",10,10},{"HUD Colour",0,3},{"Pip-Boy Colour",0,3},
     {"Dialog Subtitles",1,1},{"General Subtitles",0,1},
-    {"Turning",1,3},{"Smooth Turning Vignetting",1,1},{"Play Mode",0,1},{"Guided Ammo",1,1}
+    {"Turning",1,3},{"Smooth Turning Vignetting",1,1},{"Play Mode",0,1},{"Guided Ammo",1,1},{"Reload Mode",0,1}
 };
 struct Preferences {
     std::array<int,Count> values{};
@@ -36,6 +36,7 @@ struct Preferences {
         case Hud:case Pip:return label+colours[v];
         case Brightness:case Opacity:return label+std::to_string(v*100/rows[k].maximum)+"%";
         case Turning:return label+turns[v];
+        case ButtonReload:return label+(v?"Press B":"Manual (VR)");
         case Seated:return label+(v?"Seated":"Standing");
         default:return label+(v?"On":"Off");
         }
@@ -45,9 +46,9 @@ struct Preferences {
         if(!f)return false;
         Preferences next;
         int version=0;
-        bool ok=std::fscanf(f,"FQMENU %3d",&version)==1&&(version==1||version==2);
+        bool ok=std::fscanf(f,"FQMENU %3d",&version)==1&&version>=1&&version<=3;
         // v1 ends after Play Mode. Keep all existing choices and default new fields.
-        const int fields=version==1?int(Seated)+1:int(Count);
+        const int fields=version==1?int(Seated)+1:version==2?int(GuidedAmmo)+1:int(Count);
         for(int i=0;i<fields&&ok;++i){
             int& v=next.values[i];
             ok=std::fscanf(f,"%5d",&v)==1&&v>=0&&v<=rows[i].maximum;
@@ -62,7 +63,7 @@ struct Preferences {
         const auto path=root+"/menu-settings.cfg",temp=path+".tmp";
         FILE* f=std::fopen(temp.c_str(),"w");
         if(!f)return false;
-        std::fprintf(f,"FQMENU 2");
+        std::fprintf(f,"FQMENU 3");
         for(int v:values)std::fprintf(f," %d",v);
         std::fputc('\n',f);
         const bool ok=!std::ferror(f);

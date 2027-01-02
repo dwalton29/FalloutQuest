@@ -770,6 +770,7 @@ private:
                           1, &handPaths_[1], &turnXAction_)) return false;
         if (!CreateAction("loot_scroll_y", "Loot Scroll", XR_ACTION_TYPE_FLOAT_INPUT,
                           1, &handPaths_[1], &lootScrollAction_)) return false;
+        if(!CreateAction("pipboy_expand","Enlarge Pip-Boy",XR_ACTION_TYPE_BOOLEAN_INPUT,1,&handPaths_[0],&pipExpandAction_))return false;
         if(!CreateAction("sneak_toggle","Sneak",XR_ACTION_TYPE_BOOLEAN_INPUT,1,&handPaths_[1],&sneakAction_))return false;
         if (!CreateAction("activate_q160", "Activate", XR_ACTION_TYPE_BOOLEAN_INPUT,
                           1, &handPaths_[1], &activateAction_)) return false;
@@ -812,6 +813,7 @@ private:
         XrPath leftStickY = XR_NULL_PATH;
         XrPath rightStickX = XR_NULL_PATH;
         XrPath rightStickY = XR_NULL_PATH;
+        XrPath leftStickClick = XR_NULL_PATH;
         XrPath rightStickClick = XR_NULL_PATH;
         XrPath rightA = XR_NULL_PATH;
         XrPath leftX = XR_NULL_PATH, leftY = XR_NULL_PATH;
@@ -840,6 +842,7 @@ private:
             !Path("/user/hand/left/input/thumbstick/y", &leftStickY) ||
             !Path("/user/hand/right/input/thumbstick/x", &rightStickX) ||
             !Path("/user/hand/right/input/thumbstick/y", &rightStickY) ||
+            !Path("/user/hand/left/input/thumbstick/click", &leftStickClick) ||
             !Path("/user/hand/right/input/thumbstick/click", &rightStickClick) ||
             !Path("/user/hand/left/input/x/click", &leftX) ||
             !Path("/user/hand/left/input/y/click", &leftY) ||
@@ -863,7 +866,7 @@ private:
 
         XrPath leftHaptic=XR_NULL_PATH,rightHaptic=XR_NULL_PATH;
         if(!Path("/user/hand/left/output/haptic",&leftHaptic)||!Path("/user/hand/right/output/haptic",&rightHaptic))return false;
-        const std::array<XrActionSuggestedBinding, 30> bindings{{
+        const std::array<XrActionSuggestedBinding, 31> bindings{{
             {weaponHapticAction_,leftHaptic}, {weaponHapticAction_,rightHaptic},
             {poseAction_, leftAim},
             {poseAction_, rightAim},
@@ -872,6 +875,7 @@ private:
             {moveXAction_, leftStickX},
             {moveYAction_, leftStickY},
             {turnXAction_, rightStickX},
+            {pipExpandAction_, leftStickClick},
             {sneakAction_, rightStickClick},
             {lootScrollAction_, rightStickY},
             {activateAction_, rightA},
@@ -2400,6 +2404,11 @@ private:
                         q210RightValid&&pipBackDown_,
                         sessionState_==XR_SESSION_STATE_FOCUSED);
                     fqperf::Scope pipboyUpdate(fqperf::PipboyUpdate);
+                    const bool wasExpanded=gPipActivation.expanded;
+                    const bool panelAllowed=gSceneReady&&gPipAppearanceWorn&&!weaponInHand&&!nameControls&&
+                        !Fo3LevelUpFocus()&&!Fo3LockpickFocus()&&!Fo3TerminalFocus()&&!IsFo3LoadingVisible()&&
+                        !Fo3PlayerDead()&&!Fo3DialogueFocus()&&!Fo3BarterFocus()&&!gTransfer.reference&&
+                        !gFo3PauseOpen&&headTracking.tracked&&sessionState_==XR_SESSION_STATE_FOCUSED;
                     UpdateFo3Pipboy(gStereoFrame,double(frameState.predictedDisplayTime)*1e-9,pipHead.m,
                         gVrPipTracking.Step(gSceneReady&&gPipAppearanceWorn&&!weaponInHand&&!(Fo3LockpickFocus()||Fo3TerminalFocus())&&!Fo3LevelUpFocus(),IsFo3LoadingVisible(),sessionState_==XR_SESSION_STATE_FOCUSED,
                             headTracking,{gripHandPoseValid_[0],gripHandTracked_[0]},{handPoseValid_[0],pipLeftAimTracked_},
@@ -2408,7 +2417,9 @@ private:
                         q210RightValid&&!Fo3LevelUpFocus()?lootScrollY_:0,
                         q210RightValid&&!Fo3LevelUpFocus()&&activateDownQ1700_,
                         q210RightValid&&!Fo3LevelUpFocus()&&pipBackDown_,fingerGripValue_[0],fingerTriggerValue_[1],
-                        q210LeftValid&&barterConfirmDown_,q210LeftValid&&ReadBoolActionQ1699(pipYAction_,handPaths_[0]),fingerGripValue_[1]);
+                        q210LeftValid&&barterConfirmDown_,q210LeftValid&&ReadBoolActionQ1699(pipYAction_,handPaths_[0]),fingerGripValue_[1],
+                        ReadBoolActionQ1699(pipExpandAction_,handPaths_[0]),panelAllowed);
+                    if(!wasExpanded&&gPipActivation.expanded)expandedPipHead_=pipHead;
                     pipboyUpdate.Finish();
                     const bool terminalControls=Fo3TerminalFocus();
                     UpdateFo3Terminal(gameplaySeconds,q210RightValid?turnX_:0,q210RightValid?lootScrollY_:0,
@@ -3135,6 +3146,11 @@ private:
                 fo3levelui::Render(mvp.m,gLevelUp.panel);
             }
             const auto headMvp=Multiply(viewProjection,MatrixFromPose(notificationHead_));
+            if(showHud&&Fo3PipboyFocus()&&gPipActivation.expanded&&!gFo3PauseOpen&&
+               !Fo3GameplayBlocked()&&!IsFo3LoadingVisible()&&!Fo3VatsFocus()){
+                const auto panel=Multiply(viewProjection,expandedPipHead_);
+                fo3pipui::RenderExpanded(panel.m);
+            }
             if(showHud&&gTransfer.reference&&!IsFo3LoadingVisible()){
                 Mat4 offset{};offset.m[0]=offset.m[5]=offset.m[10]=offset.m[15]=1;offset.m[14]=-1.1f;
                 const auto mvp=Multiply(headMvp,offset);
@@ -3420,6 +3436,8 @@ private:
     XrAction moveXAction_{XR_NULL_HANDLE};
     XrAction moveYAction_{XR_NULL_HANDLE};
     XrAction turnXAction_{XR_NULL_HANDLE};
+    XrAction pipExpandAction_{XR_NULL_HANDLE};
+    Mat4 expandedPipHead_{};
     XrAction sneakAction_{XR_NULL_HANDLE};
     fo3sneak::Stance sneak_;
     bool sneakDown_=false,seatBackDown_=false,seatConsumeB_=false;

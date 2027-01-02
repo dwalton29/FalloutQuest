@@ -100,7 +100,8 @@ bool RequestFo3MapTravel(uint32_t marker,double now){
 bool PreparePipDrop(uint32_t form,fo3weapon::WorldPose& pose);
 void UpdateFo3Pipboy(uint64_t frame, double now, const float *headPose,
                      bool available, float x, float y, bool a, bool b,
-                     float grip,float zoomTrigger,bool alternate,bool secondary,float rightGrip) {
+                     float grip,float zoomTrigger,bool alternate,bool secondary,float rightGrip,
+                     bool expandDown,bool panelAllowed) {
   if (!gPipMenu.BeginFrame(frame))
     return;
   const auto started = fqopaque::Clock::now();
@@ -149,7 +150,12 @@ void UpdateFo3Pipboy(uint64_t frame, double now, const float *headPose,
     angle+=std::remainder(targets[i]-angle,6.2831853f)*(1-std::exp(-20.f*dt));
   }
   const auto old = gPipActivation.phase;
-  gPipActivation.Step(view, now);
+  const bool wasExpanded=gPipActivation.expanded;
+  gPipActivation.Step(view,now,expandDown,panelAllowed && session && fo3pipui::State().ready &&
+                       !session->player.PlayerControlDisabled(1));
+  if(wasExpanded!=gPipActivation.expanded && Fo3PipboyFocus())
+    fo3audio::NamedSound("UIPipBoyMode");
+  fo3pipui::State().signal=fo3pipui::ScreenSignal(now);
   if ((gQ211TrackingSerial % 180u) == 1u) {
     const auto eye = Q211TransformPoint(
         gQ210PlayerRoot,

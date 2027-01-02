@@ -43,6 +43,24 @@ int main(int argc, char **argv) {
   assert(std::fabs(vertex[0] - 14.f / 70) < 1e-5f &&
          std::fabs(vertex[1] - (-1.55f + 95.f / 70)) < 1e-5f &&
          std::fabs(vertex[2] - (-6.f / 70)) < 1e-5f);
+  if(argc>=2){
+    std::vector<Fo3StaticNifMesh> parts;
+    assert(LoadFo3StaticNifMeshes(argv[1],parts));
+    unsigned controls=0;
+    for(const auto& m:parts){
+      int dial=m.shapeName=="TabKnob:0"?0:m.shapeName=="ScrollKnob:0"?1:
+               m.shapeName.find("RadNeedle:")==0?2:-1;
+      if(dial<0)continue;
+      auto axis=fo3pip::DialAxis(m,dial);
+      std::cout<<m.shapeName<<" axis "<<axis.x<<" "<<axis.y<<" "<<axis.z<<std::endl;
+      assert(std::abs(fo3pip::Length(axis)-1)<1e-5f);
+      if(dial==1)assert(axis.x>.99f);
+      if(dial==2)assert(axis.z>.99f);
+      if(dial==0)assert(axis.z>.96f&&axis.y<-.24f&&axis.y>-.28f);
+      ++controls;
+    }
+    assert(controls==4);
+  }
   if (argc >= 4) {
     std::vector<Fo3StaticNifMesh> meshes;
     assert(LoadFo3StaticNifMeshes(argv[1], meshes));

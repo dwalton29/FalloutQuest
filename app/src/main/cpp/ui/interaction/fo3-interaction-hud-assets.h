@@ -190,8 +190,29 @@ in vec2 vUv;
 uniform sampler2D uTex;
 uniform vec4 uTint;
 out vec4 fragColor;
+// Pip-Boy CRT. Original INI radius 3.5 px, blur 0.25 and gain 1.30.
+vec3 pipDisplay(sampler2D screenMap, vec2 uv, vec3 colour, float phase) {
+    vec2 d = vec2(3.5 / 1024.0, 3.5 / 768.0);
+    vec3 halo = textureLod(screenMap, uv + vec2(d.x,0.0), 0.0).rgb
+              + textureLod(screenMap, uv - vec2(d.x,0.0), 0.0).rgb
+              + textureLod(screenMap, uv + vec2(0.0,d.y), 0.0).rgb
+              + textureLod(screenMap, uv - vec2(0.0,d.y), 0.0).rgb;
+    vec2 edge = 2.0*uv - 1.0;
+    float vignette = 1.0 - 0.13*smoothstep(0.35,1.95,dot(edge,edge));
+    float sweep = 1.0-smoothstep(0.0,0.13,abs(uv.y-1.15+1.30*phase));
+    float gain = 1.30 + 0.012*sin(phase*106.81415) + 0.095*sweep;
+    return vignette * (gain*colour + 0.0625*halo);
+}
 void main() {
     vec4 texel = texture(uTex, vUv);
+    if (uTint.a <= -2.0) {
+        vec2 edge = min(vUv,1.0-vUv);
+        float inset = min(edge.x,edge.y);
+        vec3 pixel = pipDisplay(uTex,vUv,texel.rgb,-uTint.a-2.0);
+        vec3 bezel = vec3(0.009,0.015,0.012)+uTint.rgb*(0.22*(1.0-smoothstep(0.0,0.002,abs(inset+0.004))));
+        fragColor = vec4(inset < 0.0 ? bezel : pixel,1.0);
+        return;
+    }
     fragColor = vec4(texel.rgb * uTint.rgb, texel.a * uTint.a);
 })";
     const GLuint v = CompileShader(GL_VERTEX_SHADER, vs);

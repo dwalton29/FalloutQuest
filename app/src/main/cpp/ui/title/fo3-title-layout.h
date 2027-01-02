@@ -121,6 +121,8 @@ inline void Bind(fo3menu::Layout &l, const Model &m, bool hasImage=false) {
     message=m.feedback;
     if(message.empty() && m.selected==5+(fqsettings::GuidedAmmo-fqsettings::Turning))
       message="Show reload steps and highlight where to reach.";
+    else if(message.empty() && m.selected==5+(fqsettings::ButtonReload-fqsettings::Turning))
+      message="Choose hands-on reloading or press B to reload.";
     else if(message.empty() && fqsettings::options[fqsettings::Seated])
       message="Physical crouching is disabled while seated.";
     else if(message.empty() && m.selected==1)message="Stand upright before calibrating.";
@@ -174,6 +176,9 @@ inline void Bind(fo3menu::Layout &l, const Model &m, bool hasImage=false) {
     l.Set(parent,"_alpha",255.);
     l.Set(parent,"_enabled",double(active));
     l.Set(parent,"width",width);
+    // Leave a margin below the ten VR rows on the original 768px canvas.
+    if(!main && active && m.page==Page::VrSettings)
+      l.Set(parent,"y",720.-count*height);
     l.Set(parent,"height",double(count)*height);
     l.Set(parent,"_number_of_visible_items",double(count));
     l.Set(parent,"_highlight_y",double(selected-first)*height);

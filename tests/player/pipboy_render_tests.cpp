@@ -44,6 +44,8 @@ int main(int argc, char **argv) {
   menu.page = 2;
   auto &resources = fo3pipui::State();
   resources.ready = true;
+  fo3pipui::CreatePanel(resources);
+  assert(resources.panelVao&&resources.panelVbo);
   resources.fbo = 10;
   resources.texture = 20;
   resources.program = 30;
@@ -227,6 +229,15 @@ int main(int argc, char **argv) {
     fo3pipui::Render(menu, p, true);
   assert(resources.redraws == 1 && driverCalls["glBufferSubData"] == buffers &&
          driverCalls["glDrawArrays"] == draws);
+  float panel[16]={};
+  resources.signal=fo3pipui::ScreenSignal(1.8);
+  assert(std::abs(resources.signal-2.5f)<.0001f);
+  fo3pipui::RenderExpanded(panel);
+  fo3pipui::RenderExpanded(panel);
+  assert(driverCalls["glDrawArrays"]==draws+2 && resources.redraws==1 &&
+         driverCalls["glBufferSubData"]==buffers && fqgl::counters.queries==queries);
+  assert(fqgl::state.program.value==91 && fqgl::state.vao.value==92 &&
+         fqgl::state.depth.value && fqgl::state.depthWrite.value && fqgl::state.cull.value);
   menu.dirty = true;
   for (int i = 0; i < 100; ++i)
     fo3pipui::Render(menu, p, false);

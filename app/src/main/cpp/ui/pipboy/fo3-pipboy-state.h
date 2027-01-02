@@ -58,14 +58,28 @@ enum class Phase { Dormant, Candidate, Active };
 struct Activation {
   Phase phase = Phase::Dormant;
   double began = 0;
+  bool expanded = false, stickHeld = false;
   bool Focus() const { return phase == Phase::Active; }
   void Reset() {
     phase = Phase::Dormant;
     began = 0;
+    expanded = false;
+    // Require a release after tracking loss or a modal transition.
+    stickHeld = true;
   }
-  bool Step(const View &v, double now) {
+  bool Step(const View &v, double now, bool stickDown=false, bool panelAllowed=true) {
     bool old = Focus();
-    if (!v.valid || !std::isfinite(now)) {
+    const bool click = stickDown && !stickHeld;
+    stickHeld = stickDown;
+    if (!panelAllowed || !std::isfinite(now)) {
+      Reset();
+      return old;
+    }
+    if (old && click) expanded = !expanded;
+    // A wrist raise is required to open. Once projected, the hand can rest
+    // below the tracking volume without closing a live selection or prompt.
+    if (expanded) return false;
+    if (!v.valid) {
       Reset();
       return old;
     }

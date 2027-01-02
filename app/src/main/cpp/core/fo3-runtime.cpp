@@ -1073,7 +1073,7 @@ fo3anim::Matrix gPipBind=fo3anim::Identity(),gPipWorld=fo3anim::Identity();
 fo3pip::Surface gPipSurface;
 fo3pip::Activation gPipActivation;
 fo3pip::Menu gPipMenu;
-struct WristDial {Vec3 pivot{}; float angle=0;};
+struct WristDial {Vec3 pivot{},axis{}; float angle=0;};
 std::array<WristDial,3> gWristDials{};
 float gConcussionShade=0;
 fo3pip::Input gPipInput;
@@ -1670,6 +1670,19 @@ GLuint CreateQ6HProgram() {
         uniform float uAlphaThreshold;
         uniform float uNoLighting;
         uniform float uPipScreenGain;
+// Pip-Boy CRT. Original INI radius 3.5 px, blur 0.25 and gain 1.30.
+vec3 pipDisplay(sampler2D screenMap, vec2 uv, vec3 colour, float phase) {
+    vec2 d = vec2(3.5 / 1024.0, 3.5 / 768.0);
+    vec3 halo = textureLod(screenMap, uv + vec2(d.x,0.0), 0.0).rgb
+              + textureLod(screenMap, uv - vec2(d.x,0.0), 0.0).rgb
+              + textureLod(screenMap, uv + vec2(0.0,d.y), 0.0).rgb
+              + textureLod(screenMap, uv - vec2(0.0,d.y), 0.0).rgb;
+    vec2 edge = 2.0*uv - 1.0;
+    float vignette = 1.0 - 0.13*smoothstep(0.35,1.95,dot(edge,edge));
+    float sweep = 1.0-smoothstep(0.0,0.13,abs(uv.y-1.15+1.30*phase));
+    float gain = 1.30 + 0.012*sin(phase*106.81415) + 0.095*sweep;
+    return vignette * (gain*colour + 0.0625*halo);
+}
         uniform float uNoLightingFalloff;
         uniform vec4 uNoLightingFalloffParams;
         uniform float uUseVertexColor;
@@ -1791,6 +1804,10 @@ GLuint CreateQ6HProgram() {
             }
             if (uAlphaTest > 0.5 && alpha < uAlphaThreshold) discard;
             alpha *= q2021FadeAlpha;
+            if (uPipScreenGain >= 2.0) {
+                fragColor = vec4(pipDisplay(uDiffuse,vUv,diffuseTexel.rgb,uPipScreenGain-2.0),alpha);
+                return;
+            }
 
             // Developer A/B only: preserve alpha test, LOD fade/clip and all
             // geometry/visibility while bypassing normal/specular/local lights.
@@ -8237,7 +8254,7 @@ void DrawSceneObject(const GpuObject& object, bool environmentPassQ2050 = false,
                     q1900LodClipCount);
     }
     const bool genePreview=object.geneScreen&&gFo3AppearanceTexture&&object.refFormId==gFo3AppearanceScreenRef;
-    const float pipGain=object.pipScreen ? (Fo3PipboyFocus()? 1.1f+.008f*std::sin(float(gStereoFrame%720)*.8726646f) : .012f) : 1.f;
+    const float pipGain=object.pipScreen ? (Fo3PipboyFocus()? fo3pipui::State().signal : .012f) : 1.f;
     // Motion capture needs the same alpha policy as both material paths.
     const bool q2025ApplyVertexAlpha=object.useVertexAlpha && !object.q2024TerrainLod;
     bool materialSubmitted=false;
@@ -13695,8 +13712,10 @@ bool Q210EnsurePlayerBody() {
                     const auto& pos=part.mesh.positions;
                     const auto& origin=part.mesh.parentOriginInModel;
                     // Skip variants with a detached pivot rather than revolving the whole part around the arm.
-                    if(pos.size()>=3&&Q211Length({pos[0]-origin[0],pos[1]-origin[1],pos[2]-origin[2]})<4.f){
+                    const auto axis=fo3pip::DialAxis(part.mesh,dial);
+                    if(fo3pip::Length(axis)>.9f&&pos.size()>=3&&Q211Length({pos[0]-origin[0],pos[1]-origin[1],pos[2]-origin[2]})<4.f){
                         gpu.pipDial=dial;
+                        gWristDials[dial].axis={axis.x,axis.z,-axis.y};
                         gWristDials[dial].pivot={origin[0]/FO3_UNITS_PER_METRE,FLOOR_Y+origin[2]/FO3_UNITS_PER_METRE,
                                                  SCENE_FORWARD-origin[1]/FO3_UNITS_PER_METRE};
                     }
@@ -13811,8 +13830,7 @@ void Q210RenderPlayerBody(bool alphaPass) {
         const auto screenStarted=object.pipScreen?fqopaque::Clock::now():fqopaque::Clock::time_point{};
         if(object.pipDial>=0){
             const auto& dial=gWristDials[object.pipDial];
-            const auto& n=gPipSurface.normal;
-            const auto turn=Q218MakePivotRotation(dial.pivot,{n.x,n.z,-n.y},dial.angle);
+            const auto turn=Q218MakePivotRotation(dial.pivot,dial.axis,dial.angle);
             auto delta=fo3anim::Identity();
             for(int c=0;c<3;++c)for(int row=0;row<3;++row)delta[c*4+row]=turn.r[row*3+c];
             delta[12]=turn.t.x;delta[13]=turn.t.y;delta[14]=turn.t.z;

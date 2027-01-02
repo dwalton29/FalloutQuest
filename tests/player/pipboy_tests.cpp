@@ -55,6 +55,21 @@ int main() {
   a.Step(good, 6.2);
   a.Step({}, 7);
   assert(!a.Focus()); // 8
+  a.Step(good,8,true);a.Step(good,8.2,true);
+  assert(a.Focus()&&!a.expanded);
+  a.Step(good,8.3,false);a.Step(good,8.4,true);
+  assert(a.Focus()&&a.expanded);
+  a.Step(down,8.5,true);a.Step({},8.6,false);
+  assert(a.Focus()&&a.expanded);
+  a.Step(good,8.7,true);
+  assert(a.Focus()&&!a.expanded);
+  a.Step(good,8.8,false);a.Step(good,8.9,true);
+  a.Step(down,9,false);a.Step(down,9.1,true);
+  assert(!a.Focus()&&!a.expanded);
+  a.Step(good,10);a.Step(good,10.2);a.Step(good,10.3,true);
+  assert(a.expanded);
+  a.Step(good,10.4,false,false);
+  assert(!a.Focus()&&!a.expanded);
   {
     fo3player::Catalog catalog;
     auto &visible=catalog.pipboy.quests[10];visible.name="Visible quest";visible.objectiveOrder={1};visible.objectives[1].text="Objective";

@@ -1,8 +1,9 @@
 #pragma once
 #include "player/fo3-vr-body.h"
+#include "fo3-settings.h"
 namespace fo3weapon {
 // Manual transfers are the default. Animated button reloads are an opt-in setting.
-inline bool& ManualReloadEnabled(){static bool enabled=true;return enabled;}
+inline bool ManualReloadEnabled(){return !fqsettings::options[fqsettings::ButtonReload];}
 enum class AmmoGrip { Free, Seated, Removed, Spare };
 enum class AmmoTransfer { None, Eject, Insert };
 

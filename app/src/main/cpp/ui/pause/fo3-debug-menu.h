@@ -246,7 +246,9 @@ public:
         else if(index==5){special=p.Snapshot().special;Go(Page::Special);}
         else if(index==7){const auto n=p.DebugUnlockLocations();changed=n!=0;feedback=std::to_string(n)+" locations unlocked";Refresh();}
         else if(index==8){BuildQuests();Go(Page::Quests);}
-        else if(index==9){fo3weapon::ManualReloadEnabled()=!fo3weapon::ManualReloadEnabled();Refresh();}
+        else if(index==9){fqsettings::options.Adjust(fqsettings::ButtonReload,1);
+          ApplySetting(fo3title::Model::Action::Preferences);
+          Refresh();}
         else if(index==6){perfHudMode=uint8_t((perfHudMode+1u)%3u);Refresh();}
         break;
       case Page::Quests:{const auto begin=questPage*PageSize;const auto count=std::min(PageSize,quests.size()-std::min(begin,quests.size()));
