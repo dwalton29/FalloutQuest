@@ -62,6 +62,7 @@ void PauseForPlayerDialogue();
 #include "weapons/fo3-vats-state.h"
 #include "ui/menu/fo3-menu-vats-layout.h"
 #include "ui/interaction/fo3-weapon-ammo-hud.h"
+#include "ui/interaction/fo3-reload-guide-hud.h"
 #include "ui/interaction/fo3-health-bar-hud.h"
 #include "ui/interaction/fo3-compass-hud.h"
 #include "ui/interaction/fo3-sneak-hud.h"

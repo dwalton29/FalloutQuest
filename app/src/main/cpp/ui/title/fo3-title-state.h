@@ -137,7 +137,7 @@ struct Model {
     case Page::Panel:
       return choices.size();
     case Page::VrSettings:
-      return vr.vrSettings ? 8 : 1;
+      return vr.vrSettings ? 5 + (fqsettings::Count - fqsettings::Turning) : 1;
     case Page::Audio:
       return 5;
     case Page::Controls:

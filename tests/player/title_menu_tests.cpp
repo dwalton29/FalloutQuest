@@ -61,6 +61,7 @@ static void Persistence() {
   assert(root);
   {
     using namespace fqsettings;
+    assert(options[GuidedAmmo]);
     assert(options[Rest] && options[Wait] && options[Travel]);
     assert(!options[General] && options[Dialogue] && std::abs(Gamma()-.76f)<.0001f);
     assert(SaveArrival(true) && SaveArrival(false));
@@ -73,6 +74,12 @@ static void Persistence() {
     const std::string cfg=std::string(root)+"/menu-settings.cfg";
     std::ofstream(cfg)<<"FQMENU 1 2 1 0 1 16 10 8 0 1 0 1 1 0";
     assert(!restored.Load(root) && restored.values==options.values);
+    std::ofstream(cfg)<<"FQMENU 1 2 1 0 1 16 10 2 0 1 0 1 1 1";
+    assert(restored.Load(root)&&restored[GuidedAmmo]&&restored[Seated]&&!restored[Wait]&&restored[Hud]==2);
+    restored.Adjust(GuidedAmmo,1);
+    assert(restored.Save(root));
+    Preferences again;
+    assert(again.Load(root)&&!again[GuidedAmmo]&&again.values==restored.values);
     unlink(cfg.c_str());
     options=Preferences{};
     assert(DamageScale(true,false)==1 && DamageScale(false,true)==1);
@@ -227,7 +234,7 @@ static void Original(const char *path) {
     auto draw = l.Paint();
     if(page==Model::Page::Gameplay || page==Model::Page::Display || page==Model::Page::VrSettings){
       auto key=page==Model::Page::Gameplay?fqsettings::Travel:
-               page==Model::Page::Display?fqsettings::General:fqsettings::Seated;
+               page==Model::Page::Display?fqsettings::General:fqsettings::GuidedAmmo;
       assert(std::any_of(draw.begin(),draw.end(),[&](const auto& d){
         return d.text==fqsettings::options.Label(key) && d.alpha>0 && d.box.y>=0 && d.box.y<740;
       }));

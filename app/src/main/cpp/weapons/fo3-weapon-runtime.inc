@@ -45,6 +45,7 @@ fo3weapon::Zone hip,back,pouch;
 fo3weapon::StowAccess stowAccess;
 bool zonesReady=false;
 uint64_t holsterSlots[2]{};
+fo3weapon::DrawSource drawnFrom=fo3weapon::DrawSource::Holster;
 Q223DynamicBody motion;
 double last=0,recoil=0,ejectUntil=0,flashUntil=0;
 fo3weapon::SupportAim supportAim;
@@ -278,7 +279,10 @@ void Zones(){
   const auto shoulder=gShoulderZone.ready?V{gShoulderZone.shoulder[0],gShoulderZone.shoulder[1],gShoulderZone.shoulder[2]}:
     VrPoint(Q211TransformPoint(gQ210PlayerRoot,RuntimePoint(gVrArms[1].shoulder)));
   back=fo3weapon::Back(shoulder,body);
-  pouch=fo3weapon::Pouch(VrPoint(Q211TransformPoint(gQ210PlayerRoot,VrSkeletonPoint(pelvis))),body);zonesReady=true;
+  pouch=fo3weapon::Pouch(VrPoint(Q211TransformPoint(gQ210PlayerRoot,VrSkeletonPoint(pelvis))),body);
+  if(fqsettings::options[fqsettings::Seated])
+    pouch.center=pouch.center+fo3vr::Rotate(body,{0,.18f,-.12f});
+  zonesReady=true;
 }
 struct Flight {bool active=false;uint64_t instance=0;uint32_t projectile=0,base=0,attacker=0x14;V position{},velocity{},source{};float distance=0,limit=0,damage=0;uint64_t serial=0;};
 uint64_t nextFlightSerial=0;
@@ -480,7 +484,15 @@ void RetireReload(){
   animatedReload={};handReload={};magazine=charging=support=pouchNearby=false;
   supportAim={};reloadHandWeight=chargeTravel=0;primeStarted=cartonNearSince=-1;
 }
-void Draw(uint64_t id,uint32_t form){if(!gPlayerSession->player.Equip(id))return;holsterSlots[gPlayerSession->player.Definitions().items.at(form).weapon.BackHolster()?1:0]=id;stowAccess.Reset();active=id;held=true;rawHeldReady=false;inside=false;RetireReload();motion={};Pulse(1);fo3audio::SoundEvent(gPlayerSession->player.Definitions().items.at(form).weapon.equip);Log("DRAW",id,form);}
+void Draw(uint64_t id,uint32_t form,fo3weapon::DrawSource source=fo3weapon::DrawSource::Holster){
+  auto& player=gPlayerSession->player;
+  if(!player.Equip(id))return;
+  const auto& d=player.Definitions().items.at(form).weapon;
+  drawnFrom=source;
+  if(source==fo3weapon::DrawSource::Holster)holsterSlots[d.BackHolster()?1:0]=id;
+  stowAccess.Reset();active=id;held=true;rawHeldReady=false;inside=false;
+  RetireReload();motion={};Pulse(1);fo3audio::SoundEvent(d.equip);Log("DRAW",id,form);
+}
 Matrix HolsterPose(const fo3weapon::Definition& weapon,const Model* model){
   const bool onBack=weapon.BackHolster();
   const auto& zone=onBack?back:hip;
@@ -553,6 +565,49 @@ void DrawFlash(Model&m,uint64_t instance,bool alpha){
 }
 // The left controller transports the rendered inventory prop. Keep inventory
 // mutations at the two boundaries (removed from the socket, released into it).
+// A short gun without a usable magazine grip has no manual transfer
+// handler. Use the existing B reload there, including in manual mode.
+bool UsesButtonReload(const fo3weapon::Definition& d,const Model& m){
+  if(!fo3weapon::ManualReloadEnabled())return true;
+  if(d.LongGun())return false;
+  return m.asset.ReloadInteraction(d)!=fo3weapon::ReloadFamily::DetachablePistol||!m.asset.hasMagazineGrip;
+}
+void PrepareReloadGuide(const fo3player::Stack& s,const fo3weapon::Definition& d,
+                        const Model& m,int reserve,double now){
+  using namespace fo3weapon;
+  const auto family=m.asset.ReloadInteraction(d);
+  ReloadView v;
+  v.broken=s.condition<=0;
+  v.empty=s.loadedRounds<d.ammoUse;
+  v.spare=reserve>0;
+  v.needsAction=s.needsAction;
+  v.button=UsesButtonReload(d,m);
+  v.playing=bool(animatedReload);
+  v.supporting=support;
+  v.leftBusy=chestGrenade.hand==0||stim.hand==0||gQ220Grab[0].active;
+  v.carton=family==ReloadFamily::Carton;
+  v.individual=m.asset.individualAmmo&&d.LongGun();
+  v.pistol=family==ReloadFamily::DetachablePistol;
+  v.charging=charging;
+  v.carrying=magazine;
+  v.grip=handReload.grip;
+  const auto socket=Point(pose,GamePoint(m.asset.clip));
+  v.aligned=v.carton?cartonNearSince>=0:handReload.aligned;
+  if(magazine&&v.pistol)
+    v.aligned=fo3vr::Length(Point(magPose,GamePoint(m.asset.clip))-socket)<.09f&&
+              InsertionZone(VrPoint(gWeaponPalm[0]),Point(pose,m.centre),m.half);
+  const auto hint=NextReloadHint(v);
+  V anchor{};
+  switch(hint.target){
+    case ReloadTarget::Pouch:anchor=pouch.center;break;
+    case ReloadTarget::Socket:anchor=socket;break;
+    case ReloadTarget::Slide:anchor=Point(pose,GamePoint(m.asset.slide));break;
+    case ReloadTarget::Pull:anchor=Point(pose,chargeStart-m.supportAxis*.045f);break;
+    case ReloadTarget::Pour:anchor=Position(fo3anim::Multiply(pose,GameRigid(m.asset.cartonPour)));break;
+    case ReloadTarget::None:break;
+  }
+  fo3reloadui::Prepare(hint,anchor,now);
+}
 void UpdateLongReload(fo3player::Player& p,const fo3player::Stack& stack,Model& m,
                       const fo3weapon::Definition& d,V left,bool tracked,double now){
   const auto id=stack.id;const auto form=stack.formId;
@@ -729,7 +784,7 @@ void WeaponShutdown(){
   Q74DeleteGpuObjects(stim.parts);stim={};
   for(auto& mesh:grenadeMeshes)Q74DeleteGpuObjects(mesh.second.parts);
   grenadeMeshes.clear();chestGrenade={};thrownGrenades={};
-  active=0;held=false;stowAccess.Reset();zonesReady=false;holsterSlots[0]=holsterSlots[1]=0;RetireReload();inputs={};flights={};ejectUntil=flashUntil=last=0;ammoText[0]=0;fo3ammoui::Shutdown();
+  active=0;held=false;stowAccess.Reset();zonesReady=false;holsterSlots[0]=holsterSlots[1]=0;RetireReload();inputs={};flights={};ejectUntil=flashUntil=last=0;ammoText[0]=0;fo3ammoui::Shutdown();fo3reloadui::Shutdown();
 }
 void WeaponRender(bool alpha){
   using namespace weaponruntime;if(!gPlayerSession||IsFo3LoadingVisible())return;
@@ -761,7 +816,7 @@ void WeaponRender(bool alpha){
       const auto local=m->second.asset.nodes.bindGlobal[m->second.asset.cartonNode];
       DrawModel(m->second,{PlacementKind::SpareMagazine,s->id},Rigid(pouch.body,pouch.center-fo3vr::Rotate(pouch.body,Position(GameRigid(local)))),alpha,true);
     }
-    else if(held&&fo3weapon::ManualReloadEnabled()&&!animatedReload&&
+    else if(held&&!UsesButtonReload(p.Definitions().items.at(s->formId).weapon,m->second)&&!animatedReload&&
             ((s->needsAction&&!s->loadedRounds)||m->second.asset.individualAmmo)&&p.CanReloadWeapon(s->id)&&
             (p.Definitions().items.at(s->formId).weapon.LongGun()||
              m->second.asset.ReloadInteraction(p.Definitions().items.at(s->formId).weapon)==fo3weapon::ReloadFamily::DetachablePistol)) {
@@ -797,11 +852,12 @@ void WeaponRender(bool alpha){
 }
 void WeaponUpdate(double now,bool backButton,bool modal){
   using namespace weaponruntime;
+  fo3reloadui::Hide();
   // Never turn masked held grips into a synthetic release/drop after pause.
   if(gFo3GameplayInputSuppressed){chestGrenade={};stim.Reset();cartonNearSince=-1;last=now;return;}
   if(!gWeaponPalmValid[0]||!gWeaponPalmValid[1]){cartonNearSince=-1;handReload={};}
   if(!fo3weapon::ManualReloadEnabled()){handReload={};magazine=charging=false;}
-  else if(animatedReload){animatedReload={};reloadHandWeight=0;}
+
   if(!gWeaponPalmValid[1]&&held){RetireReload();rawHeldReady=false;}
   const float dt=std::clamp(float(now-last),0.f,.064f);last=now;
   const auto frame=fo3weapon::FrameAccessFor(gSceneReady,IsFo3LoadingVisible(),
@@ -854,9 +910,10 @@ void WeaponUpdate(double now,bool backButton,bool modal){
     const bool wasInside=inside;
     inside=stowAccess.Update(d.BackHolster()?back:hip,accessTracked,accessPoint,now);
     if(inside&&!wasInside)Pulse(1,.12f);
-    if(inside&&gQ217FingerGrip[1]<=.25f){
+    if(fo3weapon::ReturnToHolster(drawnFrom,inside)&&gQ217FingerGrip[1]<=.25f){
       fo3rigid::Live().Release(1);fo3rigid::Live().Remove(fo3rigid::WeaponId(s->id));
       holsterSlots[d.BackHolster()?1:0]=s->id;held=false;RetireReload();stowAccess.Reset();inside=false;
+      rawHeldReady=false;motion={};flashUntil=0;recoil=0;
       Pulse(1);fo3audio::SoundEvent(d.unequip);Log("HOLSTER",s->id,s->formId);
     }
   }else {stowAccess.Reset();inside=false;}
@@ -926,19 +983,20 @@ void WeaponUpdate(double now,bool backButton,bool modal){
       // Body access uses the raw controller, independently of IK/physics constraints.
       if(gQ217FingerGrip[1]<=.25f){
         fo3rigid::Live().Release(1);
-        if(inside){held=false;RetireReload();Pulse(1);fo3audio::SoundEvent(d.unequip);Log("HOLSTER",s->id,s->formId);}
-        else{World v;v.pose=pose;v.cell=gCurrentCellFormId;v.world=gExteriorWorldspaceQ1890;v.motion.linearVelocity=motion.sampledLinearVelocity;v.motion.angularVelocity=motion.sampledAngularVelocity;
+        // Only a loose pickup released away from a slot reaches this path.
+        {World v;v.pose=pose;v.cell=gCurrentCellFormId;v.world=gExteriorWorldspaceQ1890;v.motion.linearVelocity=motion.sampledLinearVelocity;v.motion.angularVelocity=motion.sampledAngularVelocity;
           const auto id=s->id;const auto form=s->formId;
           if(p.DropWeapon(id,ToSave(v))){v.id=id;world[id]=v;held=false;RetireReload();active=0;Log("DROP",id,form,id);s=nullptr;}
           else{held=false;RetireReload();Log("HOLSTER DROP DENIED",id,form);}
         }
       }
       const bool movingAmmo=bool(handReload)||charging;
-      const bool buttonReload=!fo3weapon::ManualReloadEnabled();
+      const bool buttonReload=UsesButtonReload(d,*m);
+      if(!buttonReload&&animatedReload){animatedReload={};reloadHandWeight=0;}
       if(s&&held&&fo3weapon::ManualReloadEnabled()&&!animatedReload&&d.Firearm()&&d.LongGun()&&reloadFamily!=fo3weapon::ReloadFamily::Carton){
         const auto id=s->id;UpdateLongReload(p,*s,*m,d,left,tracked,now);s=p.Weapon(id);
       }
-      if(s&&held&&fo3weapon::ManualReloadEnabled()&&!animatedReload&&reloadFamily==fo3weapon::ReloadFamily::DetachablePistol){
+      if(s&&held&&!buttonReload&&!animatedReload&&reloadFamily==fo3weapon::ReloadFamily::DetachablePistol){
         const auto id=s->id;const auto form=s->formId;
         if(inputs.eject&&!support){
           if(p.EjectMagazine(id)){magazine=charging=false;ejectPose=pose;ejectVelocity={0,-.3f,0};ejectUntil=now+3;ejectForm=form;++ejectionSerial;fo3audio::NamedSound(m->asset.reloadSounds[0]);Log("MAG OUT",id,form);s=p.Weapon(id);}
@@ -1066,13 +1124,13 @@ void WeaponUpdate(double now,bool backButton,bool modal){
       uint64_t best=0;float distance=.16f;
       for(const auto&w:p.Snapshot().worldWeapons){auto v=world.find(w.instance.id);if(v==world.end())continue;auto model=models.find(w.instance.formId);if(model==models.end())continue;float d=fo3weapon::BoxDistance(Rotation(v->second.pose),Position(v->second.pose),hand,model->second.centre,model->second.half);if(d<distance){best=w.instance.id;distance=d;}}
       if(best&&p.PickupWorldWeapon(best)){fo3rigid::Live().Remove(fo3rigid::WeaponId(best));world.erase(best);s=p.EquippedWeapon();
-        if(s&&s->id==best){Draw(s->id,s->formId);Log("PICKUP",s->id,s->formId,best);}
+        if(s&&s->id==best){Draw(s->id,s->formId,fo3weapon::DrawSource::World);Log("PICKUP",s->id,s->formId,best);}
         FlushFo3PlayerState();}
       else {uint32_t ref=0;Vec3 centre;float surface=0;if(Q220FindNearestLooseRef(gWeaponPalm[1],ref,centre,surface)){
         const auto r=p.Definitions().references.find(ref);
         if(r!=p.Definitions().references.end()){auto item=p.Definitions().items.find(r->second.base);
           if(item!=p.Definitions().items.end()&&item->second.weapon.Physical()&&Ensure(item->first)&&p.PickupWeapon(ref)){
-            fo3rigid::Live().Remove(ref);gQ223DynamicBodies.erase(ref);RefreshFo3RemovedCollisionRefs();s=p.EquippedWeapon();Draw(s->id,s->formId);Log("PICKUP",s->id,s->formId);
+            fo3rigid::Live().Remove(ref);gQ223DynamicBodies.erase(ref);RefreshFo3RemovedCollisionRefs();s=p.EquippedWeapon();Draw(s->id,s->formId,fo3weapon::DrawSource::World);Log("PICKUP",s->id,s->formId);
           }
         }
       }}
@@ -1089,7 +1147,12 @@ void WeaponUpdate(double now,bool backButton,bool modal){
   }
   s=p.EquippedWeapon();ammoText[0]=0;if(s&&held&&p.Definitions().items.at(s->formId).weapon.Firearm()){
     const auto&d=p.Definitions().items.at(s->formId).weapon;
-    std::snprintf(ammoText,sizeof(ammoText),"%u / %d",s->loadedRounds,p.AmmoReserve(d.ammo));
+    const int reserve=p.AmmoReserve(d.ammo);
+    std::snprintf(ammoText,sizeof(ammoText),"%u / %d",s->loadedRounds,reserve);
+    if(!modal&&fqsettings::options[fqsettings::GuidedAmmo]&&zonesReady&&rawHeldReady&&gWeaponPalmValid[1]){
+      const auto model=models.find(s->formId);
+      if(model!=models.end()&&model->second.ready)PrepareReloadGuide(*s,d,model->second,reserve,now);
+    }
   }
   fo3ammoui::Prepare(ammoText);
 }

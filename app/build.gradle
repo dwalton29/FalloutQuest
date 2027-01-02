@@ -22,8 +22,8 @@ android {
         applicationId 'com.falloutquest.app'
         minSdk 29
         targetSdk 35
-        versionCode 450
-        versionName '0.276.0-pipboy'
+        versionCode 451
+        versionName '0.277.0-guided-ammo'
 
         ndk {
             abiFilters 'arm64-v8a'

@@ -1,6 +1,11 @@
 #pragma once
 #include "player/fo3-player-state.h"
 namespace fo3weapon {
+// A loose pickup only becomes a body weapon after the player stows it.
+enum class DrawSource { Holster, World };
+inline bool ReturnToHolster(DrawSource source,bool inSlot){
+  return source==DrawSource::Holster||inSlot;
+}
 // One accessible representative per body slot. Preserve exact owned instances;
 // switching the active gun must not make the other body slot disappear.
 template<class Ready>

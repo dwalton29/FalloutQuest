@@ -3254,6 +3254,17 @@ private:
             if(ordinaryHud&&!gFo3PauseOpen&&!(gPlayerSession&&fo3player::EarlyFirstPerson(gPlayerSession->player))){
                 fo3compassui::Render(headMvp.m);fo3sneakui::Render(headMvp.m);
             }
+            if(ordinaryHud&&WeaponHeld()&&!gFo3PauseOpen&&!Fo3BarterFocus()&&!gTransfer.reference&&
+               !Fo3MovieFocus()&&!Fo3GameplayBlocked()&&!gFo3GameplayInputSuppressed&&
+               fqsettings::options[fqsettings::GuidedAmmo]&&fo3reloadui::Get().visible){
+                // Use the same head-facing plane and world point for both eyes.
+                const auto& guide=fo3reloadui::Get();
+                auto billboard=MatrixFromPose(notificationHead_);
+                billboard.m[12]=guide.point.x;billboard.m[13]=guide.point.y;billboard.m[14]=guide.point.z;
+                for(int i=0;i<12;++i)billboard.m[i]*=guide.radius;
+                const auto marker=Multiply(viewProjection,billboard);
+                fo3reloadui::Render(headMvp.m,marker.m);
+            }
             if(showHud&&Fo3VatsFocus()&&!IsFo3LoadingVisible())RenderFo3Vats(viewProjection.m,headMvp.m);
             // Modal lockpicking is last among world/hand/ordinary HUD draws.
             // It has fresh self-occlusion depth, independent of nearby models.

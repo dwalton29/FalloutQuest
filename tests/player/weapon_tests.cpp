@@ -7,6 +7,7 @@
 #include "weapons/fo3-vats-state.h"
 #include "weapons/fo3-weapon-holsters.h"
 #include "weapons/fo3-reload-policy.h"
+#include "weapons/fo3-reload-guide.h"
 #include "weapons/fo3-unarmed-gesture.h"
 #include <cassert>
 #include <cmath>
@@ -477,7 +478,42 @@ void ChestSlotTest(Catalog catalog,uint32_t weaponForm,uint32_t grenadeForm) {
   assert(restored.ThrowEquippedGrenade(restored.EquippedGrenade()->id));
   assert(!restored.EquippedGrenade() && restored.EquippedWeapon()->id==gun);
 }
+static void GuidedReloadTests(){
+  using namespace fo3weapon;
+  assert(ReturnToHolster(DrawSource::Holster,false));
+  assert(ReturnToHolster(DrawSource::Holster,true));
+  assert(!ReturnToHolster(DrawSource::World,false));
+  assert(ReturnToHolster(DrawSource::World,true));
+  ReloadView v;
+  using T=ReloadTarget;
+  auto next=[&](){return NextReloadHint(v);};
+  assert(!*next().text);
+  v.empty=true;v.pistol=true;
+  assert(std::string(next().text)=="Out of ammo"&&next().target==T::None);
+  v.spare=true;assert(next().target==T::Socket);
+  v.needsAction=true;assert(next().target==T::Pouch);
+  v.carrying=true;assert(next().target==T::Socket);
+  v.aligned=true;assert(std::string(next().text).find("Release")!=std::string::npos);
+  v.carrying=v.aligned=false;assert(next().target==T::Pouch);
+  v.empty=v.spare=false;assert(next().target==T::Slide);
+  v.charging=true;assert(next().target==T::Pull);
+  v.needsAction=v.charging=false;assert(!*next().text);
+  v={};v.empty=v.spare=true;
+  v.supporting=true;assert(next().target==T::None);
+  v.supporting=false;v.grip=AmmoGrip::Seated;assert(next().target==T::Socket);
+  v.needsAction=true;v.grip=AmmoGrip::Removed;assert(next().target==T::None);
+  v.grip=AmmoGrip::Spare;assert(next().target==T::Socket);
+  v.grip=AmmoGrip::Free;v.needsAction=false;
+  v.individual=true;assert(next().target==T::Pouch);
+  v.individual=false;v.carton=true;assert(next().target==T::Pouch);
+  v.carrying=true;assert(next().target==T::Pour);
+  v.aligned=true;assert(std::string(next().text)=="Hold to pour");
+  v={};v.empty=v.spare=v.button=true;
+  assert(std::string(next().text)=="Press B to reload"&&next().target==T::None);
+  v.playing=true;assert(!*next().text);
+}
 int main(int argc,char**argv) {
+  GuidedReloadTests();
   GrenadeFlightTest();
   auto grenadeCatalog=Fixture();
   auto frag=grenadeCatalog.items.at(0x434f);frag.formId=42;frag.weapon.animation=10;

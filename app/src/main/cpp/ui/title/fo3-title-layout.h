@@ -119,7 +119,9 @@ inline void Bind(fo3menu::Layout &l, const Model &m, bool hasImage=false) {
     for(int i=fqsettings::Turning;i<fqsettings::Count;++i)
       labels.push_back(fqsettings::options.Label(fqsettings::Key(i)));
     message=m.feedback;
-    if(message.empty() && fqsettings::options[fqsettings::Seated])
+    if(message.empty() && m.selected==5+(fqsettings::GuidedAmmo-fqsettings::Turning))
+      message="Show reload steps and highlight where to reach.";
+    else if(message.empty() && fqsettings::options[fqsettings::Seated])
       message="Physical crouching is disabled while seated.";
     else if(message.empty() && m.selected==1)message="Stand upright before calibrating.";
     break;
